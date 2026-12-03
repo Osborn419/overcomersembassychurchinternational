@@ -1,0 +1,28 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+
+# Production
+/build
+
+# Local data (PGlite files, generated .env.local, certificates)
+/data
+/.local-data
+/env.generated
+.env*.local
+
+# Logs / OS
+npm-debug.log*
+yarn-error.log*
+*.log
+.DS_Store
+
+# Tests / tooling
+/coverage
+*.tsbuildinfo

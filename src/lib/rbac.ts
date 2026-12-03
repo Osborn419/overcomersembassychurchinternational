@@ -1,0 +1,237 @@
+/**
+ * Role Based Access Control.
+ *
+ * The Head Pastor holds SUPER ADMIN — the only role that can create or remove
+ * administrators, change permissions, or approve monthly winners for public
+ * announcement. Every other role is a scoped subset.
+ */
+
+export type RoleKey =
+  | "super_admin"
+  | "content_admin"
+  | "media_admin"
+  | "quiz_admin"
+  | "events_admin"
+  | "membership_admin"
+  | "finance_admin"
+  | "pastoral_team"
+  | "member";
+
+export type PermissionKey =
+  | "content.manage"
+  | "content.publish"
+  | "media.manage"
+  | "teachings.manage"
+  | "quizzes.manage"
+  | "results.view"
+  | "leaderboard.manage"
+  | "leaderboard.approve"
+  | "events.manage"
+  | "ministries.manage"
+  | "branches.manage"
+  | "announcements.manage"
+  | "members.view"
+  | "members.manage"
+  | "members.export"
+  | "admins.view"
+  | "admins.manage"
+  | "prayer.respond"
+  | "finance.view"
+  | "reports.view"
+  | "activity.view"
+  | "settings.manage";
+
+export interface RoleDefinition {
+  key: RoleKey;
+  label: string;
+  description: string;
+  permissions: PermissionKey[];
+  isSystem: boolean;
+  sortOrder: number;
+}
+
+const ALL_PERMISSIONS_EXCEPT: PermissionKey[] = [];
+
+export const PERMISSION_CATALOGUE: {
+  key: PermissionKey;
+  label: string;
+  group: string;
+  description: string;
+  sensitive?: boolean;
+}[] = [
+  { key: "content.manage", label: "Edit website content", group: "Content", description: "Draft and edit pages, beliefs and site copy." },
+  { key: "content.publish", label: "Publish website content", group: "Content", description: "Take drafted content live on the public site." },
+  { key: "media.manage", label: "Manage media & social links", group: "Content", description: "Sermons, podcast, YouTube and social accounts." },
+  { key: "teachings.manage", label: "Manage teachings", group: "Academy", description: "Create, edit and publish Teaching Academy lessons." },
+  { key: "quizzes.manage", label: "Manage quizzes", group: "Academy", description: "Build quizzes, questions and marking schemes." },
+  { key: "results.view", label: "View member results", group: "Academy", description: "Review quiz attempts and scores (personal data).", sensitive: true },
+  { key: "leaderboard.manage", label: "Manage monthly scoring", group: "Recognition", description: "Run scoring cycles and prepare rankings." },
+  { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before public announcement.", sensitive: true },
+  { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
+  { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
+  { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
+  { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
+  { key: "members.view", label: "View members", group: "People", description: "See the member directory (limited fields).", sensitive: true },
+  { key: "members.manage", label: "Manage members", group: "People", description: "Approve, suspend or update member accounts.", sensitive: true },
+  { key: "members.export", label: "Export member data", group: "People", description: "Download member records for reporting.", sensitive: true },
+  { key: "admins.view", label: "View administrators", group: "Governance", description: "See administrator accounts and roles." },
+  { key: "admins.manage", label: "Create & remove administrators", group: "Governance", description: "Assign roles and change permissions.", sensitive: true },
+  { key: "prayer.respond", label: "Respond to prayer requests", group: "Pastoral", description: "Read and respond to private prayer requests.", sensitive: true },
+  { key: "finance.view", label: "View giving information", group: "Finance", description: "Giving channels and (future) finance reports.", sensitive: true },
+  { key: "reports.view", label: "View reports", group: "Governance", description: "Membership, academy and engagement reports." },
+  { key: "activity.view", label: "Review activity logs", group: "Governance", description: "Audit trail of administrative actions.", sensitive: true },
+  { key: "settings.manage", label: "Manage system settings", group: "Governance", description: "Timezone, scoring rules, consent defaults.", sensitive: true },
+];
+
+const ALL_PERMISSIONS = PERMISSION_CATALOGUE.map((p) => p.key);
+
+export const ROLES: RoleDefinition[] = [
+  {
+    key: "super_admin",
+    label: "Super Admin (Head Pastor)",
+    description:
+      "Highest authority. Full control of administrators, permissions, content, academy, results, recognition approval and settings.",
+    permissions: ALL_PERMISSIONS.filter((p) => !ALL_PERMISSIONS_EXCEPT.includes(p)),
+    isSystem: true,
+    sortOrder: 0,
+  },
+  {
+    key: "content_admin",
+    label: "Content Administrator",
+    description: "Writes and publishes website content, ministries and announcements.",
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage"],
+    isSystem: true,
+    sortOrder: 10,
+  },
+  {
+    key: "media_admin",
+    label: "Media Administrator",
+    description: "Runs the sermon archive, podcast and official social channels.",
+    permissions: ["media.manage", "content.manage", "announcements.manage"],
+    isSystem: true,
+    sortOrder: 20,
+  },
+  {
+    key: "quiz_admin",
+    label: "Quiz Administrator",
+    description: "Builds teachings, quizzes and marking schemes; reviews results.",
+    permissions: ["teachings.manage", "quizzes.manage", "results.view", "leaderboard.manage", "reports.view"],
+    isSystem: true,
+    sortOrder: 30,
+  },
+  {
+    key: "events_admin",
+    label: "Events Administrator",
+    description: "Manages programmes, registrations and event communications.",
+    permissions: ["events.manage", "announcements.manage", "reports.view"],
+    isSystem: true,
+    sortOrder: 40,
+  },
+  {
+    key: "membership_admin",
+    label: "Membership Administrator",
+    description: "Onboards members, manages profiles and branch assignment.",
+    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view"],
+    isSystem: true,
+    sortOrder: 50,
+  },
+  {
+    key: "finance_admin",
+    label: "Finance Administrator",
+    description: "Maintains approved giving channels. No payment data is stored in the platform.",
+    permissions: ["finance.view", "reports.view"],
+    isSystem: true,
+    sortOrder: 60,
+  },
+  {
+    key: "pastoral_team",
+    label: "Pastoral Team",
+    description: "Responds to private prayer requests and follows up with visitors.",
+    permissions: ["prayer.respond", "members.view", "announcements.manage"],
+    isSystem: true,
+    sortOrder: 70,
+  },
+  {
+    key: "member",
+    label: "Member",
+    description: "Access to the members' portal, Academy, quizzes and recognition.",
+    permissions: [],
+    isSystem: true,
+    sortOrder: 100,
+  },
+];
+
+export const ROLE_MAP = new Map(ROLES.map((role) => [role.key, role]));
+
+export const ADMIN_ROLES: RoleKey[] = [
+  "super_admin",
+  "content_admin",
+  "media_admin",
+  "quiz_admin",
+  "events_admin",
+  "membership_admin",
+  "finance_admin",
+  "pastoral_team",
+];
+
+export function isAdminRole(role: string): boolean {
+  return ADMIN_ROLES.includes(role as RoleKey);
+}
+
+export function roleLabel(role: string): string {
+  return ROLE_MAP.get(role as RoleKey)?.label ?? role;
+}
+
+export function permissionsForRole(role: string): PermissionKey[] {
+  return ROLE_MAP.get(role as RoleKey)?.permissions ?? [];
+}
+
+/** Session actor shape used across guards and the activity log. */
+export interface Actor {
+  id: string;
+  email: string;
+  fullName: string;
+  role: RoleKey;
+  status: string;
+  branchId?: string | null;
+  leaderboardConsent: boolean;
+  mfaEnabled: boolean;
+  permissions: PermissionKey[];
+}
+
+export function can(actor: Actor | null | undefined, permission: PermissionKey): boolean {
+  if (!actor) return false;
+  if (actor.role === "super_admin") return true;
+  return actor.permissions.includes(permission);
+}
+
+export function canAny(actor: Actor | null | undefined, permissions: PermissionKey[]): boolean {
+  return permissions.some((permission) => can(actor, permission));
+}
+
+export function isSuperAdmin(actor: Actor | null | undefined): boolean {
+  return actor?.role === "super_admin";
+}
+
+/** Guard helper: throws a typed error the API layer converts to 403. */
+export class ForbiddenError extends Error {
+  status = 403;
+  constructor(message = "You do not have permission to perform this action.") {
+    super(message);
+    this.name = "ForbiddenError";
+  }
+}
+
+export function requirePermission(actor: Actor | null | undefined, permission: PermissionKey): Actor {
+  if (!actor) throw new AuthRequiredError();
+  if (!can(actor, permission)) throw new ForbiddenError();
+  return actor;
+}
+
+export class AuthRequiredError extends Error {
+  status = 401;
+  constructor(message = "Please sign in to continue.") {
+    super(message);
+    this.name = "AuthRequiredError";
+  }
+}

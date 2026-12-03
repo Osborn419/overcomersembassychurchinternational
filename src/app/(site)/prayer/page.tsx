@@ -1,0 +1,67 @@
+import type { Metadata } from "next";
+import { PageHero } from "@/components/site/page-hero";
+import { PrayerForm } from "@/components/forms/prayer-form";
+import { getActor } from "@/lib/auth/session";
+
+export const metadata: Metadata = {
+  title: "Prayer Request",
+  description:
+    "Share a prayer request confidentially with the pastoral team of Overcomers Embassy Church International.",
+  robots: { index: true, follow: true },
+};
+
+export const dynamic = "force-dynamic";
+
+export default async function PrayerPage() {
+  const actor = await getActor().catch(() => null);
+
+  return (
+    <>
+      <PageHero
+        eyebrow="Pastoral care"
+        title="Let us pray with you."
+        intro="Nothing is too small and nothing is too heavy. Your request goes directly to the pastoral team — never to a public page."
+      />
+
+      <div className="container-page grid gap-10 py-16 lg:grid-cols-[1fr_340px]">
+        <div className="card p-6 sm:p-8">
+          <PrayerForm signedIn={Boolean(actor)} defaultName={actor?.fullName ?? ""} />
+        </div>
+
+        <aside className="space-y-5">
+          <div className="rounded-2xl border border-line bg-white p-6">
+            <h2 className="font-display text-lg text-ink">How your request is handled</h2>
+            <ul className="mt-4 space-y-3">
+              {[
+                ["Confidential by default", "Only the pastoral team can read your request. It is never displayed on the website or in the app."],
+                ["You choose the audience", "Keep it between you and the pastoral team, or allow it to be shared privately with the prayer team."],
+                ["No automatic publishing", "Even with consent, nothing is published without a pastor reviewing it first."],
+                ["You can ask us to delete it", "Contact the church office and we will remove it from the system."],
+              ].map(([title, body]) => (
+                <li key={title} className="flex gap-2.5">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
+                  <div>
+                    <p className="text-[13px] font-semibold text-ink">{title}</p>
+                    <p className="mt-0.5 text-[12.5px] leading-relaxed text-stone">{body}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="rounded-2xl border border-gold/30 bg-[color-mix(in_oklab,var(--color-gold)_8%,white)] p-6">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-gold-deep">
+              Scripture
+            </p>
+            <p className="mt-2 font-display text-lg leading-snug text-ink">
+              &ldquo;Cast all your anxiety on him because he cares for you.&rdquo;
+            </p>
+            <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-stone">
+              1 Peter 5:7
+            </p>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}

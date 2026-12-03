@@ -1,0 +1,270 @@
+"use server";
+
+/**
+ * Authentication server actions: register, sign in, sign out, password change.
+ * All validation is server-side; nothing sensitive is returned to the browser
+ * beyond a success flag and a generic error message.
+ */
+import { redirect } from "next/navigation";
+import { headers } from "next/headers";
+import { q, queryOne } from "@/lib/db";
+import { ensureMigrated } from "@/lib/db/migrate";
+import { seedIfEmpty } from "@/lib/db/seed";
+import { checkPasswordPolicy, hashPassword, verifyPassword } from "@/lib/security/passwords";
+import { rateLimit } from "@/lib/ratelimit";
+import { requestContext } from "./session";
+import { destroySession, issueSession, revokeAllSessions, getActor } from "./session";
+import { recordActivity } from "@/lib/audit";
+import { registrationsOpen } from "@/lib/env";
+
+export interface ActionState {
+  ok: boolean;
+  message?: string;
+  fieldErrors?: Record<string, string>;
+  next?: string;
+}
+
+let bootstrapped = false;
+
+/** Ensure schema + baseline admin exist on first interaction (PGlite/dev only). */
+export async function ensureBootstrapped(): Promise<void> {
+  if (bootstrapped) return;
+  await ensureMigrated();
+  if (!registrationsOpen()) {
+    bootstrapped = true;
+    return;
+  }
+  const admin = await queryOne("SELECT id FROM profiles WHERE role = 'super_admin' LIMIT 1");
+  if (!admin) await seedIfEmpty();
+  bootstrapped = true;
+}
+
+function normaliseEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+
+export async function registerAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  if (!registrationsOpen()) {
+    return { ok: false, message: "Registration is currently closed. Please contact the church office." };
+  }
+  await ensureBootstrapped();
+
+  const ip = (await headers()).get("x-forwarded-for")?.split(",")[0] ?? "local";
+  const limit = rateLimit(`register:${ip}`, 5, 60 * 30);
+  if (!limit.allowed) {
+    return { ok: false, message: "Too many attempts. Please try again in a little while." };
+  }
+
+  const fullName = String(formData.get("fullName") ?? "").trim();
+  const email = normaliseEmail(String(formData.get("email") ?? ""));
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirmPassword") ?? "");
+  const phone = String(formData.get("phone") ?? "").trim() || null;
+  const country = String(formData.get("country") ?? "Ghana").trim() || "Ghana";
+  const city = String(formData.get("city") ?? "").trim() || null;
+  const consent = formData.get("leaderboardConsent") === "on";
+  const acceptTerms = formData.get("acceptTerms") === "on";
+
+  const fieldErrors: Record<string, string> = {};
+  if (fullName.length < 2) fieldErrors.fullName = "Please enter your full name.";
+  if (!EMAIL_PATTERN.test(email)) fieldErrors.email = "Please enter a valid email address.";
+  if (password !== confirm) fieldErrors.confirmPassword = "The passwords do not match.";
+  const policy = checkPasswordPolicy(password, [fullName, email.split("@")[0]]);
+  if (!policy.ok) fieldErrors.password = policy.problems.join(" ");
+  if (!acceptTerms) fieldErrors.acceptTerms = "Please accept the terms and privacy notice.";
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return { ok: false, message: "Please correct the highlighted fields.", fieldErrors };
+  }
+
+  const existing = await queryOne("SELECT id FROM profiles WHERE email_normalised = lower($1)", [email]);
+  if (existing) {
+    // Do not confirm which emails exist beyond what is necessary; registration
+    // must remain usable, so we give a clear, standard message.
+    return {
+      ok: false,
+      fieldErrors: { email: "An account with this email already exists. Try signing in instead." },
+    };
+  }
+
+  const hash = await hashPassword(password);
+  const rows = await q<{ id: string }>(
+    `INSERT INTO profiles
+       (email, password_hash, full_name, display_name, phone, country, city,
+        role, status, leaderboard_consent)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'member', 'active', $8)
+     RETURNING id`,
+    [email, hash, fullName, null, phone, country, city, consent],
+  );
+
+  const id = rows[0]?.id;
+  if (id) {
+    await q(
+      `INSERT INTO notifications (profile_id, kind, title, body, href)
+       VALUES ($1, 'welcome', $2, $3, '/portal/academy')`,
+      [
+        id,
+        "Welcome to the Embassy family",
+        "Your account is ready. Start with the Foundation Series in the Teaching Academy, and set your leaderboard preference in your profile at any time.",
+      ],
+    );
+    await issueSession(id, true);
+  }
+
+  redirect("/portal?welcome=1");
+}
+
+export async function loginAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  await ensureBootstrapped();
+
+  const { ipHash } = await requestContext();
+  const email = normaliseEmail(String(formData.get("email") ?? ""));
+  const password = String(formData.get("password") ?? "");
+  const remember = formData.get("remember") !== "off";
+  const totp = String(formData.get("totp") ?? "").trim();
+  const next = String(formData.get("next") ?? "/portal");
+
+  const ipLimit = rateLimit(`login-ip:${ipHash ?? "unknown"}`, 20, 60 * 15);
+  if (!ipLimit.allowed) {
+    return { ok: false, message: "Too many sign-in attempts. Please wait 15 minutes and try again." };
+  }
+
+  const profile = await queryOne<{
+    id: string;
+    password_hash: string;
+    status: string;
+    failed_login_count: number;
+    locked_until: string | null;
+    role: string;
+    full_name: string;
+    mfa_enabled: boolean;
+    mfa_secret: string | null;
+    must_change_password: boolean;
+  }>(
+    `SELECT id, password_hash, status, failed_login_count, locked_until, role, full_name,
+            mfa_enabled, mfa_secret, must_change_password
+       FROM profiles WHERE email_normalised = lower($1) LIMIT 1`,
+    [email],
+  );
+
+  const generic = { ok: false as const, message: "Those details do not match our records." };
+
+  if (!profile) {
+    // Constant-ish work: hash anyway to reduce timing signal.
+    await hashPassword(password).catch(() => undefined);
+    return generic;
+  }
+
+  if (profile.locked_until && new Date(profile.locked_until) > new Date()) {
+    return {
+      ok: false,
+      message: "This account is temporarily locked after repeated attempts. Please contact the church office.",
+    };
+  }
+
+  const valid = await verifyPassword(password, profile.password_hash);
+  if (!valid) {
+    const failures = profile.failed_login_count + 1;
+    const lock = failures >= 6 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+    await q(
+      "UPDATE profiles SET failed_login_count = $2, locked_until = $3 WHERE id = $1",
+      [profile.id, failures, lock],
+    );
+    if (lock) {
+      await recordActivity(null, {
+        action: "auth.locked",
+        entityType: "profile",
+        entityId: profile.id,
+        summary: `Account locked after ${failures} failed attempts`,
+      });
+    }
+    return generic;
+  }
+
+  if (profile.status !== "active") {
+    return {
+      ok: false,
+      message:
+        profile.status === "pending"
+          ? "Your account is awaiting approval from the membership team."
+          : "This account is not active. Please contact the church office.",
+    };
+  }
+
+  if (profile.mfa_enabled) {
+    const { verifyTotp } = await import("@/lib/security/tokens");
+    if (!totp) {
+      return { ok: false, message: "Enter the 6-digit code from your authenticator app to continue." };
+    }
+    if (!profile.mfa_secret || !verifyTotp(profile.mfa_secret, totp)) {
+      return { ok: false, message: "That verification code is not valid. Please try again." };
+    }
+  }
+
+  await issueSession(profile.id, remember);
+  await recordActivity(
+    { id: profile.id, email, fullName: profile.full_name, role: profile.role as never, status: "active", leaderboardConsent: false, mfaEnabled: profile.mfa_enabled, permissions: [] },
+    { action: "auth.sign_in", entityType: "profile", entityId: profile.id, summary: "Signed in" },
+  );
+
+  if (profile.must_change_password) {
+    redirect("/account/password?first=1");
+  }
+  redirect(next.startsWith("/") ? next : "/portal");
+}
+
+export async function logoutAction(): Promise<void> {
+  const actor = await getActor().catch(() => null);
+  if (actor) {
+    await recordActivity(actor, { action: "auth.sign_out", entityType: "profile", entityId: actor.id });
+  }
+  await destroySession();
+  redirect("/");
+}
+
+export async function changePasswordAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  const actor = await getActor();
+  if (!actor) return { ok: false, message: "Your session has ended. Please sign in again." };
+
+  const current = String(formData.get("currentPassword") ?? "");
+  const next = String(formData.get("newPassword") ?? "");
+  const confirm = String(formData.get("confirmPassword") ?? "");
+
+  const profile = await queryOne<{ password_hash: string }>(
+    "SELECT password_hash FROM profiles WHERE id = $1",
+    [actor.id],
+  );
+  if (!profile || !(await verifyPassword(current, profile.password_hash))) {
+    return { ok: false, fieldErrors: { currentPassword: "Your current password is incorrect." } };
+  }
+  if (next !== confirm) {
+    return { ok: false, fieldErrors: { confirmPassword: "The passwords do not match." } };
+  }
+  const policy = checkPasswordPolicy(next, [actor.fullName, actor.email.split("@")[0]]);
+  if (!policy.ok) return { ok: false, fieldErrors: { newPassword: policy.problems.join(" ") } };
+
+  const hash = await hashPassword(next);
+  await q(
+    "UPDATE profiles SET password_hash = $2, must_change_password = false, updated_at = now() WHERE id = $1",
+    [actor.id, hash],
+  );
+  await revokeAllSessions(actor.id);
+  await recordActivity(actor, {
+    action: "auth.password_change",
+    entityType: "profile",
+    entityId: actor.id,
+    summary: "Changed password; all sessions revoked",
+  });
+  redirect("/login?changed=1");
+}

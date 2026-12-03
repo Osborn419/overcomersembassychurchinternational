@@ -1,0 +1,28 @@
+{
+  "name": "Overcomers Embassy Church International",
+  "short_name": "Overcomers",
+  "description": "The Embassy in your pocket — sermons, the Overcomers Teaching Academy, announcements, events and your member portal.",
+  "id": "/",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#FBf9f4",
+  "theme_color": "#070B16",
+  "lang": "en-GH",
+  "dir": "ltr",
+  "categories": ["education", "lifestyle", "books"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/logo-mark.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Member portal", "url": "/portal", "description": "Your dashboard and progress" },
+    { "name": "Sermons", "url": "/sermons", "description": "Watch and listen" },
+    { "name": "Teaching Academy", "url": "/academy", "description": "Lessons and quizzes" },
+    { "name": "Monthly leaderboard", "url": "/leaderboard", "description": "Learning participation" }
+  ]
+}

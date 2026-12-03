@@ -1,0 +1,247 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PageHero } from "@/components/site/page-hero";
+import { Blocks } from "@/components/content/blocks";
+import { AttemptStarter } from "@/components/academy/attempt-starter";
+import { ReadingProgress } from "@/components/academy/reading-progress";
+import { Badge, ButtonLink, Notice } from "@/components/ui";
+import { getTeachingBySlug } from "@/lib/content";
+import { markdownToBlocks } from "@/lib/blocks";
+import { getActor } from "@/lib/auth/session";
+import { q, queryOne } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const teaching = await getTeachingBySlug(slug).catch(() => null);
+  if (!teaching) return { title: "Teaching not found" };
+  return {
+    title: teaching.title,
+    description: teaching.summary ?? undefined,
+  };
+}
+
+export default async function TeachingPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const teaching = await getTeachingBySlug(slug);
+  if (!teaching) notFound();
+
+  const actor = await getActor().catch(() => null);
+
+  const myBest = actor && teaching.quiz
+    ? await queryOne<{ best: number; attempts: number }>(
+        `SELECT MAX(score_percent)::int AS best, COUNT(*)::int AS attempts
+           FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status IN ('submitted','expired')`,
+        [actor.id, teaching.quiz.id],
+      )
+    : null;
+
+  const lastResult = actor && teaching.quiz
+    ? await queryOne<{ id: string }>(
+        `SELECT id FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status = 'submitted'
+          ORDER BY submitted_at DESC LIMIT 1`,
+        [actor.id, teaching.quiz.id],
+      )
+    : null;
+
+  const progress = actor
+    ? await queryOne<{ progress_percent: number; status: string }>(
+        "SELECT progress_percent, status FROM teaching_progress WHERE profile_id = $1 AND teaching_id = $2",
+        [actor.id, teaching.id],
+      )
+    : null;
+
+  const blocks = markdownToBlocks(teaching.body ?? "");
+
+  return (
+    <>
+      <PageHero
+        eyebrow={teaching.series ?? "Teaching"}
+        title={teaching.title}
+        intro={teaching.summary ?? undefined}
+        aside={
+          <div className="w-full max-w-xs space-y-2 rounded-2xl border border-white/12 bg-white/[0.05] p-5 text-[12px] text-white/65">
+            <div className="flex justify-between">
+              <span>Level</span>
+              <span className="font-semibold text-white">{teaching.level}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Reading time</span>
+              <span className="font-semibold text-white">{teaching.estimatedMinutes ?? 10} min</span>
+            </div>
+            {teaching.quiz && (
+              <>
+                <div className="flex justify-between">
+                  <span>Assessment</span>
+                  <span className="font-semibold text-white">{teaching.quiz.question_count} questions</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Time limit</span>
+                  <span className="font-semibold text-white">
+                    {teaching.quiz.time_limit_minutes ? `${teaching.quiz.time_limit_minutes} min` : "None"}
+                  </span>
+                </div>
+              </>
+            )}
+            {teaching.scriptureRefs.length > 0 && (
+              <div className="border-t border-white/10 pt-2.5">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-white/40">Scripture</p>
+                <p className="mt-1 text-white/75">{teaching.scriptureRefs.join(" · ")}</p>
+              </div>
+            )}
+          </div>
+        }
+      />
+
+      <div className="container-page grid gap-10 py-14 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <article className="min-w-0">
+          <Blocks blocks={blocks} />
+
+          {teaching.contentStatus === "placeholder" && (
+            <div className="mt-8">
+              <Notice tone="warning" title="Draft content">
+                This teaching has not yet been approved by the Quiz Administrator. It is visible
+                here for review only.
+              </Notice>
+            </div>
+          )}
+
+          {teaching.quiz && (
+            <section id="assessment" className="mt-12 scroll-mt-32">
+              <div className="card overflow-hidden">
+                <div className="border-b border-line bg-mist px-6 py-5">
+                  <p className="eyebrow">Assessment</p>
+                  <h2 className="mt-1.5 font-display text-xl text-ink">{teaching.quiz.title}</h2>
+                  {teaching.quiz.instructions && (
+                    <p className="mt-2 text-[13px] leading-relaxed text-stone">
+                      {teaching.quiz.instructions}
+                    </p>
+                  )}
+                </div>
+                <div className="px-6 py-5">
+                  <dl className="grid grid-cols-2 gap-4 text-[12.5px] sm:grid-cols-4">
+                    <div>
+                      <dt className="text-stone/60">Questions</dt>
+                      <dd className="mt-0.5 font-semibold text-ink">{teaching.quiz.question_count}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone/60">Pass mark</dt>
+                      <dd className="mt-0.5 font-semibold text-ink">{teaching.quiz.pass_mark}%</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone/60">Time limit</dt>
+                      <dd className="mt-0.5 font-semibold text-ink">
+                        {teaching.quiz.time_limit_minutes ? `${teaching.quiz.time_limit_minutes} min` : "None"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone/60">Attempts</dt>
+                      <dd className="mt-0.5 font-semibold text-ink">
+                        {teaching.quiz.max_attempts ?? "Unlimited"}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {myBest && myBest.attempts > 0 && (
+                    <div className="mt-5 rounded-xl border border-line bg-white px-4 py-3">
+                      <p className="text-[12.5px] text-stone">
+                        Your best score:{" "}
+                        <span className="font-semibold text-ink">{myBest.best ?? 0}%</span> across{" "}
+                        {myBest.attempts} attempt{myBest.attempts === 1 ? "" : "s"}.
+                      </p>
+                      {lastResult && (
+                        <Link
+                          href={`/academy/result/${lastResult.id}`}
+                          className="link-underline mt-1 inline-block text-[12px] font-semibold text-gold-deep"
+                        >
+                          Review your last result
+                        </Link>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-6">
+                    {actor ? (
+                      <AttemptStarter
+                        quizId={teaching.quiz.id}
+                        slug={teaching.slug}
+                        maxAttempts={teaching.quiz.max_attempts}
+                        usedAttempts={myBest?.attempts ?? 0}
+                      />
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <ButtonLink href={`/login?next=/academy/${teaching.slug}`}>
+                          Sign in to take the assessment
+                        </ButtonLink>
+                        <ButtonLink href="/register" variant="outline">
+                          Create a free account
+                        </ButtonLink>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+        </article>
+
+        <aside className="space-y-4 lg:sticky lg:top-28 lg:self-start">
+          <div className="card p-5">
+            <p className="eyebrow">Your progress</p>
+            {actor ? (
+              <>
+                <p className="mt-2 text-[13px] text-stone">
+                  {progress?.status === "completed" ? (
+                    <Badge tone="success">Completed</Badge>
+                  ) : progress ? (
+                    <Badge tone="gold">In progress · {progress.progress_percent}%</Badge>
+                  ) : (
+                    <Badge>Not started</Badge>
+                  )}
+                </p>
+                <div className="mt-4">
+                  <ReadingProgress teachingId={teaching.id} />
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-[12.5px] leading-relaxed text-stone">
+                Sign in to save your place and track completed teachings.
+              </p>
+            )}
+          </div>
+
+          <div className="card p-5">
+            <p className="eyebrow">Study notes</p>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-stone">
+              Read with a Bible open. Note the verses you want to return to, and bring your questions
+              to the pastoral team.
+            </p>
+            {teaching.scriptureRefs.length > 0 && (
+              <ul className="mt-3 space-y-1.5">
+                {teaching.scriptureRefs.map((reference) => (
+                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-ink/80">
+                    <span className="h-1 w-1 rounded-full bg-gold" />
+                    {reference}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-line bg-white p-5">
+            <p className="eyebrow">Continue</p>
+            <Link href="/academy" className="link-underline mt-2 inline-block text-[13px] font-semibold text-gold-deep">
+              Back to the Academy
+            </Link>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
