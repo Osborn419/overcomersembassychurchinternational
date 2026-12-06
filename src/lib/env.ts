@@ -59,8 +59,52 @@ const HOSTING_PLATFORM_VARS = [
   "GOOGLE_CLOUD_PROJECT",
 ] as const;
 
-/** A URL that stays on this machine. */
-const LOOPBACK_URL = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i;
+/**
+ * The only hostnames that count as loopback.
+ *
+ * `URL` lower-cases and IDNA-normalises `hostname`, so a case variant cannot
+ * slip through. `0.0.0.0` is deliberately absent: it is the unspecified address,
+ * not a loopback address, and a URL naming it does not identify this machine.
+ * IPv4-mapped IPv6 (`[::ffff:127.0.0.1]`) normalises to `[::ffff:7f00:1]`, which
+ * also misses — fail closed.
+ */
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether a site URL is an explicitly local origin.
+ *
+ * Parsed with the WHATWG `URL` parser rather than matched with a pattern, so
+ * lookalikes such as `localhost.attacker.example` or `127.0.0.1.nip.io` cannot
+ * pass: those produce a *different* hostname, and only an exact match is
+ * accepted. Rejected outright:
+ *
+ *   - anything that does not parse as a URL,
+ *   - any scheme other than http/https,
+ *   - credentials in the URL (`http://user:pass@localhost`),
+ *   - invalid or out-of-range ports (the parser throws; we fail closed),
+ *   - `0.0.0.0`, private LAN addresses, and every non-loopback hostname.
+ *
+ * The database policy uses this as an *affirmative* local signal, and
+ * `deploymentEvidence()` uses its inverse to decide whether a site URL points at
+ * a public origin, so the two can never disagree about what "local" means.
+ */
+export function isLoopbackSiteUrl(value: string | undefined): boolean {
+  const site = value?.trim();
+  if (!site) return false;
+
+  let url: URL;
+  try {
+    url = new URL(site);
+  } catch {
+    // Malformed, or an invalid/out-of-range port — the parser rejects both.
+    return false;
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username !== "" || url.password !== "") return false;
+
+  return LOOPBACK_HOSTNAMES.has(url.hostname);
+}
 
 /**
  * Evidence that this process is a real deployment rather than a local run.
@@ -79,7 +123,7 @@ export function deploymentEvidence(
     return "OECI_PUBLIC_PHOTOGRAPHS=1 marks a public deployment";
   }
   const site = env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (site && !LOOPBACK_URL.test(site)) {
+  if (site && !isLoopbackSiteUrl(site)) {
     return "NEXT_PUBLIC_SITE_URL points at a public origin";
   }
   return null;

@@ -13,6 +13,7 @@ import {
   dbDriver,
   databaseUrl,
   deploymentEvidence,
+  isLoopbackSiteUrl,
   pgliteDataDir,
   tlsPolicyRefusal,
   verifyDatabaseCertificate,
@@ -194,9 +195,10 @@ export type DatabasePolicy = {
  *      must never become a way to run the public site on an embedded database,
  *      so it is consulted only after the deployment question is settled.
  *   2. With no deployment evidence, a production-mode process (which is what
- *      `next start` looks like locally) still has to opt in explicitly. That
- *      keeps the local preview working while making the embedded engine a
- *      conscious choice rather than a silent default.
+ *      `next start` looks like locally) still has to prove it is a *local*
+ *      preview: an explicit `OECI_ALLOW_PGLITE=1` **and** a loopback
+ *      `NEXT_PUBLIC_SITE_URL`. An unset or public URL is refused, so a server
+ *      started with a stray flag cannot silently land on an embedded database.
  *   3. Everything else — `npm run dev`, tests — gets PGlite with no ceremony.
  */
 export function databasePolicy(
@@ -211,18 +213,51 @@ export function databasePolicy(
     };
   }
   if (env.NODE_ENV === "production") {
-    if (env.OECI_ALLOW_PGLITE === "1") {
+    /*
+     * Production-mode default deny. PGlite needs TWO positive signals: an
+     * explicit opt-in AND an explicitly local origin. Anything else — an unset
+     * site URL, a public site URL, or a bare production process — is refused.
+     *
+     * Requiring the URL is what closes the old gap: a real server started with a
+     * stray `OECI_ALLOW_PGLITE=1` and no site URL used to be indistinguishable
+     * from a laptop, because both looked like "production with the flag". A
+     * local preview always knows its own origin, so demanding it costs a genuine
+     * preview nothing and makes an accidental server opt-in impossible.
+     */
+    const optedIn = env.OECI_ALLOW_PGLITE === "1";
+
+    /*
+     * Reaching this point already implies the site URL is either unset or a
+     * loopback origin: anything else is caught by `deploymentEvidence()` above and
+     * never gets here. So a loopback check is all that is needed to distinguish a
+     * local preview from a bare server.
+     */
+    if (optedIn && isLoopbackSiteUrl(env.NEXT_PUBLIC_SITE_URL)) {
       return {
         location: "local",
         pgliteAllowed: true,
-        reason: "local production-mode process with OECI_ALLOW_PGLITE=1",
+        reason:
+          `local production-mode preview at ${env.NEXT_PUBLIC_SITE_URL?.trim()} ` +
+          "with OECI_ALLOW_PGLITE=1",
       };
     }
+
+    if (!optedIn) {
+      return {
+        location: "local",
+        pgliteAllowed: false,
+        reason:
+          "NODE_ENV=production without OECI_ALLOW_PGLITE=1; set it only for a local preview " +
+          "with a loopback NEXT_PUBLIC_SITE_URL",
+      };
+    }
+
     return {
       location: "local",
       pgliteAllowed: false,
       reason:
-        "NODE_ENV=production without OECI_ALLOW_PGLITE=1; set it only for a local preview",
+        "OECI_ALLOW_PGLITE=1 but NEXT_PUBLIC_SITE_URL is unset; a local preview must name " +
+        "its own loopback origin",
     };
   }
   return { location: "local", pgliteAllowed: true, reason: "local development or test process" };

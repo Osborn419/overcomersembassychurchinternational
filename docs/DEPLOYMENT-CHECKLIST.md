@@ -80,7 +80,7 @@ Copy the output into `IP_HASH_SALT`. Do not reuse it anywhere else.
 | --- | --- |
 | `OECI_PREVIEW_PHOTOGRAPHS` | Shows the internal review bar to the public |
 | `OECI_PREVIEW_NOTES` | Surfaces unpublished draft notes |
-| `OECI_ALLOW_PGLITE` | It is refused on a deployment anyway, but do not rely on that |
+| `OECI_ALLOW_PGLITE` | Refused on a deployment anyway — deployment evidence vetoes it, and in production mode it additionally requires a **loopback** `NEXT_PUBLIC_SITE_URL`. Do not set it, and do not rely on the guard as a substitute for setting `DATABASE_URL` |
 | `DB_SSL_NO_VERIFY` | Certificate verification is mandatory in production and this value is ignored |
 | `DEMO_PASSWORD` | Only for local development fixtures |
 | `OECI_FRAME_ANCESTORS` | Leave unset. It exists so the hosted preview can embed the site |
@@ -363,7 +363,9 @@ using:
 
 You will meet PGlite in two places: local development (`npm run dev`, where it is
 the intended default) and the local production preview (`next start` with
-`OECI_ALLOW_PGLITE=1`). **Neither belongs on the live site.** The code refuses to
+`OECI_ALLOW_PGLITE=1` **and** a loopback `NEXT_PUBLIC_SITE_URL`, e.g.
+`http://localhost:4500`). In production mode both are required; either one alone is
+refused. **Neither belongs on the live site.** The code refuses to
 use PGlite whenever it can tell it is on a real deployment, and that refusal is
 deliberate — a site running on PGlite would lose data the first time it restarted.
 
