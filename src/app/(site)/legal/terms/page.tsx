@@ -1,0 +1,63 @@
+import type { Metadata } from "next";
+import { PageHero } from "@/components/site/page-hero";
+
+export const metadata: Metadata = {
+  title: "Terms of Use",
+  description: "The terms that govern use of the Overcomers Embassy Church International platform.",
+};
+
+export default function TermsPage() {
+  return (
+    <>
+      <PageHero
+        eyebrow="Legal"
+        title="Terms of use."
+        intro="A few clear commitments between the church and everyone who uses this platform."
+      />
+
+      <div className="container-page max-w-3xl py-16">
+        <div className="prose-sacred">
+          <p className="not-prose rounded-xl border border-warn-bd bg-warn-bg px-4 py-3 text-[12.5px] leading-relaxed text-warn-fg">
+            <strong>About these terms.</strong> These are working platform documents setting out the
+            basis on which this website may be used. They should receive appropriate legal review
+            before the website is launched publicly.
+          </p>
+
+          <h2>Your account</h2>
+          <ul>
+            <li>Keep your password private. You are responsible for activity under your account.</li>
+            <li>Give accurate details; you may update them at any time in your portal.</li>
+            <li>One account per person. Administrators may suspend accounts that are misused.</li>
+          </ul>
+
+          <h2>Learning and recognition</h2>
+          <ul>
+            <li>Quiz scores are calculated by the server. Attempts are recorded and cannot be altered by the browser.</li>
+            <li>Attempt limits and time limits are set per quiz by the Quiz Administrator.</li>
+            <li>The monthly leaderboard measures participation in learning; it is not a statement about anyone's spiritual standing.</li>
+            <li>Winners are reviewed and approved by the Head Pastor before any public announcement.</li>
+          </ul>
+
+          <h2>Content</h2>
+          <p>
+            Teachings, sermons, logos and media belong to the church. You may share links freely, but
+            please request permission before republishing or repurposing church material.
+          </p>
+
+          <h2>Acceptable use</h2>
+          <ul>
+            <li>Do not attempt to access data that is not yours.</li>
+            <li>Do not use the platform to harass, defraud or impersonate anyone.</li>
+            <li>Report security concerns to the church office promptly.</li>
+          </ul>
+
+          <h2>Changes</h2>
+          <p>
+            These terms may be updated as the platform develops. Material changes will be announced
+            in the members' portal.
+          </p>
+        </div>
+      </div>
+    </>
+  );
+}

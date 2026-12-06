@@ -1,0 +1,511 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Overcomers Embassy Church International — design tokens
+   Direction: deep navy/ink, warm white, restrained gold. Editorial serif for
+   display, humanist sans for interface. Subject to church approval.
+--------------------------------------------------------------------------- */
+
+@theme {
+  --font-display: "Playfair Display Variable", "Iowan Old Style", Georgia, serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* ---------------------------------------------------------------------
+     Header breakpoint.
+     The desktop bar needs ~1000px of content (196 brand + 636 nav + 250
+     controls) plus 64px of container padding, so anything under about
+     1100px would start squeezing the labels. `xl` (1280px) was chosen by
+     the kit, not by measurement, and left only ~100px of headroom at the
+     1280px step. 1180px is the smallest width where every label, CTA and
+     the theme selector sit comfortably — below it the drawer takes over.
+     Used as `nav:` in the header.
+  --------------------------------------------------------------------- */
+  --breakpoint-nav: 1180px;
+
+  /* ---------------------------------------------------------------------
+     Semantic surface tokens. These are INDIRECT: each one points at a
+     runtime custom property (--t-*) that is redefined per theme. Tailwind
+     emits `var(--color-surface)`, which resolves at paint time, so a
+     component written once with `bg-surface` is correct in every theme.
+     Use these for page furniture. Use the raw palette below only for
+     sections that are deliberately dark in all themes (photography,
+     the hero, the footer, the crest panels).
+  --------------------------------------------------------------------- */
+  --color-canvas: var(--t-canvas);
+  --color-subtle: var(--t-subtle);
+  --color-surface: var(--t-surface);
+  --color-raised: var(--t-raised);
+  --color-fg: var(--t-fg);
+  --color-fg-soft: var(--t-fg-soft);
+  --color-muted: var(--t-muted);
+  --color-rule: var(--t-rule);
+
+  /* Raw palette — theme-independent. */
+  --color-ink: #070b16;
+  --color-ink-soft: #0b1428;
+  --color-navy: #0b1428;
+  --color-navy-700: #111f3a;
+  --color-navy-600: #1a2b4a;
+  --color-mist: #f4f6f8;
+  --color-parchment: #fbfcfd;
+  --color-gold: #c8a45c;
+  --color-gold-soft: #e4ce9b;
+  --color-gold-deep: #82622a;
+  --color-stone: #616675;
+  --color-line: #e2e6eb;
+  --color-accent: var(--t-accent);
+  /* Deliberate navy brand bands. Light keeps them navy BY DESIGN; dark lifts
+     them one step above the page so the band still reads as a distinct plane. */
+  --color-band: var(--t-band);
+  --color-band-soft: var(--t-band-soft);
+  --color-band-fg: var(--t-band-fg);
+  --color-band-muted: var(--t-band-muted);
+  --color-band-rule: var(--t-band-rule);
+  --color-band-accent: var(--t-band-accent);
+  --color-ok-bg: var(--t-ok-bg);
+  --color-ok-fg: var(--t-ok-fg);
+  --color-ok-bd: var(--t-ok-bd);
+  --color-warn-bg: var(--t-warn-bg);
+  --color-warn-fg: var(--t-warn-fg);
+  --color-warn-bd: var(--t-warn-bd);
+  --color-danger-bg: var(--t-danger-bg);
+  --color-danger-fg: var(--t-danger-fg);
+  --color-danger-bd: var(--t-danger-bd);
+
+  --shadow-lift: 0 1px 2px rgb(7 11 22 / 0.04), 0 12px 32px -12px rgb(7 11 22 / 0.18);
+  --shadow-soft: 0 1px 3px rgb(7 11 22 / 0.06);
+  --radius-card: 18px;
+
+  --animate-rise: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-fade: fade 0.9s ease both;
+}
+
+/* =====================================================================
+   THEME DEFINITIONS
+   System default, explicit override via [data-theme] on <html>.
+   Light = white / cool neutral (never cream). Dark = deep navy.
+===================================================================== */
+:root,
+[data-theme="light"] {
+  --t-canvas: #fbfcfd;
+  --t-subtle: #f4f6f8;
+  --t-surface: #ffffff;
+  --t-raised: #ffffff;
+  --t-fg: #070b16;
+  --t-fg-soft: #2c3040;
+  --t-muted: #616675;
+  --t-rule: #e2e6eb;
+  --t-accent: #82622a;
+  /* Light mode carries NO large dark surface. The band is a cool near-white
+     plane, one step above the canvas, so the masthead reads as a distinct
+     architectural layer rather than a colour inversion. Navy lives in type,
+     logo, icons, rules and small accents — never as a full-width fill. */
+  --t-band: #eef1f6;
+  --t-band-soft: #f7f9fb;
+  --t-band-fg: #0a1224;
+  --t-band-muted: #4d5568;
+  --t-band-rule: #dbe1e9;
+  --t-band-accent: #82622a;   /* gold-deep: readable on the light band */
+  --t-ok-bg: #eef7f1;  --t-ok-fg: #1c5133;  --t-ok-bd: #c3e2d0;
+  --t-warn-bg: #fdf5e6; --t-warn-fg: #6b4a12; --t-warn-bd: #ecd9ae;
+  --t-danger-bg: #fdf0f1; --t-danger-fg: #7d2230; --t-danger-bd: #efc9cf;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --t-canvas: #070b16;
+  --t-subtle: #0b1428;
+  --t-surface: #0e1729;
+  --t-raised: #131f36;
+  --t-fg: #f2f4f8;
+  --t-fg-soft: #d5dae4;
+  --t-muted: #9aa4b8;
+  --t-rule: #22304a;
+  --t-accent: #e4ce9b;
+  --t-band: #101b30;        /* one step above canvas, one below raised */
+  --t-band-soft: #16243c;
+  --t-band-fg: #f2f4f8;
+  --t-band-muted: #a8b3c6;
+  --t-band-rule: #26354f;
+  --t-band-accent: #e4ce9b;
+  /* `gold-deep` is the gold that reads well on white. On navy it turns muddy
+     and falls to 3.2:1, so in Dark it is re-pointed at the light gold the rest
+     of the dark theme already uses — one override, not fifty call sites. */
+  --color-gold-deep: #e4ce9b;
+  --t-ok-bg: #122a20;  --t-ok-fg: #93d9b0;  --t-ok-bd: #23543c;
+  --t-warn-bg: #2b2312; --t-warn-fg: #e6c987; --t-warn-bd: #55461f;
+  --t-danger-bg: #2c1620; --t-danger-fg: #f0a3b1; --t-danger-bd: #5a2837;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    --t-canvas: #070b16;
+    --t-subtle: #0b1428;
+    --t-surface: #0e1729;
+    --t-raised: #131f36;
+    --t-fg: #f2f4f8;
+    --t-fg-soft: #d5dae4;
+    --t-muted: #9aa4b8;
+    --t-rule: #22304a;
+    --t-accent: #e4ce9b;
+  --t-band: #101b30;        /* one step above canvas, one below raised */
+  --t-band-soft: #16243c;
+  --t-band-fg: #f2f4f8;
+  --t-band-muted: #a8b3c6;
+  --t-band-rule: #26354f;
+  --t-band-accent: #e4ce9b;
+  /* `gold-deep` is the gold that reads well on white. On navy it turns muddy
+     and falls to 3.2:1, so in Dark it is re-pointed at the light gold the rest
+     of the dark theme already uses — one override, not fifty call sites. */
+  --color-gold-deep: #e4ce9b;
+  --t-ok-bg: #122a20;  --t-ok-fg: #93d9b0;  --t-ok-bd: #23543c;
+  --t-warn-bg: #2b2312; --t-warn-fg: #e6c987; --t-warn-bd: #55461f;
+  --t-danger-bg: #2c1620; --t-danger-fg: #f0a3b1; --t-danger-bd: #5a2837;
+    color-scheme: dark;
+  }
+}
+
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --header-h: 76px;
+    --preview-bar-h: 0px;
+  }
+
+  * { border-color: var(--color-line); }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-h) + var(--preview-bar-h, 0px) + 24px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+
+  body {
+    background: var(--t-canvas);
+    color: var(--t-fg);
+    transition: background-color 220ms ease, color 220ms ease;
+    font-family: var(--font-sans);
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+  }
+
+  p { text-wrap: pretty; }
+
+  ::selection {
+    background: var(--color-gold-soft);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--t-accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
+  input, select, textarea { font: inherit; color: inherit; }
+}
+
+@layer components {
+  .container-page {
+    width: 100%;
+    max-width: 1200px;
+    margin-inline: auto;
+    padding-inline: 1.25rem;
+  }
+  @media (min-width: 768px) {
+    .container-page { padding-inline: 2rem; }
+  }
+
+  .eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--t-accent);
+  }
+
+  .rule-gold {
+    height: 1px;
+    background: linear-gradient(90deg, var(--color-gold), transparent);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 999px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 0.75rem 1.5rem;
+    transition: transform 140ms ease, background-color 140ms ease, color 140ms ease,
+      border-color 140ms ease, box-shadow 140ms ease;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--color-gold);
+    color: var(--color-ink);
+    box-shadow: 0 8px 24px -12px rgb(200 164 92 / 0.9);
+  }
+  .btn-primary:hover { background: var(--color-gold-soft); }
+
+  .btn-ink {
+    background: var(--t-fg);
+    color: var(--t-surface);
+  }
+  .btn-ink:hover { background: color-mix(in oklab, var(--t-fg) 86%, var(--t-surface)); }
+
+  .btn-outline {
+    border: 1px solid color-mix(in oklab, var(--t-fg) 24%, transparent);
+    color: var(--t-fg);
+    background: transparent;
+  }
+  .btn-outline:hover {
+    border-color: var(--t-fg);
+    background: color-mix(in oklab, var(--t-fg) 6%, transparent);
+  }
+    /* "Ghost on the band" — a secondary action sitting on the band plane.
+       It used to be hard-white, which made it invisible the moment the band
+       became light. It now derives from the band tokens. */
+    .btn-ghost-light {
+      border: 1px solid color-mix(in oklab, var(--t-band-fg) 26%, transparent);
+      color: var(--t-band-fg);
+    }
+    .btn-ghost-light:hover {
+      background: color-mix(in oklab, var(--t-band-fg) 7%, transparent);
+      border-color: color-mix(in oklab, var(--t-band-fg) 40%, transparent);
+    }
+
+  .btn-sm { padding: 0.5rem 1rem; font-size: 0.8125rem; min-height: 38px; }
+
+  .card {
+    background: var(--t-surface);
+    border: 1px solid var(--t-rule);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .card-hover {
+    transition: box-shadow 200ms ease, transform 200ms ease, border-color 200ms ease;
+  }
+  .card-hover:hover {
+    box-shadow: var(--shadow-lift);
+    transform: translateY(-2px);
+    border-color: color-mix(in oklab, var(--color-gold) 45%, var(--color-line));
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 999px;
+    border: 1px solid var(--t-rule);
+    background: var(--t-surface);
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--t-muted);
+  }
+
+  .chip-gold {
+    border-color: color-mix(in oklab, var(--color-gold) 55%, var(--t-rule));
+    background: color-mix(in oklab, var(--color-gold) 12%, var(--t-surface));
+    color: var(--t-accent);
+  }
+
+  .field-label {
+    display: block;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--t-fg);
+    margin-bottom: 0.375rem;
+  }
+
+  .field-input {
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid var(--t-rule);
+    background: var(--t-surface);
+    color: var(--t-fg);
+    padding: 0.6875rem 0.875rem;
+    font-size: 0.9375rem;
+    min-height: 44px;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .field-input::placeholder { color: #9aa0ac; }
+  .field-input:focus {
+    outline: none;
+    border-color: var(--color-gold);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-gold) 22%, transparent);
+  }
+  .field-hint { font-size: 0.75rem; color: var(--color-stone); margin-top: 0.375rem; }
+  .field-error { font-size: 0.75rem; color: #b42318; margin-top: 0.375rem; }
+
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  .data-table th {
+    text-align: left;
+    font-size: 0.6875rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--color-stone);
+    font-weight: 600;
+    padding: 0.75rem 0.875rem;
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .data-table td {
+    padding: 0.875rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--color-line) 70%, var(--t-rule));
+    vertical-align: middle;
+  }
+  .data-table tr:last-child td { border-bottom: 0; }
+
+  .prose-sacred {
+    font-size: 1.0625rem;
+    line-height: 1.75;
+    color: var(--t-fg-soft);
+  }
+  .prose-sacred h2 {
+    font-size: 1.75rem;
+    margin-top: 2.5rem;
+    margin-bottom: 0.875rem;
+  }
+  .prose-sacred h3 {
+    font-size: 1.25rem;
+    margin-top: 2rem;
+    margin-bottom: 0.5rem;
+  }
+  .prose-sacred p { margin-bottom: 1.125rem; }
+  .prose-sacred ul { margin: 0 0 1.125rem 1.25rem; list-style: disc; }
+  .prose-sacred li { margin-bottom: 0.4rem; }
+  .prose-sacred blockquote {
+    border-left: 2px solid var(--color-gold);
+    padding-left: 1.25rem;
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    color: var(--t-fg);
+    margin: 1.75rem 0;
+  }
+
+  .link-underline {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--color-gold) 70%, transparent);
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+  }
+  .link-underline:hover { text-decoration-color: var(--color-gold); }
+
+  .grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.35;
+    background-image: radial-gradient(circle at 1px 1px, rgb(255 255 255 / 0.06) 1px, transparent 0);
+    background-size: 22px 22px;
+  }
+
+  .skip-link {
+    position: fixed;
+    left: 1rem;
+    top: -100px;
+    z-index: 100;
+    background: var(--color-ink);
+    color: #fff;
+    padding: 0.75rem 1rem;
+    border-radius: 10px;
+    transition: top 150ms ease;
+  }
+  .skip-link:focus { top: 1rem; }
+
+  .skeleton {
+    background: linear-gradient(90deg, #efece4 25%, #f7f5f0 50%, #efece4 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s ease-in-out infinite;
+    border-radius: 8px;
+  }
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+}
+
+/* =====================================================================
+   SITE CHROME
+   The header and footer sit on every page, so they must follow the theme
+   rather than pinning themselves to navy. Light: white bar, ink text.
+   Dark: navy bar, light text. Both keep the navy/gold identity.
+===================================================================== */
+/*
+   The header is a full-width band of the page's own canvas, closed by a single
+   hairline. It deliberately carries NO shadow and NO blur: both of those are what
+   make a bar read as a separate component floating over the page. Opaque canvas
+   plus one rule means it reads as the top edge of the page itself — which is also
+   what keeps the navigation legible over photographs, where a translucent bar
+   turned the labels to mush.
+*/
+.site-header { background: var(--t-canvas); border-color: var(--t-rule); }
+.site-header.is-transparent { background: transparent; border-color: transparent; }
+.site-header.is-solid { background: var(--t-canvas); box-shadow: none; backdrop-filter: none; }
+
+.site-header-brand { color: var(--t-fg); }
+.site-header-icon { color: var(--t-fg); }
+
+.header-link {
+  color: var(--t-muted);
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.header-link:hover { color: var(--t-fg); background: color-mix(in oklab, var(--t-fg) 6%, transparent); }
+.header-link.is-active { color: var(--t-accent); font-weight: 600; }
+
+/* While the transparent header sits over the homepage opening, its chrome must
+   follow the theme. It previously forced white on the assumption that the hero
+   was always dark — which made the whole navigation invisible the moment the
+   hero became light. It now derives from the same band tokens as the hero. */
+.site-header.on-hero { background: transparent; border-color: transparent; }
+.site-header.on-hero .site-header-brand,
+.site-header.on-hero .site-header-icon { color: var(--t-band-fg); }
+.site-header.on-hero .header-link { color: var(--t-band-muted); }
+.site-header.on-hero .header-link:hover {
+  color: var(--t-band-fg);
+  background: color-mix(in oklab, var(--t-band-fg) 7%, transparent);
+}
+.site-header.on-hero .header-link.is-active { color: var(--t-band-accent); }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+}
