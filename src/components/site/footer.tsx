@@ -1,0 +1,89 @@
+import Link from "next/link";
+import { LogoMark } from "@/components/brand/logo";
+import { CHURCH, NAVIGATION } from "@/lib/church";
+
+export function SiteFooter() {
+  const year = new Date().getFullYear();
+  return (
+    <footer className="relative overflow-hidden border-t border-rule bg-subtle text-fg">
+      <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gold/[0.07] blur-3xl" />
+      <div className="container-page relative py-16">
+        <div className="grid gap-12 lg:grid-cols-[1.3fr_2.7fr]">
+          <div>
+            <div className="flex items-center gap-3">
+              <LogoMark size={46} className="text-fg" />
+              <div>
+                <p className="font-display text-lg leading-tight text-fg">{CHURCH.name}</p>
+                <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.3em] text-[color:var(--t-accent)]">
+                  {CHURCH.motto}
+                </p>
+              </div>
+            </div>
+            <p className="mt-5 max-w-sm text-sm leading-relaxed text-muted">
+              A house of overcomers in {CHURCH.country} and across the nations — teaching the
+              Word, raising disciples and celebrating every victory in Christ.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <span className="chip">PWA ready</span>
+              <span className="chip">
+                {CHURCH.defaultTimezone.replace("_", " ")}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
+            {NAVIGATION.footer.map((group) => (
+              <div key={group.heading}>
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
+                  {group.heading}
+                </h3>
+                <ul className="mt-4 space-y-2.5">
+                  {group.links.map((link) => (
+                    <li key={link.href}>
+                      <Link
+                        href={link.href}
+                        className="text-[13px] text-muted transition-colors hover:text-fg"
+                      >
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-14 border-t border-rule pt-6">
+          <div className="flex flex-col gap-4 text-[12px] text-muted md:flex-row md:items-center md:justify-between">
+            <p>
+              &copy; {year} {CHURCH.name}. All rights reserved.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <Link href="/legal/privacy" className="hover:text-fg">
+                Privacy &amp; consent
+              </Link>
+              <Link href="/legal/terms" className="hover:text-fg">
+                Terms of use
+              </Link>
+              <Link href="/contact" className="hover:text-fg">
+                Contact
+              </Link>
+              <span className="text-muted">
+                Head Pastor: {CHURCH.headPastor.name}
+              </span>
+            </div>
+          </div>
+          <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-muted">
+              Everything the church has supplied is published: its location, service times, the
+              December programmes, the sermon summaries and its own photographs. Where a section is
+              empty it is because the information has not been supplied — the biography, statement
+              of faith, ministries, social accounts and giving details are left blank rather than
+              invented. The monthly leaderboard reflects learning participation only — never
+              spiritual worth.
+          </p>
+        </div>
+      </div>
+    </footer>
+  );
+}

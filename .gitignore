@@ -1,0 +1,109 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# Next.js
+/.next/
+/out/
+next-env.d.ts
+
+# Production
+/build
+
+# Local data (PGlite files, generated .env.local, certificates)
+/data
+/.local-data
+/env.generated
+.env*.local
+
+# Logs / OS
+npm-debug.log*
+yarn-error.log*
+*.log
+.DS_Store
+
+# Tests / tooling
+/coverage
+*.tsbuildinfo
+
+# Private asset staging — never served, never committed.
+# Watermarked or unconsented source images are held here for reference only.
+/private-assets
+
+# Head Pastor portraits and photographs of the congregation.
+#
+# These are NOT ignored. The church has authorised publication of every
+# photograph it supplied, so the files belong in the repository: a deployment
+# builds from a git checkout, and an ignored file simply would not exist in the
+# build. Ignoring them is how `OECI_PUBLIC_PHOTOGRAPHS=1` would have silently
+# published broken images. 1.2 MB in total.
+#
+# Publication is still governed by the environment flag in `src/middleware.ts`
+# and `src/lib/portraits.ts`. That flag is an operational switch that marks a
+# build as the public site. It is not a permission question: nothing is owed by
+# the church, and no church approval is outstanding.
+# See docs/ASSETS.md and docs/premium-visual-review/PHOTOGRAPHS.md.
+#
+# Unwatermarked or unconsented source material still lives in /private-assets,
+# which stays ignored above.
+
+# Connector downloads (reference copies, never committed or served)
+google_drive/
+
+# Recovery archive snapshots — never versioned
+/_recovery-*/
+
+# Temporary design preview — html, css, js and rendered evidence. Not versioned.
+/docs/preview/
+
+# isolated theme-verification build output (see docs/visual-audit)
+/.next-themecheck/
+/.next-premium/
+/.next-final/
+
+# ---------------------------------------------------------------------------
+# Working artefacts — kept on disk, never committed.
+#
+# Each of these is useful locally and none belongs in the application
+# repository. The files stay exactly where they are; git simply stops
+# offering to add them. Nothing here is a published asset.
+# ---------------------------------------------------------------------------
+
+# Reference stock-image candidates downloaded during research. Not used by the
+# application, and third-party imagery should not enter the church's repository.
+/image-search/
+
+# A historical patch bundle that reconstructs an earlier branch state. It
+# references base commit add43bc, not this branch, so it is already superseded.
+/handoff-export/
+
+# Generated environment file. `.env.example` is the committed template.
+/.env.development
+
+# Rendered visual-audit imagery: ~55 MB of screenshots from past review passes,
+# plus the generated HTML contact sheets built from them. The findings they
+# evidence live in the Markdown reports (FINAL-READINESS.md, README.md, the
+# stage reports); only the pixels are excluded.
+/docs/premium-visual-review/**/*.png
+/docs/premium-visual-review/**/*.jpg
+/docs/premium-visual-review/**/*.html
+/docs/visual-audit/*.png
+/docs/visual-audit/*.jpg
+
+# ---------------------------------------------------------------------------
+# Internal records kept local — security audits, the incident report, recovery
+# and infrastructure notes, and key-custody/prayer-privacy design.
+#
+# These stay on disk and remain part of the project record, but they are not
+# published: they describe credential handling, archive layout, key custody and
+# known weaknesses, and this repository is public. Read them locally.
+# ---------------------------------------------------------------------------
+/docs/ARCHIVE-RECORD-2026-12-04.md
+/docs/ARCHIVE-RECORD-2026-12-04-r2.md
+/docs/ARCHIVE-RECORD-2026-12-04-poststage1.md
+/docs/ARCHIVE-SECURITY-AUDIT-2026-12-04.md
+/docs/C1-VERIFICATION-2026-12-04.md
+/docs/INCIDENT-2026-12-03.md
+/docs/SEED-SECURITY-FINDINGS.md
+/docs/PHASE-2-DECISIONS.md
