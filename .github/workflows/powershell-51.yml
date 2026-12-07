@@ -43,16 +43,23 @@ jobs:
               throw "This job must run Windows PowerShell 5.1."
           }
 
-          $failures = @()
+          $failures = New-Object System.Collections.ArrayList
 
           foreach ($file in (Get-ChildItem -Path 'scripts' -Filter '*.ps1' | Sort-Object Name)) {
               $tokens = $null
               $errors = $null
               $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+              $errs = @($errors)
 
-              if ($errors.Count -gt 0) {
-                  foreach ($e in $errors) {
-                      $failures += ("{0}:{1}: {2}" -f $file.Name, $e.Extent.StartLineNumber, $e.Message)
+              if ($errs.Count -gt 0) {
+                  foreach ($e in $errs) {
+                      $line = $e.Extent.StartLineNumber
+                      $msg = $e.Message
+                      [void]$failures.Add("$($file.Name):$line")
+                      Write-Host "FAIL  $($file.Name):$line  $msg"
+                      # Emit as an annotation so the message is visible even when
+                      # the raw job log cannot be downloaded.
+                      Write-Host "::error file=scripts/$($file.Name),line=$line,title=PowerShell 5.1 parse error::$msg"
                   }
               }
               else {
@@ -61,8 +68,12 @@ jobs:
           }
 
           if ($failures.Count -gt 0) {
-              Write-Host ''
-              foreach ($f in $failures) { Write-Host "FAIL  $f" }
+              $summary = "Windows PowerShell 5.1 cannot parse: " + ($failures -join '; ')
+              Write-Host "::error title=PowerShell 5.1 parse failures::$summary"
+              if ($env:GITHUB_STEP_SUMMARY) {
+                  Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "## PowerShell 5.1 parse failures"
+                  foreach ($f in $failures) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $f" }
+              }
               throw "$($failures.Count) PowerShell parse error(s) in scripts/."
           }
 
