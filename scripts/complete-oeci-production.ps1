@@ -211,7 +211,7 @@ try {
 
     $displayUser = if ($parsedUrl.UserInfo) {
         $u = $parsedUrl.UserInfo.Split(':')[0]
-        if (-not $u) { '(no user)' } else { "$u`:***" }
+        if (-not $u) { '(no user)' } else { "${u}:***" }
     } else { '(no user)' }
     Write-Info "target: $($parsedUrl.Scheme)://$displayUser@$($parsedUrl.Host)/$DbName"
 
@@ -263,7 +263,7 @@ try {
     Write-Phase '7/8' 'Summary'
     Write-Host ''
     Write-Host '    Certificate        : accepted, passed to the driver as DB_SSL_CA' -ForegroundColor Green
-    Write-Host "    Project (routing)  : $ExpectedProjectRef via $DbHost`:$DbPort" -ForegroundColor Green
+    Write-Host "    Project (routing)  : $ExpectedProjectRef via ${DbHost}:${DbPort}" -ForegroundColor Green
     Write-Host "    Database           : $DbName" -ForegroundColor Green
     Write-Host "    PostgreSQL role    : $ExpectedCurrentUser (a database role - not project proof)" -ForegroundColor Green
     Write-Host '    TLS                : verification ON, no ssl parameters in the URL' -ForegroundColor Green
@@ -286,7 +286,7 @@ try {
         Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
         Write-Host "    database : $DbName" -ForegroundColor White
         Write-Host "    project  : $ExpectedProjectRef (from the connection string, verified)" -ForegroundColor White
-        Write-Host "    host     : $DbHost`:$DbPort" -ForegroundColor White
+        Write-Host "    host     : ${DbHost}:${DbPort}" -ForegroundColor White
         Write-Host ''
         $typed = Read-Host "Type exactly: $MigrationPhrase"
         if ($typed -cne $MigrationPhrase) {

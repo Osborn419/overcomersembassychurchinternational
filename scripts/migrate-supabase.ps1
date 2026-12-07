@@ -309,7 +309,7 @@ try {
     Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
     Write-Host "    database : $($dbIdentity.db)" -ForegroundColor White
     Write-Host "    project  : $ExpectedProjectRef (from the connection string, verified)" -ForegroundColor White
-    Write-Host "    host     : $DbHost:$DbPort" -ForegroundColor White
+    Write-Host "    host     : ${DbHost}:${DbPort}" -ForegroundColor White
     Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
     Write-Host ''
 

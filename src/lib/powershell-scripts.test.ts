@@ -230,3 +230,47 @@ test("environment variables are restored and secrets wiped in finally", () => {
   assert.match(finallyBlock, /ZeroFreeBSTR/, "the secure-string buffer must be freed");
   assert.match(finallyBlock, /Remove-Variable caPem, encodedPass, encodedUser/);
 });
+
+test("no script uses a variable name that collides with a scope qualifier", () => {
+  /*
+   * The second real defect, found by the Windows PowerShell 5.1 workflow rather
+   * than by reading the code:
+   *
+   *     Write-Host "    host     : $DbHost:$DbPort"
+   *
+   * PowerShell parses `$DbHost:` as a scope-qualified variable reference, the
+   * way `$env:PATH` is one. Because `:` is followed by `$` - not a name
+   * character - the parser rejects the whole file:
+   *
+   *     Variable reference is not valid. ':' was not followed by a valid
+   *     variable name character. Consider using ${} to delimit the name.
+   *
+   * This is not version-specific; the file could never be parsed by any
+   * PowerShell. The safe forms are `${DbHost}:${DbPort}` or a backtick escape,
+   * and the parser's own advice - `${}` - is what the scripts now use.
+   */
+  const SCOPES = new Set([
+    "env", "global", "script", "local", "private", "using",
+    "variable", "function", "alias", "cert", "wsman",
+  ]);
+  // `$name:` where the colon is NOT followed by a name character.
+  const pattern = /\$([A-Za-z_][A-Za-z0-9_]*):(?![A-Za-z0-9_])/g;
+
+  for (const name of SCRIPTS) {
+    const { text } = readScript(name);
+    const offenders: string[] = [];
+
+    text.split("\n").forEach((line, index) => {
+      for (const match of line.matchAll(pattern)) {
+        if (SCOPES.has(match[1].toLowerCase())) continue;
+        offenders.push(`line ${index + 1}: ${match[0]} in ${line.trim().slice(0, 60)}`);
+      }
+    });
+
+    assert.deepEqual(
+      offenders,
+      [],
+      `${name} has a variable reference that collides with a scope qualifier`,
+    );
+  }
+});
