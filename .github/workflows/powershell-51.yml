@@ -170,14 +170,20 @@ jobs:
               $out = (& $exe @argv 2>&1 | Out-String)
               $code = $LASTEXITCODE
 
+              $flat = ($out -replace "`r?`n", ' / ')
+              if ($flat.Length -gt 400) { $flat = $flat.Substring(0, 400) }
+
               if ($code -ne 2) {
-                  Write-Host "FAIL  $($case.Name): expected exit 2 (certificate missing), got $code"
+                  $msg = "$($case.Name): expected exit 2 (certificate missing), got $code | output: $flat"
+                  Write-Host "FAIL  $msg"
+                  Write-Host "::error title=dry-run combination failed::$msg"
                   $failed = $failed + 1
                   continue
               }
               if ($out -notmatch 'Mode: READ-ONLY') {
-                  Write-Host "FAIL  $($case.Name): the mode banner did not say READ-ONLY"
-                  Write-Host $out
+                  $msg = "$($case.Name): the mode banner did not say READ-ONLY | output: $flat"
+                  Write-Host "FAIL  $msg"
+                  Write-Host "::error title=dry-run combination failed::$msg"
                   $failed = $failed + 1
                   continue
               }
