@@ -59,6 +59,7 @@ class FakeTerminal implements LineReaderInput {
 
   pause() {
     this.paused = true;
+    this.events.push("pause");
     return this;
   }
 
@@ -80,7 +81,22 @@ class FakeTerminal implements LineReaderInput {
   }
 }
 
-function harness(onInterrupt?: () => void) {
+/** An emitter standing in for `process`, so exit restoration can be tested. */
+function fakeProcessEvents() {
+  const listeners: Array<() => void> = [];
+  return {
+    once(event: string, listener: () => void) {
+      if (event === "exit") listeners.push(listener);
+      return this;
+    },
+    registered: () => listeners.length,
+    fire: () => listeners.forEach((listener) => listener()),
+  };
+}
+
+function harness(
+  options: { onInterrupt?: () => void; processEvents?: { once: (e: string, l: () => void) => unknown } } = {},
+) {
   const input = new FakeTerminal();
   let written = "";
   const output = {
@@ -89,7 +105,7 @@ function harness(onInterrupt?: () => void) {
       return true;
     },
   };
-  const reader = createLineReader({ input, output, onInterrupt });
+  const reader = createLineReader({ input, output, ...options });
   return { input, reader, written: () => written };
 }
 
@@ -256,6 +272,120 @@ test("Unix LF still completes a line", { timeout: 5_000 }, async () => {
   assert.equal(await pending, "Pastor Name");
 });
 
+/* ------------------------------------------------- raw-mode line editing */
+
+test("arrow keys and other escape sequences never reach the answer", { timeout: 5_000 }, async () => {
+  /*
+   * In raw mode the terminal does no editing for us. An arrow key arrives as
+   * ESC [ D and used to be stored and echoed as three ordinary characters, so
+   * an operator who pressed Left while editing their email address got
+   * `[D` inside it. Pressing it while typing a password appended invisible
+   * bytes and produced a password nobody could see or reproduce.
+   */
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Full name: ");
+  input.type("Pastor Na");
+  input.type("\u001b[D"); // Left
+  input.type("\u001b[1;5C"); // Ctrl+Right
+  input.type("me\r");
+
+  assert.equal(await pending, "Pastor Name");
+  assert.doesNotMatch(written(), /\u001b|\[/, "no escape bytes may be echoed");
+});
+
+test("a bracketed paste arrives without its delimiters", { timeout: 5_000 }, async () => {
+  const { input, reader } = harness();
+
+  const pending = reader.readLine("Church email address: ");
+  input.type("\u001b[200~pastor@example.org\u001b[201~\r");
+
+  assert.equal(await pending, "pastor@example.org");
+});
+
+test("control characters are never stored in an answer", { timeout: 5_000 }, async () => {
+  /*
+   * Ctrl+D, Ctrl+A and Tab have no meaning in a name or a password. Silently
+   * storing one makes the password wrong in a way nobody can see.
+   */
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Password: ", true);
+  input.type("Secret12");
+  input.type("\u0004"); // Ctrl+D
+  input.type("\u0001"); // Ctrl+A
+  input.type("\t"); // Tab
+  input.type("34\r");
+
+  assert.equal(await pending, "Secret1234");
+  assert.equal(written(), "Password: \n");
+});
+
+test("backspace works from both DEL and Ctrl+H", { timeout: 5_000 }, async () => {
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Full name: ");
+  input.type("abc\u007f"); // DEL, what a Windows console sends
+  input.type("d\u0008"); // Ctrl+H, the other spelling
+  input.type("e\r");
+
+  assert.equal(await pending, "abe");
+  assert.equal(written(), "Full name: abc\b \bd\b \be");
+});
+
+test("backspace at the start of a line erases nothing", { timeout: 5_000 }, async () => {
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Full name: ");
+  input.type("\u007f\u007f\u0008"); // nothing typed yet
+  input.type("abc\r");
+
+  assert.equal(await pending, "abc");
+  assert.equal(written(), "Full name: abc", "the prompt text must never be erased");
+});
+
+test("editing a password writes nothing at all", { timeout: 5_000 }, async () => {
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Password: ", true);
+  input.type("abc");
+  input.type("\u007f\u007f"); // backspace must not reveal the length
+  input.type("x\u001b[D"); // nor may an arrow
+  input.type("y\r");
+
+  assert.equal(await pending, "axy");
+  assert.equal(written(), "Password: \n", "not one keystroke may be shown");
+});
+
+test("characters outside ASCII survive intact and are echoed", { timeout: 5_000 }, async () => {
+  /*
+   * A church in Accra has names with accents in them. The stream is decoded as
+   * UTF-8, and echo must not mangle a multi-byte character.
+   */
+  const { input, reader, written } = harness();
+
+  const pending = reader.readLine("Full name: ");
+  input.type("Nana Adjoa Béa\r");
+
+  assert.equal(await pending, "Nana Adjoa Béa");
+  assert.equal(written(), "Full name: Nana Adjoa Béa");
+
+  const hidden = reader.readLine("Password: ", true);
+  input.type("Pässwörd123\r");
+  assert.equal(await hidden, "Pässwörd123");
+  assert.doesNotMatch(written(), /Pässwörd123/, "still hidden, whatever the alphabet");
+});
+
+test("a malformed escape sequence cannot swallow the rest of the line", { timeout: 5_000 }, async () => {
+  const { input, reader } = harness();
+
+  const pending = reader.readLine("Full name: ");
+  input.type("\u001b[" + "1".repeat(40) + "abc\r");
+
+  const value = await pending;
+  assert.ok(value.endsWith("abc"), `input must not be swallowed forever, got ${JSON.stringify(value)}`);
+});
+
 /* ------------------------------------------------- behaviour that must survive */
 
 test("a visible answer is echoed and backspace is applied", { timeout: 5_000 }, async () => {
@@ -268,10 +398,14 @@ test("a visible answer is echoed and backspace is applied", { timeout: 5_000 }, 
   assert.equal(written(), "Full name: abc\b \b");
 });
 
-test("Ctrl-C interrupts without answering the prompt", { timeout: 5_000 }, async () => {
+test("Ctrl-C restores the terminal, then interrupts, without answering", { timeout: 5_000 }, async () => {
   let interrupted = 0;
-  const { input, reader, written } = harness(() => {
-    interrupted += 1;
+  let rawModeInsideHandler: boolean | null | undefined;
+  const { input, reader, written } = harness({
+    onInterrupt: () => {
+      interrupted += 1;
+      rawModeInsideHandler = input.rawMode;
+    },
   });
 
   let answered = false;
@@ -285,6 +419,38 @@ test("Ctrl-C interrupts without answering the prompt", { timeout: 5_000 }, async
   assert.equal(interrupted, 1, "the interrupt handler must run");
   assert.equal(answered, false, "an interrupted prompt must not resolve");
   assert.equal(written().endsWith("\n"), true);
+  assert.equal(
+    rawModeInsideHandler,
+    false,
+    "the console must be restored before the handler runs, so a handler that only reports cannot leave it raw",
+  );
+});
+
+test("the terminal is restored when the process exits by another path", { timeout: 5_000 }, async () => {
+  /*
+   * Ctrl-C is not the only way out: an uncaught exception, a signal-backed
+   * termination or a `process.exit()` elsewhere all bypass `cleanup()`.
+   */
+  const processEvents = fakeProcessEvents();
+  const { input, reader } = harness({ processEvents });
+
+  void reader.readLine("Full name: ");
+  assert.equal(input.rawMode, true);
+  assert.equal(processEvents.registered(), 1, "exactly one exit hook");
+
+  processEvents.fire(); // what Node does on any exit path
+  assert.equal(input.rawMode, false, "the hook must restore the terminal");
+  assert.equal(input.paused, true);
+});
+
+test("no exit hook is registered when input is not a terminal", { timeout: 5_000 }, async () => {
+  const processEvents = fakeProcessEvents();
+  const input = new FakeTerminal();
+  input.isTTY = false;
+  const reader = createLineReader({ input, output: { write: () => true }, processEvents });
+
+  void reader.readLine("Full name: ");
+  assert.equal(processEvents.registered(), 0, "a pipe has no mode to restore");
 });
 
 test("cleanup restores the terminal and is safe to repeat", () => {

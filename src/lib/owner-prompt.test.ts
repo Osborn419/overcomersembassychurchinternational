@@ -73,7 +73,10 @@ class FakeConsole implements LineReaderInput {
   }
 }
 
-function startFlow(options?: PromptOptions) {
+function startFlow(
+  options?: PromptOptions,
+  readerOptions: { onInterrupt?: () => void } = {},
+) {
   const input = new FakeConsole();
   let text = "";
   const output = {
@@ -82,7 +85,7 @@ function startFlow(options?: PromptOptions) {
       return true;
     },
   };
-  const reader = createLineReader({ input, output });
+  const reader = createLineReader({ input, output, ...readerOptions });
   const readLine: ReadLine = reader.readLine;
   const answers = promptForOwner(readLine, options);
 
@@ -269,6 +272,121 @@ test("a confirmation that is not CREATE is refused", { timeout: 5_000 }, async (
   assert.equal(error.message, "Confirmation did not match. Nothing was written.");
 });
 
+test("an arrow key at the password prompt leaves the password untouched", { timeout: 5_000 }, async () => {
+  /*
+   * Flow-level version of the raw-mode editing bug: pressing Left while typing
+   * the password used to append ESC [ D to it, invisibly.
+   */
+  const { input, answers, waitFor, written } = startFlow();
+
+  await waitFor("Head Pastor's full name: ");
+  input.type("Pastor Name\r\n");
+  await waitFor("Church email address: ");
+  input.type("pastor@example.org\r\n");
+  await waitFor("Choose a password (not echoed): ");
+  input.type("Corr3ct");
+  input.type("\u001b[D"); // Left
+  input.type("Horse\r");
+  await waitFor("Type CREATE: ");
+  input.type("CREATE\r\n");
+
+  assert.equal((await answers).password, "Corr3ctHorse");
+  assert.doesNotMatch(written(), /Corr3ctHorse/);
+});
+
+test("a pasted email address is accepted without paste delimiters", { timeout: 5_000 }, async () => {
+  const { input, answers, waitFor } = startFlow();
+
+  await waitFor("Head Pastor's full name: ");
+  input.type("Pastor Name\r\n");
+  await waitFor("Church email address: ");
+  input.type("\u001b[200~pastor@example.org\u001b[201~\r\n");
+  await waitFor("Choose a password (not echoed): ");
+  input.type("Corr3ctHorse\r");
+  await waitFor("Type CREATE: ");
+  input.type("CREATE\r\n");
+
+  assert.equal((await answers).email, "pastor@example.org");
+});
+
+test("a name with accents is echoed and returned unchanged", { timeout: 5_000 }, async () => {
+  const { input, answers, waitFor, written } = startFlow();
+
+  await waitFor("Head Pastor's full name: ");
+  input.type("Nana Adjoa Béa\r\n");
+  await waitFor("Church email address: ");
+  input.type("pastor@example.org\r\n");
+  await waitFor("Choose a password (not echoed): ");
+  input.type("Corr3ctHorse\r");
+  await waitFor("Type CREATE: ");
+  input.type("CREATE\r\n");
+
+  assert.equal((await answers).fullName, "Nana Adjoa Béa");
+  assert.match(written(), /Nana Adjoa Béa/);
+});
+
+test("Ctrl-C at the password prompt restores the terminal and writes nothing", { timeout: 5_000 }, async () => {
+  let interrupted = 0;
+  let rawModeInsideHandler: boolean | null | undefined;
+  const flow = startFlow(undefined, {
+    onInterrupt: () => {
+      interrupted += 1;
+      rawModeInsideHandler = flow.input.rawMode;
+    },
+  });
+  const { input, answers, waitFor } = flow;
+
+  await waitFor("Head Pastor's full name: ");
+  input.type("Pastor Name\r\n");
+  await waitFor("Church email address: ");
+  input.type("pastor@example.org\r\n");
+  await waitFor("Choose a password (not echoed): ");
+
+  let settled = false;
+  void answers.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+
+  input.type("\u0003");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(interrupted, 1);
+  assert.equal(rawModeInsideHandler, false, "the console must be restored before the handler runs");
+  assert.equal(settled, false, "an interrupted flow must not resolve or refuse");
+  assert.equal(input.rawMode, false);
+});
+
+test("the flow itself never changes the terminal mode", { timeout: 5_000 }, async () => {
+  /*
+   * Restoring the console belongs to `create-owner.ts` (`fail()` and the
+   * `finally`), which is where the exit paths are. The flow must not toggle the
+   * mode behind its back - that is the mid-session switch this whole change is
+   * about.
+   */
+  const { input, answers, waitFor } = startFlow();
+
+  await waitFor("Head Pastor's full name: ");
+  input.type("Pastor Name\r\n");
+  await waitFor("Church email address: ");
+  input.type("pastor@example.org\r\n");
+  await waitFor("Choose a password (not echoed): ");
+  input.type("Corr3ctHorse\r");
+  await waitFor("Type CREATE: ");
+  input.type("CREATE\r\n");
+  await answers;
+
+  assert.deepEqual(
+    input.events.filter((event) => event.startsWith("setRawMode")),
+    ["setRawMode(true)"],
+    "one mode change, at the start, and none after it",
+  );
+});
+
 /* ---------------------------------------------------------- the boundary */
 
 test("the prompt flow cannot reach a database", () => {
@@ -281,4 +399,20 @@ test("the prompt flow cannot reach a database", () => {
 
   assert.doesNotMatch(source, /from "\.\.\/src\/lib\/db/, "no database imports");
   assert.doesNotMatch(source, /\bgetDriver\b|\bqueryOne\b|\bq\(/, "no query helpers");
+});
+
+test("create-owner.ts restores the terminal on every exit path it owns", () => {
+  /*
+   * Behaviour is covered by the reader tests; this pins the wiring, because the
+   * reader cannot register the process hook itself.
+   */
+  const source = readFileSync("scripts/create-owner.ts", "utf8");
+
+  assert.match(source, /processEvents:\s*process/, "an exit hook must be registered");
+  assert.match(
+    source,
+    /function fail\([\s\S]{0,200}cleanup\(\)/,
+    "a refusal must restore the terminal before exiting",
+  );
+  assert.match(source, /finally\s*\{[\s\S]{0,80}cleanup\(\)/, "so must a thrown error");
 });

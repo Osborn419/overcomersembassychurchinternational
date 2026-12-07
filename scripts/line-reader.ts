@@ -5,42 +5,54 @@
  * queued, because a pipe delivers every line in a single chunk. Characters are
  * echoed while typing a visible answer and hidden for a password.
  *
- * TWO WINDOWS BUGS, BOTH IN THE `raw mode` SEAM
- * ---------------------------------------------
- * Hiding a password is the only reason raw mode is needed: raw input is what
- * stops the console echoing each character as it is typed.
+ * WHY RAW MODE, AND WHY FOR EVERY PROMPT
+ * --------------------------------------
+ * Raw mode is the only way to stop the console echoing a password as it is
+ * typed. Once every prompt runs in raw mode, the terminal does no line editing
+ * for us either, so this file owns all of it: echo, backspace, Enter, Ctrl+C,
+ * escape sequences and exit cleanup.
  *
- * 1. ENTER IS NOT `\n` IN RAW MODE.
- *    A Unix terminal delivers `\n` (LF), a Windows console in raw mode
- *    delivers `\r` (CR), and piped input written on Windows normally carries
- *    `\r\n`. The first version completed a line only on `\n` and discarded
- *    `\r`, so on Windows the password was typed, Enter was pressed, and the
- *    only character Enter produced was thrown away.
+ * THE TWO WINDOWS INPUT BUGS
+ * --------------------------
+ * 1. ENTER IS NOT `\n` IN RAW MODE. (Reproduced and fixed; verified by test.)
+ *    A Unix terminal delivers `\n` (LF), a Windows console in raw mode delivers
+ *    `\r` (CR), and piped input written on Windows normally carries `\r\n`. The
+ *    first version completed a line only on `\n` and discarded `\r`, so on
+ *    Windows the password was typed, Enter was pressed, and the only character
+ *    Enter produced was thrown away.
  *
- *    Accepting both naively has its own failure: `\r\n` would finish two
- *    lines, queueing a blank one that the next prompt silently consumes. So a
- *    CR completes the line and an immediately following LF is swallowed. The
- *    "just saw a CR" flag lives outside the loop because a terminal or a pipe
- *    can split `\r\n` across two reads.
+ *    Accepting both naively has its own failure: `\r\n` would finish two lines,
+ *    queueing a blank one that the next prompt silently consumes. So a CR
+ *    completes the line and an immediately following LF is swallowed. The "just
+ *    saw a CR" flag lives outside the loop because a terminal or a pipe can
+ *    split `\r\n` across two reads.
  *
- * 2. THE MODE MUST BE SET BEFORE ANYTHING READS.
- *    The second version still hung at the same prompt, and this was why: it
- *    enabled raw mode inside the *third* prompt - after two prompts had already
- *    been answered on the same live stream. On Windows, libuv reads a console
- *    in line mode with a blocking `ReadConsoleW()` on a thread-pool thread.
- *    `uv_tty_set_mode()` - what `setRawMode()` calls - stops and restarts
- *    reading when the handle is reading, but it cannot cancel a `ReadConsoleW()`
- *    that is already blocked. The orphaned line-mode read keeps consuming
- *    console input: every keystroke at the password prompt is taken by a read
- *    whose completion the library no longer expects, so no `data` event is
- *    ever emitted and the prompt waits forever. Nothing in this file is ever
- *    paused, and the same sequence works on Unix, which is why the isolated
- *    reader test passed and the real run did not.
+ * 2. THE MODE IS NOW SET BEFORE ANYTHING READS.
+ *    Originally raw mode was enabled inside the *third* prompt, after two
+ *    prompts had been answered on the same live stdin; the real run still hung
+ *    at the password prompt. The change below - set the mode once, on the first
+ *    prompt, before the stream is resumed and before the `data` listener is
+ *    attached - is deliberately the order Node's own `readline` uses.
  *
- *    So raw mode is entered once, on the first prompt, *before* the stream is
- *    resumed and before the `data` listener is attached - when no read is
- *    pending - and is restored only by `cleanup()`. This is the same order
- *    Node's own `readline` uses, and it is why `readline` works on Windows.
+ *    CONFIRMED vs HYPOTHESIS, stated plainly because it matters:
+ *      CONFIRMED (libuv, deps/uv/src/win/tty.c): a console in line mode is read
+ *      with a blocking `ReadConsoleW()` on a thread-pool thread, and
+ *      `uv_tty_set_mode()` - what `setRawMode()` calls - stops and restarts
+ *      reading when the handle is reading. A blocked `ReadConsoleW()` cannot be
+ *      cancelled by that call.
+ *      HYPOTHESIS (not yet reproduced on a real PowerShell console): in the
+ *      failing run the orphaned line-mode read kept consuming the keystrokes,
+ *      so no `data` event was emitted and the prompt never resolved.
+ *    Consistent with every observed fact - the first two prompts worked, the
+ *    hidden one did not, and an isolated reader test with a console double
+ *    passed - but a console double cannot exhibit the OS behaviour, so it is
+ *    not proof. Until someone runs the old code on a real PowerShell console
+ *    and watches for the missing `data` event, treat the mechanism as the best
+ *    explanation, not as a reproduced fact.
+ *
+ * What the current order guarantees regardless of that hypothesis: the terminal
+ * mode is changed exactly once, before any read is pending, and the console is
+ * never switched between modes mid-session.
  */
 
 export interface LineReaderInput {
@@ -62,8 +74,17 @@ export interface LineReaderOutput {
 export interface LineReaderOptions {
   input: LineReaderInput;
   output: LineReaderOutput;
-  /** Ctrl-C. Defaults to writing a newline, restoring the terminal, exiting 1. */
+  /**
+   * Ctrl-C. The terminal is restored *before* this runs, so a handler that only
+   * reports the interrupt cannot leave the console in raw mode.
+   */
   onInterrupt?: () => void;
+  /**
+   * Where to register the restore-on-exit hook - `process` in production.
+   * Injected so the guarantee is testable: whatever ends the process, including
+   * an uncaught exception, the console must not stay in raw mode.
+   */
+  processEvents?: { once: (event: string, listener: () => void) => unknown };
 }
 
 export interface LineReader {
@@ -71,7 +92,16 @@ export interface LineReader {
   cleanup: () => void;
 }
 
-export function createLineReader({ input, output, onInterrupt }: LineReaderOptions): LineReader {
+const ESCAPE = "\u001b";
+/** A sequence longer than this is garbage; stop swallowing input. */
+const MAX_SEQUENCE_LENGTH = 32;
+
+export function createLineReader({
+  input,
+  output,
+  onInterrupt,
+  processEvents,
+}: LineReaderOptions): LineReader {
   const lineChars: string[] = [];
   const completedLines: string[] = [];
   let waiting: { resolve: (line: string) => void; hidden: boolean } | null = null;
@@ -79,6 +109,9 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
   let started = false;
   /** The previous character was a CR, so an immediately following LF is its pair. */
   let justSawCarriageReturn = false;
+  /** Escape-sequence state, kept across chunks: a sequence can be split. */
+  let escapeState: "none" | "esc" | "sequence" = "none";
+  let sequenceLength = 0;
 
   /**
    * One-time setup, done before the first prompt is written: set the terminal
@@ -92,6 +125,10 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
     if (input.isTTY && !rawModeSet) {
       input.setRawMode?.(true);
       rawModeSet = true;
+      // Belt and braces for every exit path that does not come back through
+      // `cleanup()` - an uncaught exception, a signal-backed termination, or a
+      // `process.exit()` somewhere else in the program.
+      processEvents?.once("exit", cleanup);
     }
     input.setEncoding("utf8");
     if (input.listenerCount("data") === 0) input.on("data", handleChunk);
@@ -111,16 +148,57 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
     }
   }
 
+  /**
+   * True while a hidden answer is being typed. Echo and backspace are suppressed
+   * for it - and only for it. Echo is tied to an active prompt rather than to
+   * "no hidden prompt is waiting", because text typed ahead of the password
+   * prompt must stay hidden too.
+   */
+  function echoAllowed(): boolean {
+    return waiting !== null && !waiting.hidden;
+  }
+
   function handleChunk(chunk: string) {
     for (const ch of chunk) {
+      /* -------------------------------------------------- escape sequences */
+      if (escapeState !== "none") {
+        sequenceLength += 1;
+        if (escapeState === "esc") {
+          // ESC [ (CSI) and ESC O (SS3) begin a sequence; any other byte ends a
+          // two-byte sequence such as Alt+key.
+          if (ch === "[" || ch === "O") {
+            escapeState = "sequence";
+            sequenceLength = 0;
+            continue;
+          }
+          escapeState = "none";
+          continue;
+        }
+        // Inside a sequence: parameters and intermediates are 0x20-0x3f, the
+        // last byte is 0x40-0x7e.
+        if (ch >= "@" && ch <= "~") escapeState = "none";
+        if (sequenceLength > MAX_SEQUENCE_LENGTH) escapeState = "none";
+        continue;
+      }
+
+      if (ch === ESCAPE) {
+        escapeState = "esc";
+        sequenceLength = 0;
+        continue;
+      }
+
+      /* --------------------------------------------------------- Ctrl-C */
       if (ch === "\u0003") {
-        // Leave the cursor on a fresh line, then let the caller decide.
+        // Leave the cursor on a fresh line, and restore the terminal *before*
+        // handing over: the console must not outlive this process in raw mode.
         output.write("\n");
+        cleanup();
         if (onInterrupt) onInterrupt();
-        else interrupt();
+        else process.exit(1);
         return;
       }
 
+      /* ---------------------------------------------------------- Enter */
       if (ch === "\r") {
         // Windows Enter, in raw mode and in piped CRLF input alike.
         finishLine(waiting?.hidden ?? false);
@@ -140,16 +218,27 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
 
       justSawCarriageReturn = false;
 
+      /* ------------------------------------------------------- Backspace */
       if (ch === "\u007f" || ch === "\b") {
+        // Never below the start of the line: there is nothing to erase, and the
+        // prompt text itself must never be eaten.
         if (lineChars.length > 0) {
           lineChars.pop();
-          if (waiting && !waiting.hidden) output.write("\b \b");
+          if (echoAllowed()) output.write("\b \b");
         }
         continue;
       }
 
+      /* ---------------------------------------------- other control bytes */
+      if (ch.charCodeAt(0) < 0x20) {
+        // Ctrl+D, Ctrl+A, Tab and friends have no meaning in a name, an email
+        // address or a password, and must never be stored silently - an
+        // invisible byte in a password is a wrong password nobody can see.
+        continue;
+      }
+
       lineChars.push(ch);
-      if (waiting && !waiting.hidden) output.write(ch);
+      if (echoAllowed()) output.write(ch);
     }
   }
 
@@ -165,15 +254,11 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
     });
   }
 
+  /** Restore the terminal. Idempotent, and safe from an exit handler. */
   function cleanup() {
     if (rawModeSet) input.setRawMode?.(false);
     rawModeSet = false;
     input.pause();
-  }
-
-  function interrupt(): never {
-    cleanup();
-    process.exit(1);
   }
 
   return { readLine, cleanup };

@@ -11,6 +11,12 @@ name: Windows regression tests
 # password prompt is where both input bugs appeared - Enter arrives as CR, and
 # the terminal mode must be set before anything reads.
 #
+# What this job cannot do: a hosted runner has no interactive console. These
+# tests drive the reader through a console double, so they prove the prompt
+# logic, the echo rules and the terminal-mode ORDERING on the real interpreter.
+# They do not reproduce the console-level behaviour of the original hang - that
+# still needs one manual run in a real PowerShell window.
+#
 # Both run on a real Windows runner, with the Node release the operator is told
 # to use.
 

@@ -22,11 +22,16 @@ import { createLineReader } from "./line-reader";
 import { OwnerPromptRefusal, promptForOwner, type OwnerAnswers } from "./owner-prompt";
 
 /**
- * Interactive reader. Enter handling - Windows CR, Unix LF, and piped CRLF -
- * lives in `line-reader.ts` so it can be tested without a terminal; see the
- * comment there for the raw-mode bug that produced it.
+ * Interactive reader. Terminal handling - raw mode, Windows CR, Unix LF, piped
+ * CRLF, backspace, escape sequences and restore-on-exit - lives in
+ * `line-reader.ts` so it can be tested without a terminal; see the comment
+ * there for the raw-mode bugs that produced it.
  */
-const { readLine, cleanup } = createLineReader({ input: stdin, output: stdout });
+const { readLine, cleanup } = createLineReader({
+  input: stdin,
+  output: stdout,
+  processEvents: process,
+});
 
 function fail(message: string): never {
   cleanup();
