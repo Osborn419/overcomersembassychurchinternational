@@ -1,0 +1,78 @@
+name: Windows TypeScript loader
+
+# The operational scripts import the app's TypeScript sources through
+# `scripts/register.mjs` -> `scripts/ts-loader.mjs`. No other job exercises that
+# resolver on Windows, and the failure it produced there - "EISDIR: illegal
+# operation on a directory, read" at phase 5 of read-only production
+# verification - cannot happen on Linux, where URL pathnames and filesystem
+# paths happen to agree.
+#
+# This job runs the loader regression test on a real Windows runner, with the
+# Node release the operator is told to use.
+
+on:
+  push:
+    paths:
+      - "scripts/ts-loader.mjs"
+      - "scripts/register.mjs"
+      - "src/lib/ts-loader.windows.test.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/windows-ts-loader.yml"
+  pull_request:
+    paths:
+      - "scripts/ts-loader.mjs"
+      - "scripts/register.mjs"
+      - "src/lib/ts-loader.windows.test.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/windows-ts-loader.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-26-on-windows:
+    name: Loader on Windows (Node 26)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run the loader regression test
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          Write-Output "Node: $(node --version)"
+          Write-Output "Workspace: $env:GITHUB_WORKSPACE"
+
+          $out = (node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/ts-loader.windows.test.ts 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+
+          Write-Output $out
+
+          # Job logs are not always retrievable from where this is reviewed, so
+          # the verdict and the tail of the output are published as annotations.
+          $flat = ($out -replace '\s+', ' ').Trim()
+          if ($flat.Length -gt 900) { $flat = $flat.Substring($flat.Length - 900) }
+          Write-Output "::notice title=ts-loader::node $(node --version) on $env:RUNNER_OS :: $flat"
+
+          if ($code -ne 0) {
+              Write-Output "::error title=ts-loader::the loader failed on Windows :: $flat"
+              exit 1
+          }
+
+          Write-Output 'The loader resolves extensionless and @/ imports on Windows.'
+
+          # GitHub appends `exit $LASTEXITCODE` to a powershell step; end with an
+          # explicit 0 so a successful run cannot inherit a non-zero code.
+          exit 0
