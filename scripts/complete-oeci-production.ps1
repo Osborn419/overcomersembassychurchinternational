@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     One entry point for OECI production setup: TLS verification, then migrations,
     then (separately confirmed) the owner account.
@@ -99,7 +99,7 @@ function Write-Info  { param([string]$m) Write-Host "    $m" }
 function Write-Warn  { param([string]$m) Write-Host "    [warn] $m" -ForegroundColor Yellow }
 
 Write-Host ''
-Write-Host '  OECI — production setup' -ForegroundColor White
+Write-Host '  OECI - production setup' -ForegroundColor White
 Write-Host '  =======================' -ForegroundColor White
 
 $modes = @()
@@ -265,7 +265,7 @@ try {
     Write-Host '    Certificate        : accepted, passed to the driver as DB_SSL_CA' -ForegroundColor Green
     Write-Host "    Project (routing)  : $ExpectedProjectRef via $DbHost`:$DbPort" -ForegroundColor Green
     Write-Host "    Database           : $DbName" -ForegroundColor Green
-    Write-Host "    PostgreSQL role    : $ExpectedCurrentUser (a database role — not project proof)" -ForegroundColor Green
+    Write-Host "    PostgreSQL role    : $ExpectedCurrentUser (a database role - not project proof)" -ForegroundColor Green
     Write-Host '    TLS                : verification ON, no ssl parameters in the URL' -ForegroundColor Green
     Write-Host ''
     Write-Host '    Nothing has been written to the database.' -ForegroundColor Green
@@ -320,7 +320,10 @@ console.log(JSON.stringify({ applied: applied.length, total: status.length }));
 process.exit(applied.length === status.length ? 0 : 2);
 '@
         $probePath = Join-Path $repoRoot '.oeci-migration-status.tmp.ts'
-        Set-Content -LiteralPath $probePath -Value $verifyProbe -Encoding UTF8
+        # ASCII, not UTF8: in Windows PowerShell 5.1 `-Encoding UTF8` writes a BOM,
+        # while PowerShell 7 writes none. The probe is pure ASCII, so ASCII makes
+        # the file byte-identical on both, and Node never meets a BOM.
+        Set-Content -LiteralPath $probePath -Value $verifyProbe -Encoding ASCII
         try {
             & node --experimental-strip-types --no-warnings --import ./scripts/register.mjs $probePath
             $verifyExit = $LASTEXITCODE
@@ -359,7 +362,7 @@ process.exit(applied.length === status.length ? 0 : 2);
             Write-Fail "owner:create failed (exit $LASTEXITCODE)"
             exit 1
         }
-        Write-Ok 'owner account created — complete MFA and recovery codes in the UI next'
+        Write-Ok 'owner account created - complete MFA and recovery codes in the UI next'
     }
 
     Write-Host ''

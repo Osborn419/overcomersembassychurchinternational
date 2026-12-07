@@ -1,0 +1,232 @@
+/**
+ * Windows PowerShell 5.1 compatibility of the operational scripts.
+ *
+ * These scripts are the only path to the production database, and they are the
+ * only files in this repository that are executed by an interpreter we cannot
+ * run in the test environment. That makes them easy to break silently: the
+ * failure surfaces on the operator's Windows machine, at the worst moment.
+ *
+ * This file pins the properties that caused a real failure.
+ *
+ * THE BUG
+ * -------
+ * `complete-oeci-production.ps1` failed to parse under `powershell.exe` with
+ * errors around lines 163, 268, 313 and 385. The script contained three em
+ * dashes (U+2014). It was saved as UTF-8 **without a BOM**, and Windows
+ * PowerShell 5.1 decodes a BOM-less file using the system ANSI code page. Under
+ * cp1252 the three bytes `E2 80 94` become `â`, `€`, `”` - and `”` (U+201D) is a
+ * quote character to PowerShell's tokenizer. On line 268 it sat inside a
+ * double-quoted string, so the string terminated early, the rest of the line
+ * became code, and the tokenizer desynchronised. The parser then reported
+ * "missing closing '}'" against the `try` at line 163, and further errors at
+ * 313 and 385 - three innocent lines downstream of one bad byte sequence.
+ *
+ * THE FIX (and why it is not just "replace the dash")
+ * ---------------------------------------------------
+ * Swapping one character would have left the file in the same fragile state:
+ * UTF-8 without a BOM, waiting for the next em dash to break it again. The fix
+ * removes the ambiguity at both levels:
+ *
+ *   1. The scripts are pure ASCII, so they decode identically under cp1252, as
+ *      UTF-8, and under any other code page. There is no byte sequence left that
+ *      can be mis-read as a quote.
+ *   2. They carry a UTF-8 BOM, so Windows PowerShell 5.1 identifies the encoding
+ *      explicitly instead of guessing, which protects any future non-ASCII edit.
+ *
+ * The tests below assert both, plus the safety properties that must survive any
+ * future edit to these scripts.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+
+const SCRIPT_DIR = "scripts";
+const SCRIPTS = readdirSync(SCRIPT_DIR)
+  .filter((name) => name.endsWith(".ps1"))
+  .sort();
+
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** Characters PowerShell's tokenizer treats as string delimiters. */
+const SMART_QUOTES = ["\u2018", "\u2019", "\u201c", "\u201d"];
+
+function readScript(name: string): { raw: Buffer; text: string; hasBom: boolean } {
+  const raw = readFileSync(`${SCRIPT_DIR}/${name}`);
+  const hasBom = raw.subarray(0, 3).equals(BOM);
+  const body = hasBom ? raw.subarray(3) : raw;
+  return { raw, text: body.toString("utf8"), hasBom };
+}
+
+/* ------------------------------------------------------------ the encoding */
+
+test("every PowerShell script exists (guards against a silent rename)", () => {
+  assert.ok(SCRIPTS.length >= 3, `expected the operational scripts, found ${SCRIPTS}`);
+});
+
+test("every PowerShell script is pure ASCII", () => {
+  /*
+   * The direct cause of the parse failure. An ASCII file cannot be mis-decoded,
+   * whatever code page the host uses.
+   */
+  for (const name of SCRIPTS) {
+    const { raw, hasBom } = readScript(name);
+    const body = hasBom ? raw.subarray(3) : raw;
+    const offenders: string[] = [];
+
+    for (let i = 0; i < body.length; i += 1) {
+      const byte = body[i];
+      if (byte > 0x7f) {
+        const line = body.subarray(0, i).toString("latin1").split("\n").length;
+        offenders.push(`line ${line}: 0x${byte.toString(16)}`);
+      }
+    }
+
+    assert.deepEqual(
+      offenders.slice(0, 5),
+      [],
+      `${name} contains non-ASCII bytes, which Windows PowerShell 5.1 will decode ` +
+        `with the ANSI code page; found ${offenders.length}`,
+    );
+  }
+});
+
+test("every PowerShell script carries a UTF-8 BOM", () => {
+  /*
+   * Belt and braces. Even with the scripts pure ASCII today, the BOM tells
+   * Windows PowerShell 5.1 the encoding explicitly, so a future non-ASCII
+   * character is decoded as UTF-8 rather than guessed at.
+   */
+  for (const name of SCRIPTS) {
+    const { hasBom } = readScript(name);
+    assert.ok(hasBom, `${name} must start with a UTF-8 BOM (EF BB BF)`);
+  }
+});
+
+test("no script contains a character PowerShell treats as a quote", () => {
+  /*
+   * The specific trap: U+201D terminates a double-quoted string, and it is what
+   * the cp1252 mis-decode of an em dash produces. Asserted separately from the
+   * ASCII check so the failure message names the real hazard.
+   */
+  for (const name of SCRIPTS) {
+    const { text } = readScript(name);
+    for (const quote of SMART_QUOTES) {
+      assert.ok(
+        !text.includes(quote),
+        `${name} contains U+${quote.codePointAt(0)!.toString(16).toUpperCase()}, ` +
+          "which PowerShell treats as a string delimiter",
+      );
+    }
+  }
+});
+
+test("no script writes a BOM-dependent file with -Encoding UTF8", () => {
+  /*
+   * `-Encoding UTF8` means "with BOM" in Windows PowerShell 5.1 and "without BOM"
+   * in PowerShell 7. Any file the scripts generate must be byte-identical on
+   * both, so generated content is written as ASCII.
+   */
+  for (const name of SCRIPTS) {
+    const { text } = readScript(name);
+    const bad = text
+      .split("\n")
+      .map((line, index) => ({ line, number: index + 1 }))
+      .filter(({ line }) => /-Encoding\s+UTF8\b/i.test(line) && !/^\s*#/.test(line));
+    assert.deepEqual(
+      bad.map(({ number }) => number),
+      [],
+      `${name} uses '-Encoding UTF8', whose BOM behaviour differs between ` +
+        "Windows PowerShell 5.1 and PowerShell 7",
+    );
+  }
+});
+
+/* --------------------------------------------------- safety properties */
+
+test("the combined script defaults to read-only", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  // Every switch defaults to off, so a bare invocation verifies and stops.
+  for (const sw of ["DryRun", "Migrate", "CreateOwner"]) {
+    assert.match(text, new RegExp(`\\[switch\\]\\$${sw}`), `${sw} must be a switch`);
+  }
+  assert.ok(
+    !/\[switch\]\$(Migrate|CreateOwner)\s*=\s*\$true/.test(text),
+    "no switch may default to on",
+  );
+
+  // The read-only branch returns before the confirmation gates.
+  const readOnly = text.indexOf("Read-only run complete");
+  const confirmGate = text.indexOf("8. confirmation");
+  assert.ok(readOnly > 0 && confirmGate > readOnly, "read-only must short-circuit first");
+});
+
+test("migrations and owner creation keep separate confirmation phrases", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  assert.match(text, /\$MigrationPhrase\s*=\s*'MIGRATE OECI PRODUCTION'/);
+  assert.match(text, /\$OwnerPhrase\s*=\s*'CREATE OECI OWNER'/);
+
+  // Different phrases, and each compared case-sensitively (-cne).
+  assert.notEqual(
+    text.match(/\$MigrationPhrase\s*=\s*'([^']*)'/)![1],
+    text.match(/\$OwnerPhrase\s*=\s*'([^']*)'/)![1],
+  );
+  assert.match(text, /\$typed\s+-cne\s+\$MigrationPhrase/);
+  assert.match(text, /\$typedOwner\s+-cne\s+\$OwnerPhrase/);
+});
+
+test("TLS verification cannot be bypassed by the scripts", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  assert.match(text, /\$env:DB_SSL_CA\s*=\s*\$caPem/, "the CA must be passed to the driver");
+  assert.match(text, /Remove-Item Env:\\DB_SSL_NO_VERIFY/, "a bypass variable must be cleared");
+  assert.match(text, /sslrootcert/, "ssl parameters in the URL must be rejected");
+  assert.ok(
+    !/DB_SSL_NO_VERIFY\s*=\s*'?(true|1)'?/i.test(text),
+    "the script must never set the verification bypass",
+  );
+});
+
+test("the project identity check runs before anything is written", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  const identity = text.indexOf("verify-connection-identity.ts");
+  const migrate = text.indexOf("npm.cmd run db:migrate");
+  assert.ok(identity > 0, "the identity probe must be invoked");
+  assert.ok(identity < migrate, "identity must be verified before migrating");
+
+  // The expected project ref is a parameter, so a wrong target is not assumed.
+  assert.match(text, /\[string\]\$ExpectedProjectRef\s*=/);
+});
+
+test("credentials and certificate contents are never written to output", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  // The plaintext password may not appear in any output or logging call.
+  const outputLines = text
+    .split("\n")
+    .filter((line) => /Write-(Host|Info|Ok|Warn|Fail)/.test(line));
+  for (const line of outputLines) {
+    assert.ok(
+      !/\$plainPassword/.test(line),
+      `a logging call references the password: ${line.trim()}`,
+    );
+    assert.ok(
+      !/\$caPem|\$env:DB_SSL_CA/.test(line),
+      `a logging call references certificate material: ${line.trim()}`,
+    );
+  }
+
+  // Only a masked form of the user is printed.
+  assert.match(text, /\$\{?\w+\}?`:\*\*\*|\*\*\*/, "the user must be masked in output");
+});
+
+test("environment variables are restored and secrets wiped in finally", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  const finallyBlock = text.slice(text.lastIndexOf("finally {"));
+  assert.match(finallyBlock, /SetEnvironmentVariable\(\$name, \$saved\[\$name\]/, "env must be restored");
+  assert.match(finallyBlock, /ZeroFreeBSTR/, "the secure-string buffer must be freed");
+  assert.match(finallyBlock, /Remove-Variable caPem, encodedPass, encodedUser/);
+});

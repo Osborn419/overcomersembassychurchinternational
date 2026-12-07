@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Verify that OECI can reach Supabase over verified TLS, using the Supabase CA.
 
@@ -18,13 +18,13 @@
       5. Restores every environment variable it touched, and wipes the secrets.
 
     What it deliberately does NOT do:
-      • No writes of any kind. `db:preflight` is configured to refuse anything
+      * No writes of any kind. `db:preflight` is configured to refuse anything
         outside its read-only statement allow-list. It never runs migrations.
-      • No sslmode/ssl parameter in the connection string. TLS is controlled by
+      * No sslmode/ssl parameter in the connection string. TLS is controlled by
         the application (src/lib/env.ts), and any such parameter in the URL would
         either be rejected outright or silently override the CA. DB_SSL_CA is the
         supported way to trust a private CA.
-      • No verification bypass. DB_SSL_NO_VERIFY is explicitly cleared here, and
+      * No verification bypass. DB_SSL_NO_VERIFY is explicitly cleared here, and
         the application ignores it anyway once deployment evidence is present.
 
     Exit codes:
@@ -77,7 +77,7 @@ function Write-Warn { param([string]$Message) Write-Host "    [warn] $Message" -
 
 # ---------------------------------------------------------------- preconditions
 
-Write-Host "OECI — Supabase TLS verification (read only)" -ForegroundColor White
+Write-Host "OECI - Supabase TLS verification (read only)" -ForegroundColor White
 
 Write-Step 'Checking preconditions'
 
@@ -211,16 +211,16 @@ try {
 
     Write-Host ''
     if ($exitCode -eq 0) {
-        Write-Host 'RESULT: READY — Supabase accepted the connection over verified TLS.' -ForegroundColor Green
+        Write-Host 'RESULT: READY - Supabase accepted the connection over verified TLS.' -ForegroundColor Green
         Write-Host '        prod-ca-2021.crt was used to verify the server certificate.' -ForegroundColor Green
     } else {
         Write-Host "RESULT: NOT READY (exit code $exitCode)." -ForegroundColor Red
         Write-Host '        Read section 2 "Transport security" in the output above:'
-        Write-Host '          · "TLS is enabled with certificate verification ON" + a non-zero'
+        Write-Host '          - "TLS is enabled with certificate verification ON" + a non-zero'
         Write-Host '            certificate count means the CA was accepted.'
-        Write-Host '          · SELF_SIGNED_CERT_IN_CHAIN / unable to verify the first'
+        Write-Host '          - SELF_SIGNED_CERT_IN_CHAIN / unable to verify the first'
         Write-Host '            certificate means DB_SSL_CA did not reach Node.'
-        Write-Host '          · "Refusing to start" means the URL carried an ssl parameter.'
+        Write-Host '          - "Refusing to start" means the URL carried an ssl parameter.'
     }
 }
 catch {

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Apply OECI database migrations to the production Supabase database.
 
@@ -18,7 +18,7 @@
          (`Object.assign({}, config, parse(connectionString))`), so an sslmode in
          the URL silently defeats the CA and can disable verification outright.
       4. Driver check. DB_DRIVER must be `postgres` and DATABASE_URL must be
-         present. A PGlite target — the embedded local database — is refused.
+         present. A PGlite target - the embedded local database - is refused.
       5. Read-only preflight. `npm run db:preflight` must report READY. It issues
          only statements on a read-only allow-list, so it cannot write.
       6. Identity. The session pooler tells us the database and user. The user
@@ -88,7 +88,7 @@ function Write-Fail { param([string]$m) Write-Host "    [fail] $m" -ForegroundCo
 function Write-Info { param([string]$m) Write-Host "    $m" }
 function Write-Warn { param([string]$m) Write-Host "    [warn] $m" -ForegroundColor Yellow }
 
-Write-Host 'OECI — production migration runner' -ForegroundColor White
+Write-Host 'OECI - production migration runner' -ForegroundColor White
 if ($DryRun) { Write-Host '(dry run: stops before the confirmation phrase)' -ForegroundColor Yellow }
 
 # ---------------------------------------------------------------- preconditions
@@ -243,7 +243,7 @@ try {
     Write-Info 'by the tested logic in src/lib/db/connection-identity.ts.'
 
     # --------------------------------------------------------- read-only preflight
-    Write-Step 'Step 1 of 3 — read-only preflight (npm.cmd run db:preflight)'
+    Write-Step 'Step 1 of 3 - read-only preflight (npm.cmd run db:preflight)'
     Write-Info 'Only statements on a read-only allow-list are executed. Nothing is written.'
 
     & npm.cmd run db:preflight
@@ -258,16 +258,16 @@ try {
     Write-Ok 'preflight reported READY'
 
     # ------------------------------------------------------------- identity
-    Write-Step 'Step 2 of 3 — verifying the target'
+    Write-Step 'Step 2 of 3 - verifying the target'
 
     Write-Host ''
     Write-Host '  Two different identities are checked, and they prove different things:' -ForegroundColor White
     Write-Host ''
-    Write-Host '  A. Project routing identity  — user, host, port and database from the' -ForegroundColor White
+    Write-Host '  A. Project routing identity  - user, host, port and database from the' -ForegroundColor White
     Write-Host '     connection string. THIS is what selects the Supabase project: the' -ForegroundColor White
     Write-Host '     shared pooler routes on the host and the project ref in the login user.' -ForegroundColor White
     Write-Host ''
-    Write-Host '  B. PostgreSQL connection identity — current_database(), current_user and' -ForegroundColor White
+    Write-Host '  B. PostgreSQL connection identity - current_database(), current_user and' -ForegroundColor White
     Write-Host '     the server version, reported by the server. Behind the shared pooler' -ForegroundColor White
     Write-Host '     current_user is the DATABASE ROLE (normally ''postgres''), not the login' -ForegroundColor White
     Write-Host '     name. It is NOT proof of the project and is not treated as such.' -ForegroundColor White
@@ -303,7 +303,7 @@ try {
     }
 
     # ---------------------------------------------------------- confirmation
-    Write-Step 'Step 3 of 3 — explicit confirmation'
+    Write-Step 'Step 3 of 3 - explicit confirmation'
 
     Write-Host ''
     Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
@@ -344,7 +344,7 @@ try {
 
     Write-Host ''
     if ($verifyExit -eq 0) {
-        Write-Host 'RESULT: MIGRATIONS APPLIED — schema is in place and the preflight is READY.' -ForegroundColor Green
+        Write-Host 'RESULT: MIGRATIONS APPLIED - schema is in place and the preflight is READY.' -ForegroundColor Green
         Write-Host 'Next: create the owner account with npm.cmd run owner:create' -ForegroundColor Green
         $exitCode = 0
     } else {
