@@ -1,4 +1,4 @@
-name: Windows TypeScript loader
+name: Windows regression tests
 
 # The operational scripts import the app's TypeScript sources through
 # `scripts/register.mjs` -> `scripts/ts-loader.mjs`. No other job exercises that
@@ -7,8 +7,12 @@ name: Windows TypeScript loader
 # verification - cannot happen on Linux, where URL pathnames and filesystem
 # paths happen to agree.
 #
-# This job runs the loader regression test on a real Windows runner, with the
-# Node release the operator is told to use.
+# It also runs the interactive-prompt regression test: in raw mode a Windows
+# console reports Enter as CR, so a reader that only completes a line on LF
+# hangs at the hidden password prompt on Windows and nowhere else.
+#
+# Both run on a real Windows runner, with the Node release the operator is told
+# to use.
 
 on:
   push:
@@ -16,6 +20,9 @@ on:
       - "scripts/ts-loader.mjs"
       - "scripts/register.mjs"
       - "src/lib/ts-loader.windows.test.ts"
+      - "scripts/line-reader.ts"
+      - "scripts/create-owner.ts"
+      - "src/lib/line-reader.test.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/windows-ts-loader.yml"
@@ -24,6 +31,9 @@ on:
       - "scripts/ts-loader.mjs"
       - "scripts/register.mjs"
       - "src/lib/ts-loader.windows.test.ts"
+      - "scripts/line-reader.ts"
+      - "scripts/create-owner.ts"
+      - "src/lib/line-reader.test.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/windows-ts-loader.yml"
@@ -34,7 +44,7 @@ permissions:
 
 jobs:
   node-26-on-windows:
-    name: Loader on Windows (Node 26)
+    name: Windows tests (Node 26)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +57,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Run the loader regression test
+      - name: Run the Windows regression tests
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
@@ -55,7 +65,7 @@ jobs:
           Write-Output "Node: $(node --version)"
           Write-Output "Workspace: $env:GITHUB_WORKSPACE"
 
-          $out = (node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/ts-loader.windows.test.ts 2>&1 | Out-String)
+          $out = (node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/ts-loader.windows.test.ts src/lib/line-reader.test.ts 2>&1 | Out-String)
           $code = $LASTEXITCODE
 
           Write-Output $out
@@ -64,14 +74,14 @@ jobs:
           # the verdict and the tail of the output are published as annotations.
           $flat = ($out -replace '\s+', ' ').Trim()
           if ($flat.Length -gt 900) { $flat = $flat.Substring($flat.Length - 900) }
-          Write-Output "::notice title=ts-loader::node $(node --version) on $env:RUNNER_OS :: $flat"
+          Write-Output "::notice title=windows-tests::node $(node --version) on $env:RUNNER_OS :: $flat"
 
           if ($code -ne 0) {
-              Write-Output "::error title=ts-loader::the loader failed on Windows :: $flat"
+              Write-Output "::error title=windows-tests::a Windows regression test failed :: $flat"
               exit 1
           }
 
-          Write-Output 'The loader resolves extensionless and @/ imports on Windows.'
+          Write-Output 'The loader and the interactive prompt behave on Windows.'
 
           # GitHub appends `exit $LASTEXITCODE` to a powershell step; end with an
           # explicit 0 so a successful run cannot inherit a non-zero code.
