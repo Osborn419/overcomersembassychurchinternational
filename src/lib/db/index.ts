@@ -12,11 +12,11 @@
 import {
   dbDriver,
   databaseUrl,
+  databaseTlsConfig,
   deploymentEvidence,
   isLoopbackSiteUrl,
   pgliteDataDir,
   tlsPolicyRefusal,
-  verifyDatabaseCertificate,
 } from "@/lib/env";
 
 export type SqlValue =
@@ -73,15 +73,30 @@ async function createPgDriver(url: string): Promise<Driver> {
   // so nobody debugs a "certificate error" that is actually a hardened setting.
   const refusal = tlsPolicyRefusal();
   if (refusal) console.warn(`[db] ${refusal}`);
+  /*
+   * Built and validated BEFORE the pool exists, so an insecure configuration
+   * throws here rather than at the first query. `databaseTlsConfig()` rejects
+   * sslmode/ssl parameters outright — `pg` would otherwise let them override this
+   * object (it merges the parsed connection string *over* the explicit config).
+   */
+  const ssl = databaseTlsConfig(url);
+  /*
+   * `ssl` is always a verification-on object. Plaintext is impossible: a URL
+   * containing sslmode=disable throws above, in every environment. `pg` is never
+   * handed `ssl: undefined`, which is the only thing it would read as "no TLS".
+   */
   const pool = new pg.Pool({
     connectionString: url,
     max: Number(process.env.PG_POOL_MAX ?? 10),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
-    // Certificate verification is on unless a developer explicitly opts out.
-    ssl: /sslmode=disable/.test(url)
-      ? undefined
-      : { rejectUnauthorized: verifyDatabaseCertificate() },
+    /*
+     * Certificate verification stays on unless a developer explicitly opts out on
+     * a local container, and an explicitly supplied CA (Supabase's private CA) is
+     * added to the trust store for this pool only. Built by a shared helper so the
+     * preflight check uses byte-identical TLS settings.
+     */
+    ssl,
   });
   pool.on("error", (error) => console.error("[db] pg pool error", error.message));
   return {

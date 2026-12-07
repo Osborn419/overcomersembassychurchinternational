@@ -111,6 +111,7 @@ export async function loginAction(
   const password = String(formData.get("password") ?? "");
   const remember = formData.get("remember") !== "off";
   const totp = String(formData.get("totp") ?? "").trim();
+  const recoveryCode = String(formData.get("recoveryCode") ?? "").trim();
   const next = String(formData.get("next") ?? "/portal");
 
   const ipLimit = rateLimit(`login-ip:${ipHash ?? "unknown"}`, 20, 60 * 15);
@@ -181,12 +182,108 @@ export async function loginAction(
   }
 
   if (profile.mfa_enabled) {
+    /*
+     * Two acceptable second factors, and no weaker alternatives:
+     *
+     *   1. A 6-digit TOTP code from the authenticator (the normal path).
+     *   2. A one-time recovery code, for when the authenticator is unavailable.
+     *
+     * The password has already been verified above, so recovery codes are a
+     * *second* factor here, never a way in on their own. Recovery attempts are
+     * rate-limited per account in addition to the per-IP login limit, because a
+     * stolen password plus code-guessing is the threat this path creates.
+     */
     const { verifyTotp } = await import("@/lib/security/tokens");
-    if (!totp) {
-      return { ok: false, message: "Enter the 6-digit code from your authenticator app to continue." };
-    }
-    if (!profile.mfa_secret || !verifyTotp(profile.mfa_secret, totp)) {
-      return { ok: false, message: "That verification code is not valid. Please try again." };
+
+    const totpOk = Boolean(profile.mfa_secret) && Boolean(totp) && verifyTotp(profile.mfa_secret!, totp);
+
+    if (!totpOk) {
+      if (!recoveryCode) {
+        if (!totp) {
+          return {
+            ok: false,
+            message: "Enter the 6-digit code from your authenticator app to continue.",
+          };
+        }
+        return { ok: false, message: "That verification code is not valid. Please try again." };
+      }
+
+      // Separate, tighter bucket: 5 recovery attempts per account per 15 minutes.
+      const recoveryLimit = rateLimit(`recovery:${profile.id}`, 5, 60 * 15);
+      if (!recoveryLimit.allowed) {
+        await recordActivity(null, {
+          action: "auth.recovery_rate_limited",
+          entityType: "profile",
+          entityId: profile.id,
+          summary: "Recovery-code attempts exceeded the limit",
+        });
+        return {
+          ok: false,
+          message: "Too many recovery code attempts. Please wait 15 minutes and try again.",
+        };
+      }
+
+      const {
+        consumeRecoveryCode,
+        remainingRecoveryCodes,
+        recoveryAttemptAllowed,
+        recordRecoveryFailure,
+        clearRecoveryAttempts,
+      } = await import("@/lib/security/recovery-codes");
+
+      /*
+       * Durable throttle. The in-process `rateLimit()` bucket above is per
+       * instance, and on serverless each cold start gets a fresh allowance, so
+       * it cannot be the only limit on a second factor. This counter lives in
+       * the database and is shared by every instance.
+       */
+      const durable = await recoveryAttemptAllowed(profile.id);
+      if (!durable.allowed) {
+        await recordActivity(null, {
+          action: "auth.recovery_rate_limited",
+          entityType: "profile",
+          entityId: profile.id,
+          summary: "Recovery-code attempts exceeded the durable limit",
+        });
+        return {
+          ok: false,
+          message: `Too many recovery code attempts. Please wait ${Math.ceil(
+            durable.retryAfterSeconds / 60,
+          )} minute(s) and try again.`,
+        };
+      }
+
+      const used = await consumeRecoveryCode(profile.id, recoveryCode);
+
+      if (!used) {
+        await recordRecoveryFailure(profile.id);
+        await recordActivity(null, {
+          action: "auth.recovery_failed",
+          entityType: "profile",
+          entityId: profile.id,
+          summary: `An invalid recovery code was entered (${durable.remaining} attempt(s) left)`,
+        });
+        return {
+          ok: false,
+          message: "That recovery code is not valid, or it has already been used.",
+        };
+      }
+
+      // Success resets the counter so a legitimate owner is never left throttled.
+      await clearRecoveryAttempts(profile.id);
+
+      /*
+       * Invalidated immediately (the UPDATE is conditional on `used_at IS NULL`,
+       * so a concurrent request loses the race and is rejected). Auditing the
+       * remaining count lets the owner see when to regenerate.
+       */
+      const remaining = await remainingRecoveryCodes(profile.id);
+      await recordActivity(null, {
+        action: "auth.recovery_used",
+        entityType: "profile",
+        entityId: profile.id,
+        summary: `Signed in with a recovery code; ${remaining} unused code(s) remain`,
+      });
     }
   }
 

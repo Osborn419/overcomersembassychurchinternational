@@ -354,6 +354,7 @@ than invented.
 | `DATABASE_URL` | **yes** | Managed PostgreSQL (Supabase). Its absence is a hard failure — see below |
 | `DB_DRIVER` | optional | `postgres` is inferred from `DATABASE_URL` |
 | `DB_SSL_NO_VERIFY` | **never** | Honoured only on a local container. **Ignored on any deployment** and logged as refused |
+| `DB_SSL_CA` | optional | PEM of a private CA (Supabase's `prod-ca-2021.crt`). **Adds** a trusted root; never disables verification |
 | `NEXT_PUBLIC_SITE_URL` | **yes** | Canonical origin for metadata, sitemap and robots |
 | `OECI_PUBLIC_PHOTOGRAPHS` | **yes** (`=1`) | Marks the build as the public site; opens the photo gate |
 | `OECI_HSTS_MAX_AGE` | no | Overrides the 180-day HSTS max-age |
@@ -449,6 +450,46 @@ the client's lifetime, which is what the transaction handling depends on.
 
 The direct string is unsuitable for a hosted runtime because each instance opens several
 connections without a pooler to multiplex them.
+
+### Database TLS and the Supabase CA
+
+Certificate verification is on by default and **cannot be turned off on a deployment**:
+`verifyDatabaseCertificate()` returns `true` whenever deployment evidence is present, and a
+`DB_SSL_NO_VERIFY=true` request is logged as refused rather than honoured.
+
+Supabase signs its database certificates with a private CA, so the operating system trust store
+does not recognise them. Locally the usual fix is a file:
+
+```bash
+NODE_EXTRA_CA_CERTS=./prod-ca-2021.crt npm run db:migrate
+```
+
+That does not work on a serverless runtime. `NODE_EXTRA_CA_CERTS` points at a file that is not
+deployed, and Node reads it once at process start — before platform environment variables are
+necessarily in place. So the certificate is supplied as a value:
+
+```bash
+vercel env add DB_SSL_CA production < prod-ca-2021.crt
+```
+
+`DB_SSL_CA` accepts either a literal multiline PEM (what a dashboard editor produces) or a
+single-line value with escaped `\n` sequences (what the command above produces). Both are
+normalised to real newlines. A value that is set but contains no PEM certificate is a **hard
+error**, deliberately: silently ignoring a malformed CA would resurface later as an unexplained
+certificate failure, and the temptation then is to disable verification.
+
+The CA is applied by `databaseTlsConfig()` in `src/lib/env.ts`, which both `createPgDriver()` and
+`npm run db:preflight` call — so the preflight reports the TLS setup the application will actually
+use, not a parallel copy of it. It only ever **adds** a trusted root:
+
+| Setting | Value | Effect |
+| --- | --- | --- |
+| `rejectUnauthorized` | `true` (forced on deployments) | An untrusted or expired chain still fails |
+| `ca` | the supplied PEM | The private CA is trusted **in addition to** the public roots |
+| hostname verification | untouched | A certificate for the wrong host still fails |
+
+There is no configuration, variable or code path in this repository that disables certificate
+verification on a deployment.
 
 ### Security headers
 

@@ -556,10 +556,35 @@ const ADDENDA = `
 ALTER TABLE sermons ADD COLUMN IF NOT EXISTS notes text;
 `;
 
+/**
+ * 007_owner_recovery — make the owner's recovery path real.
+ *
+ * `markOwnerSetupComplete()` was documented as requiring "MFA enrolled and
+ * recovery codes issued" but only checked MFA. Without recovery codes, a lost
+ * authenticator means permanent lockout of the protected owner, who by design
+ * cannot be reset by anyone else. This migration provides the storage that
+ * `src/lib/security/recovery-codes.ts` uses.
+ *
+ * Only hashes are stored: there is no column for a plaintext code, so the
+ * database cannot leak one.
+ */
+const OWNER_RECOVERY = `
+CREATE TABLE IF NOT EXISTS owner_recovery_codes (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id  uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  code_hash   text NOT NULL,
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS owner_recovery_codes_profile_idx
+  ON owner_recovery_codes (profile_id) WHERE used_at IS NULL;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
   { name: "004_addenda", sql: ADDENDA },
   { name: "005_content_integrity", sql: CONTENT_INTEGRITY },
   { name: "006_prayer_privacy", sql: PRAYER_PRIVACY },
+  { name: "007_owner_recovery", sql: OWNER_RECOVERY },
 ];

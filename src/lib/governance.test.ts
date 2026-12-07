@@ -147,7 +147,19 @@ test("governance: owner is unique, protected, and setup stays incomplete without
 
     // Setup cannot be marked complete without MFA enrolled.
     await assert.rejects(() => gov.markOwnerSetupComplete(owner.id), /multi-factor/);
+
     await q("UPDATE profiles SET mfa_enabled = true WHERE id = $1", [owner.id]);
+
+    /*
+     * MFA alone is not enough. This gate was previously documented as requiring
+     * recovery codes but only checked MFA — a lost authenticator would have
+     * locked the protected owner out permanently, and nobody else can reset them.
+     * The test above used to assert success here, i.e. it encoded the bug.
+     */
+    await assert.rejects(() => gov.markOwnerSetupComplete(owner.id), /recovery codes/);
+
+    const { issueRecoveryCodes } = await import("./security/recovery-codes");
+    await issueRecoveryCodes(owner.id);
     await gov.markOwnerSetupComplete(owner.id);
     assert.equal((await gov.getOwner())?.setupComplete, true);
 
