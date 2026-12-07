@@ -1,5 +1,10 @@
 import Image from "next/image";
-import { CHURCH_LIFE_SLOTS, GALLERY_SLOTS, type PublishedGallerySlot } from "@/lib/gallery";
+import {
+  CHURCH_LIFE_SLOTS,
+  GALLERY_RENDERABLE,
+  GALLERY_SLOTS,
+  type PublishedGallerySlot,
+} from "@/lib/gallery";
 
 /**
  * A single approved church photograph, with its credit and permission note.
@@ -38,6 +43,14 @@ export function CongregationPhoto({
   /** Overrides the alt text for the same reason. */
   alt?: string;
 }) {
+  /*
+   * Refuse to emit an <img> for a resource this build is not authorised to
+   * serve. The edge returns 404 for every /images/people/ request unless the
+   * photograph flag is set, so rendering the frame anyway produced a broken
+   * image on preview deployments.
+   */
+  if (!GALLERY_RENDERABLE) return null;
+
   const slot = GALLERY_SLOTS.find((item) => item.id === slotId);
   if (!slot?.src) return null;
 

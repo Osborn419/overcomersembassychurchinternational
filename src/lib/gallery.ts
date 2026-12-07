@@ -156,14 +156,37 @@ export function isPublished(slot: GallerySlot): slot is PublishedGallerySlot {
 }
 
 /**
+ * Whether photographs may be RENDERED in this build.
+ *
+ * This mirrors the edge gate in `src/middleware.ts`, which refuses every
+ * `/images/people/` request (direct or through `/_next/image`) unless the build
+ * has been told it is authorised. The two must agree.
+ *
+ * They previously did not. The middleware refused the files while the gallery
+ * still emitted `<img src="/images/people/…">` unconditionally, so on a preview
+ * with no photograph flag every gallery frame rendered as a broken image. That
+ * is the reported "pictures are not displaying" symptom. Suppressing the frame
+ * entirely is the intended behaviour — a grid that shrinks honestly, rather than
+ * showing broken boxes or leaking the files the edge is protecting.
+ *
+ * Read at module load, exactly as the middleware constant is, so the renderer and
+ * the gate cannot disagree behind a request-scoped re-read.
+ */
+export const GALLERY_RENDERABLE =
+  process.env.OECI_PREVIEW_PHOTOGRAPHS === "1" || process.env.OECI_PUBLIC_PHOTOGRAPHS === "1";
+
+/**
  * The church-life grid only, excluding artwork used elsewhere.
  *
  * Already filtered to photographs that exist — consumers get a list they can map
- * over directly, with no empty cell to special-case.
+ * over directly, with no empty cell to special-case. Empty when this build is not
+ * authorised to render photographs, so no `<img>` is emitted for a URL the edge
+ * would refuse.
  */
-export const CHURCH_LIFE_SLOTS: PublishedGallerySlot[] = GALLERY_SLOTS.filter(
-  (slot) => slot.id !== "christmas",
-).filter(isPublished);
+export const CHURCH_LIFE_SLOTS: PublishedGallerySlot[] = GALLERY_RENDERABLE
+  ? GALLERY_SLOTS.filter((slot) => slot.id !== "christmas").filter(isPublished)
+  : [];
 
 /** True when at least one slot has approved material. */
 export const HAS_GALLERY_IMAGES = GALLERY_SLOTS.some(isPublished);
+
