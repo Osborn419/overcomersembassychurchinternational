@@ -178,7 +178,11 @@ test("a script importing ../src/lib/db and @/lib/db runs through the loader", ()
       [
         // The directory imports come first so a failure reports the same
         // EISDIR the operator saw at phase 5, not a neighbouring ENOENT.
+        // The exact import list of scripts/verify-connection-identity.ts, the
+        // script phase 5 runs: the directory import that produced EISDIR, and
+        // the nested file next to it.
         'import { getDriver } from "../../src/lib/db";',
+        'import { IDENTITY_QUERY } from "../../src/lib/db/connection-identity";',
         'import { getDriver as aliasDriver } from "@/lib/db";',
         'import { previewContentMode } from "../../src/lib/preview-mode";',
         'import { dbDriver, databaseUrl } from "@/lib/env";',
@@ -188,6 +192,7 @@ test("a script importing ../src/lib/db and @/lib/db runs through the loader", ()
         '  aliasFile: typeof dbDriver,',
         '  relativeDirectory: typeof getDriver,',
         '  aliasDirectory: typeof aliasDriver,',
+        '  nestedFile: typeof IDENTITY_QUERY,',
         '  driver: dbDriver(),',
         '  hasUrl: Boolean(databaseUrl()),',
         "}));",
@@ -227,6 +232,7 @@ test("a script importing ../src/lib/db and @/lib/db runs through the loader", ()
     assert.equal(report.aliasFile, "function");
     assert.equal(report.relativeDirectory, "function");
     assert.equal(report.aliasDirectory, "function");
+    assert.equal(report.nestedFile, "string");
     assert.equal(report.driver, "pglite");
   } finally {
     rmSync(fixtureDir, { recursive: true, force: true });
