@@ -7,6 +7,7 @@ import { ensureMigrated } from "@/lib/db/migrate";
 import { parseJsonValue, readRow, readRows } from "@/lib/db/normalise";
 import type { Block } from "@/lib/blocks";
 import type { ScoringRules } from "@/lib/academy/scoring";
+import { previewContentMode } from "@/lib/preview-mode";
 
 export interface PageRecord {
   slug: string;
@@ -110,6 +111,11 @@ export interface MediaLinkRecord {
 }
 
 export async function getPage(slug: string): Promise<PageRecord | null> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return null;
+  }
+
   await ensureMigrated();
   const row = await queryOne(
     `SELECT slug, title, excerpt, body, content_status, updated_at
@@ -136,6 +142,11 @@ export async function getPage(slug: string): Promise<PageRecord | null> {
 }
 
 export async function getBranches(includeDrafts = false): Promise<BranchRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   const branchRows = readRows<{
     id: string;
@@ -209,6 +220,11 @@ export async function getBranches(includeDrafts = false): Promise<BranchRecord[]
 }
 
 export async function getTeachings(options: { series?: string; limit?: number } = {}): Promise<TeachingSummary[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   const rows = await q(
     `SELECT t.id, t.slug, t.title, t.summary, t.series, t.level, t.estimated_minutes,
@@ -253,6 +269,11 @@ export async function getTeachings(options: { series?: string; limit?: number } 
 }
 
 export async function getTeachingBySlug(slug: string) {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return null;
+  }
+
   await ensureMigrated();
   const row = await queryOne(
     `SELECT id, slug, title, summary, body, scripture_refs, series, speaker, level,
@@ -312,6 +333,11 @@ export async function getTeachingBySlug(slug: string) {
 }
 
 export async function getSeries(): Promise<string[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   const rows = await q<{ series: string }>(
     `SELECT DISTINCT series FROM teachings
       WHERE is_published = true AND series IS NOT NULL ORDER BY series`,
@@ -320,6 +346,11 @@ export async function getSeries(): Promise<string[]> {
 }
 
 export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   return readRows<{
     id: string;
@@ -350,6 +381,11 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
 }
 
 export async function getSermonBySlug(slug: string): Promise<SermonRecord | null> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return null;
+  }
+
   await ensureMigrated();
   const row = await queryOne(
     `SELECT s.id, s.slug, s.title, s.preacher, s.preached_on, s.summary, s.notes,
@@ -392,6 +428,11 @@ export async function getSermonBySlug(slug: string): Promise<SermonRecord | null
 }
 
 export async function getSermons(): Promise<SermonRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   const rows = readRows<{
     id: string;
@@ -442,6 +483,11 @@ export async function getSermons(): Promise<SermonRecord[]> {
  * not an approval gate on content the church has supplied.
  */
 export async function getSermonNoteBySlug(slug: string): Promise<SermonRecord | null> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return null;
+  }
+
   await ensureMigrated();
   const row = await queryOne(
     `SELECT s.id, s.slug, s.title, s.preacher, s.preached_on, s.summary, s.notes,
@@ -488,6 +534,11 @@ export function sermonNotesArePreviewOnly(): boolean {
 }
 
 export async function getSermonNotesForPreview(): Promise<SermonRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   if (!sermonNotesArePreviewOnly()) return [];
   await ensureMigrated();
   const rows = readRows<{
@@ -540,6 +591,11 @@ export async function getSermonNotesForPreview(): Promise<SermonRecord[]> {
 }
 
 export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   return readRows<{
     id: string;
@@ -586,6 +642,11 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
 }
 
 export async function getMediaLinks(): Promise<MediaLinkRecord[]> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   const rows = readRows<{
     id: string;
@@ -611,6 +672,11 @@ export async function getMediaLinks(): Promise<MediaLinkRecord[]> {
 }
 
 export async function getGivingChannels() {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   return readRows<{
     id: string;
@@ -635,6 +701,11 @@ export async function getGivingChannels() {
 }
 
 export async function getMinistries() {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   return readRows<{
     id: string;
@@ -664,6 +735,11 @@ export async function getMinistries() {
 
 /** Public recognition history — only published cycles are ever returned. */
 export async function getPublishedRecognition(limit = 12) {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return [];
+  }
+
   await ensureMigrated();
   const rows = await q(
     `SELECT period, winners, announcement, published_at
@@ -695,6 +771,20 @@ export interface PlatformSettings {
 
 /** Load platform settings for the administration screens (with defaults). */
 export async function getSettings(): Promise<PlatformSettings> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment: return the documented defaults
+    // rather than inventing stored values. See `src/lib/preview-mode.ts`.
+    const { DEFAULT_SCORING_RULES } = await import("@/lib/academy/scoring");
+    return {
+      timezone: DEFAULT_SCORING_RULES.timezone,
+      scoring: DEFAULT_SCORING_RULES,
+      minimumPoints: 10,
+      publicByDefault: false,
+      // Registration writes to the database, so it cannot be offered here.
+      registrationsOpen: false,
+    };
+  }
+
   await ensureMigrated();
   const { DEFAULT_SCORING_RULES } = await import("@/lib/academy/scoring");
   const rows = readRows<{ key: string; value: unknown }>(
@@ -718,6 +808,11 @@ export async function getSettings(): Promise<PlatformSettings> {
 
 /** Single event, including draft rows, for the detail page and admin screens. */
 export async function getEventBySlug(slug: string): Promise<EventRecord | null> {
+  if (previewContentMode()) {
+    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
+    return null;
+  }
+
   await ensureMigrated();
   const rows = await q<{
     id: string;

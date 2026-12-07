@@ -9,6 +9,7 @@
  * Never commit secrets: `.env.local` is git-ignored. Supabase keys can be pulled
  * from the configured connector with `npm run env:supabase`.
  */
+import { previewContentMode } from "@/lib/preview-mode";
 
 export type DbDriver = "postgres" | "pglite";
 
@@ -378,5 +379,11 @@ export function autoMigrate(): boolean {
 
 /** Set to false in production to block all public registrations if required. */
 export function registrationsOpen(): boolean {
+  /*
+   * Registration writes to the database. A Preview deployment has none, so the
+   * form could only ever fail on submit. Offer it nowhere rather than offering
+   * it and refusing. See `src/lib/preview-mode.ts`.
+   */
+  if (previewContentMode()) return false;
   return envFlag("REGISTRATIONS_OPEN", true);
 }

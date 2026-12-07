@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/forms/auth-forms";
 import { getActor } from "@/lib/auth/session";
 import { Notice } from "@/components/ui";
+import { previewContentMode } from "@/lib/preview-mode";
 
 export const metadata: Metadata = {
   title: "Member Sign In",
@@ -20,6 +21,21 @@ export default async function LoginPage({
   const params = await searchParams;
   const actor = await getActor().catch(() => null);
   if (actor) redirect(params.next?.startsWith("/") ? params.next : "/portal");
+
+  /*
+   * A Preview deployment has no database, so no credential can be checked and no
+   * session can be created. Offering the form would produce a submit that always
+   * fails; say why instead. Production is unaffected.
+   */
+  if (previewContentMode()) {
+    return (
+      <Notice tone="warning" title="Sign-in is unavailable on this preview">
+        This preview is not connected to the church&apos;s database, so member sign-in and the
+        portal are switched off here. The public pages show approved content read-only. Sign in
+        on the live site to reach the members&apos; portal.
+      </Notice>
+    );
+  }
 
   return (
     <div>

@@ -18,6 +18,7 @@ import {
   pgliteDataDir,
   tlsPolicyRefusal,
 } from "@/lib/env";
+import { previewContentMode } from "@/lib/preview-mode";
 
 export type SqlValue =
   | string
@@ -323,6 +324,22 @@ export async function getDriver(): Promise<Driver> {
        */
       const policy = databasePolicy();
       if (!policy.pgliteAllowed) {
+        /*
+         * A Preview deployment has no DATABASE_URL (it is scoped to Production)
+         * and must not fall back to embedded PGlite. Public pages read from the
+         * repository instead — see `src/lib/preview-mode.ts`. Anything that
+         * reaches this point is a path that needs the database: authentication,
+         * member data, administration, or a form that writes. Say so plainly
+         * rather than describing it as a connection failure.
+         */
+        if (previewContentMode()) {
+          throw new Error(
+            "Preview deployments are read-only: no database is connected. Public pages render " +
+              "approved repository content, but sign-in, member data, administration and any " +
+              "form that saves data are unavailable on a preview. Deploy to Production for " +
+              "those features.",
+          );
+        }
         throw new Error(
           "Database not configured: this deployment requires DATABASE_URL (managed PostgreSQL). " +
             `Embedded PGlite is not permitted here (${policy.reason}) and is restricted to local ` +
