@@ -102,6 +102,20 @@ Write-Host ''
 Write-Host '  OECI - production setup' -ForegroundColor White
 Write-Host '  =======================' -ForegroundColor White
 
+# ------------------------------------------------------------------ dry run
+# An unconditional stop. -DryRun wins over every other switch, because a safety
+# switch that another switch can override is not a safety switch. Neutralising
+# the flags here - before the mode banner is printed - means no later branch can
+# reach a write phase, and the operator sees READ-ONLY rather than a misleading
+# MIGRATE/CREATE OWNER banner.
+if ($DryRun) {
+    if ($Migrate -or $CreateOwner) {
+        Write-Warn 'DryRun overrides -Migrate and -CreateOwner: no write phase will run.'
+    }
+    $Migrate = $false
+    $CreateOwner = $false
+}
+
 $modes = @()
 if ($Migrate) { $modes += 'MIGRATE' }
 if ($CreateOwner) { $modes += 'CREATE OWNER' }
@@ -270,11 +284,20 @@ try {
     Write-Host ''
     Write-Host '    Nothing has been written to the database.' -ForegroundColor Green
 
-    if (-not $Migrate -and -not $CreateOwner) {
+    # Belt and braces: the flags were already neutralised above, but this return
+    # does not depend on that having happened. Every write phase lives below it.
+    if ($DryRun -or (-not $Migrate -and -not $CreateOwner)) {
         Write-Host ''
-        Write-Host '    Read-only run complete. To apply migrations, re-run with -Migrate.' -ForegroundColor Cyan
-        Write-Phase '8/8' 'Skipped (read-only)'
-        Write-Info 'Re-run with -Migrate to apply migrations after confirming.'
+        if ($DryRun) {
+            Write-Host '    Dry run: stopped before every write phase.' -ForegroundColor Cyan
+            Write-Phase '8/8' 'Skipped (dry run)'
+            Write-Info 'Re-run without -DryRun to apply migrations after confirming.'
+        }
+        else {
+            Write-Host '    Read-only run complete. To apply migrations, re-run with -Migrate.' -ForegroundColor Cyan
+            Write-Phase '8/8' 'Skipped (read-only)'
+            Write-Info 'Re-run with -Migrate to apply migrations after confirming.'
+        }
         return
     }
 
@@ -345,6 +368,40 @@ process.exit(applied.length === status.length ? 0 : 2);
     # ------------------------------------------------------- owner account
     if ($CreateOwner) {
         Write-Phase '8/8' 'Owner account'
+
+        # Creating the owner writes to `profiles`, which only exist once the
+        # migrations have run. Checked before the confirmation phrase, so the
+        # operator is never invited to approve something that cannot work.
+        #
+        # `migrationStatus()` fails safe: if the driver cannot connect it
+        # reports every migration as unapplied, so an unreachable database
+        # refuses owner creation rather than permitting it.
+        $schemaProbe = @'
+import { migrationStatus } from "./src/lib/db/migrate";
+const status = await migrationStatus();
+const missing = status.filter((s) => !s.applied).map((s) => s.name);
+for (const name of missing) console.log("    missing: " + name);
+const { getDriver } = await import("./src/lib/db");
+await (await getDriver()).close();
+process.exit(missing.length === 0 ? 0 : 2);
+'@
+        $schemaProbePath = Join-Path $repoRoot '.oeci-schema-check.tmp.ts'
+        Set-Content -LiteralPath $schemaProbePath -Value $schemaProbe -Encoding ASCII
+        try {
+            & node --experimental-strip-types --no-warnings --import ./scripts/register.mjs $schemaProbePath
+            $schemaExit = $LASTEXITCODE
+        }
+        finally {
+            Remove-Item -LiteralPath $schemaProbePath -Force -ErrorAction SilentlyContinue
+        }
+        if ($null -eq $schemaExit) { $schemaExit = 1 }
+        if ($schemaExit -ne 0) {
+            Write-Fail 'the database schema has not been migrated; no owner account was created'
+            Write-Info 'Apply the migrations first by re-running this script with -Migrate.'
+            exit 2
+        }
+        Write-Ok 'schema is migrated; an owner account can be created'
+
         Write-Host ''
         Write-Host '  A SEPARATE confirmation is required to create the protected owner.' -ForegroundColor Yellow
         Write-Host '  The owner is the Head Pastor account. It cannot be created automatically.' -ForegroundColor Yellow

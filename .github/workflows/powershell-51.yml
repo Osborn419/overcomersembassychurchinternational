@@ -139,3 +139,61 @@ jobs:
               throw 'The two confirmation phrases must differ.'
           }
           Write-Host 'Both confirmation phrases are present and distinct.'
+
+      # Behavioural proof, on the real interpreter, that -DryRun wins over the
+      # switch combinations. The script stops at the certificate precondition
+      # before contacting anything, so nothing is read from or written to a
+      # database, and no prompt is ever shown.
+      - name: -DryRun overrides -Migrate and -CreateOwner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          $script = Join-Path $PWD 'scripts/complete-oeci-production.ps1'
+          $missingCa = Join-Path $PWD 'no-such-ca-for-dry-run-test.crt'
+          $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+          if (-not (Test-Path -LiteralPath $exe)) { throw "powershell.exe not found at $exe" }
+          if (Test-Path -LiteralPath $missingCa) { throw 'the test CA path must not exist' }
+
+          $cases = @(
+              @{ Name = 'DryRun';                       Args = @('-DryRun') },
+              @{ Name = 'DryRun + Migrate';             Args = @('-DryRun', '-Migrate') },
+              @{ Name = 'DryRun + CreateOwner';         Args = @('-DryRun', '-CreateOwner') },
+              @{ Name = 'DryRun + Migrate + CreateOwner'; Args = @('-DryRun', '-Migrate', '-CreateOwner') }
+          )
+
+          $failed = 0
+
+          foreach ($case in $cases) {
+              $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) + $case.Args + @('-CaPath', $missingCa)
+              $out = (& $exe @argv 2>&1 | Out-String)
+              $code = $LASTEXITCODE
+
+              if ($code -ne 2) {
+                  Write-Host "FAIL  $($case.Name): expected exit 2 (certificate missing), got $code"
+                  $failed = $failed + 1
+                  continue
+              }
+              if ($out -notmatch 'Mode: READ-ONLY') {
+                  Write-Host "FAIL  $($case.Name): the mode banner did not say READ-ONLY"
+                  Write-Host $out
+                  $failed = $failed + 1
+                  continue
+              }
+              if ($out -match 'Mode: MIGRATE') {
+                  Write-Host "FAIL  $($case.Name): announced a MIGRATE phase"
+                  $failed = $failed + 1
+                  continue
+              }
+              if ($out -match 'Applying migrations' -or $out -match 'Owner account') {
+                  Write-Host "FAIL  $($case.Name): a write phase was announced"
+                  $failed = $failed + 1
+                  continue
+              }
+
+              Write-Host "OK    $($case.Name) -> Mode: READ-ONLY, exit 2"
+          }
+
+          if ($failed -gt 0) { throw "$failed dry-run combination(s) failed." }
+          Write-Host 'DryRun overrides every switch combination.'

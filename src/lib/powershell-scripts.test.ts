@@ -274,3 +274,95 @@ test("no script uses a variable name that collides with a scope qualifier", () =
     );
   }
 });
+
+/* --------------------------------------------- -DryRun is an absolute stop */
+
+test("-DryRun neutralises every other switch before the mode banner", () => {
+  /*
+   * A safety switch that another switch can override is not a safety switch.
+   * `-DryRun -Migrate -CreateOwner` must still be read-only, so the flags are
+   * forced off before anything reads them.
+   */
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  const guardAt = text.indexOf("if ($DryRun) {");
+  assert.ok(guardAt > 0, "the dry-run guard must exist");
+
+  const guard = text.slice(guardAt, text.indexOf("\n}\n", guardAt));
+  assert.match(guard, /\$Migrate\s*=\s*\$false/, "the guard must clear -Migrate");
+  assert.match(guard, /\$CreateOwner\s*=\s*\$false/, "the guard must clear -CreateOwner");
+
+  // It must run before the banner, or the operator is told the wrong mode.
+  const bannerAt = text.indexOf("$modes = @()");
+  assert.ok(bannerAt > guardAt, "the guard must precede the mode banner");
+});
+
+test("the dry-run condition does not depend on which switches were passed", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  // A single, unconditional `if ($DryRun)`. Anything that makes the guard
+  // conditional - `-not $DryRun`, or `$DryRun -and -not $Migrate` - reopens the
+  // hole this test exists to close.
+  assert.ok(!/-not\s+\$DryRun/.test(text), "nothing may negate -DryRun");
+  assert.ok(
+    !/\$DryRun\s+-and\s+-not\s+\$(Migrate|CreateOwner)/.test(text),
+    "the guard must not be bypassable by another switch",
+  );
+
+  const guards = text.match(/if \(\$DryRun\)/g) ?? [];
+  assert.equal(guards.length >= 1, true);
+});
+
+test("every write phase sits after the dry-run stop", () => {
+  /*
+   * The structural guarantee for all four combinations: -DryRun alone, with
+   * -Migrate, with -CreateOwner, and with both.
+   */
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  const stopAt = text.indexOf("if ($DryRun -or");
+  assert.ok(stopAt > 0, "the write barrier must also test -DryRun directly");
+
+  for (const sink of ["& npm.cmd run db:migrate", "& npm.cmd run owner:create"]) {
+    const at = text.indexOf(sink);
+    assert.ok(at > stopAt, `${sink} must come after the dry-run stop`);
+  }
+});
+
+/* ------------------------------ -CreateOwner refuses an unmigrated schema */
+
+test("-CreateOwner refuses to run before the schema is migrated", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+
+  const probeAt = text.indexOf("$schemaProbe");
+  assert.ok(probeAt > 0, "a schema probe must run before owner creation");
+
+  const ownerAt = text.indexOf("& npm.cmd run owner:create");
+  assert.ok(ownerAt > probeAt, "the schema check must precede owner:create");
+
+  // The gate must use the real migration record, not a weaker heuristic.
+  const probe = text.slice(probeAt, ownerAt);
+  assert.match(probe, /migrationStatus\(\)/, "the probe must call migrationStatus()");
+  assert.match(probe, /filter\(\(s\) => !s\.applied\)/, "it must look for unapplied migrations");
+
+  // A non-zero probe result must abort with a refusal, before the prompt.
+  const refusalAt = probe.indexOf("$schemaExit -ne 0");
+  assert.ok(refusalAt > 0, "a failing probe must be handled");
+  const refusal = probe.slice(refusalAt, refusalAt + 260);
+  assert.match(refusal, /exit 2/, "a failing probe must exit non-zero");
+  assert.match(refusal, /no owner account was created/i);
+
+  // And it must run before the confirmation phrase is even requested, so the
+  // operator is never asked to approve something that cannot work.
+  const promptAt = text.indexOf('Read-Host "Type exactly: $OwnerPhrase"');
+  assert.ok(promptAt > 0 && probeAt < promptAt, "schema is checked before the phrase prompt");
+});
+
+test("the schema probe is written as ASCII and always cleaned up", () => {
+  const { text } = readScript("complete-oeci-production.ps1");
+  const probeAt = text.indexOf("$schemaProbe");
+  const block = text.slice(probeAt, probeAt + 1400);
+
+  assert.match(block, /-Encoding ASCII/, "the probe must not write a BOM");
+  assert.match(block, /Remove-Item -LiteralPath \$schemaProbePath/, "the probe must be deleted");
+});
