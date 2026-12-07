@@ -36,10 +36,13 @@ class FakeTerminal implements LineReaderInput {
   encoding: BufferEncoding | null = null;
   resumed = false;
   paused = false;
+  /** Ordered log, so "the mode was set before anything read" can be asserted. */
+  readonly events: string[] = [];
   private readonly listeners: Array<(chunk: string) => void> = [];
 
   setRawMode(mode: boolean) {
     this.rawMode = mode;
+    this.events.push(mode ? "setRawMode(true)" : "setRawMode(false)");
     return this;
   }
 
@@ -50,6 +53,7 @@ class FakeTerminal implements LineReaderInput {
 
   resume() {
     this.resumed = true;
+    this.events.push("resume");
     return this;
   }
 
@@ -59,7 +63,10 @@ class FakeTerminal implements LineReaderInput {
   }
 
   on(event: "data", listener: (chunk: string) => void) {
-    if (event === "data") this.listeners.push(listener);
+    if (event === "data") {
+      this.listeners.push(listener);
+      this.events.push("on(data)");
+    }
     return this;
   }
 
@@ -95,13 +102,53 @@ test("Windows Enter (CR) completes the hidden password prompt", { timeout: 5_000
   const { input, reader, written } = harness();
 
   const pending = reader.readLine("Choose a password (not echoed): ", true);
-  assert.equal(input.rawMode, true, "hidden input must put the terminal in raw mode");
+  assert.equal(input.rawMode, true, "the terminal must be in raw mode for the hidden prompt");
 
   input.type("CorrectHorse\r");
 
   assert.equal(await pending, "CorrectHorse");
   // The label, and one newline written when the hidden line finished - no echo.
   assert.equal(written(), "Choose a password (not echoed): \n");
+});
+
+test("raw mode is entered once, before the first prompt reads anything", { timeout: 5_000 }, async () => {
+  /*
+   * The second Windows failure: raw mode used to be enabled inside the third
+   * prompt, while two line-mode reads had already run on the same live stream.
+   * On Windows that leaves an orphaned ReadConsoleW() holding the console, and
+   * nothing typed at the prompt is ever delivered. The fix is an ordering: set
+   * the mode when nothing is reading, then start the stream - once.
+   */
+  const { input, reader } = harness();
+
+  const first = reader.readLine("Full name: ");
+  const events = [...input.events];
+  assert.deepEqual(
+    events,
+    ["setRawMode(true)", "on(data)", "resume"],
+    "the terminal mode must be set before the stream is read, not during a prompt",
+  );
+
+  input.type("Pastor Name\r");
+  assert.equal(await first, "Pastor Name");
+
+  const second = reader.readLine("Email: ");
+  input.type("pastor@example.org\r");
+  assert.equal(await second, "pastor@example.org");
+
+  const third = reader.readLine("Password: ", true);
+  input.type("CorrectHorse\r");
+  assert.equal(await third, "CorrectHorse");
+
+  const modeChanges = input.events.filter((event) => event.startsWith("setRawMode"));
+  assert.deepEqual(
+    modeChanges,
+    ["setRawMode(true)"],
+    "the mode must not be toggled between prompts",
+  );
+
+  reader.cleanup();
+  assert.deepEqual(input.events.filter((event) => event.startsWith("setRawMode")).at(-1), "setRawMode(false)");
 });
 
 test("the hidden password is never echoed", { timeout: 5_000 }, async () => {
@@ -181,6 +228,26 @@ test("piped CRLF input fills consecutive prompts without a blank line", { timeou
   assert.equal(extra, false, "three CRLF lines must queue exactly three answers");
 });
 
+test("piped input never asks the terminal for raw mode", { timeout: 5_000 }, async () => {
+  /*
+   * A pipe is not a TTY: there is no echo to suppress and no mode to set. The
+   * lines must still be read, which is how `npm run owner:create` is driven in
+   * test harnesses and CI.
+   */
+  const input = new FakeTerminal();
+  input.isTTY = false;
+  let written = "";
+  const reader = createLineReader({ input, output: { write: (c: string) => ((written += c), true) } });
+
+  const first = reader.readLine("Full name: ");
+  input.type("Pastor Name\r\npastor@example.org\r\n");
+  assert.equal(await first, "Pastor Name");
+  assert.equal(await reader.readLine("Email: "), "pastor@example.org");
+
+  assert.deepEqual(input.events, ["on(data)", "resume"], "no mode change for a pipe");
+  assert.equal(input.rawMode, null);
+});
+
 test("Unix LF still completes a line", { timeout: 5_000 }, async () => {
   const { input, reader } = harness();
 
@@ -244,6 +311,7 @@ test("create-owner.ts uses this reader rather than its own Enter handling", () =
   const source = readFileSync("scripts/create-owner.ts", "utf8");
 
   assert.match(source, /from "\.\/line-reader"/, "create-owner.ts must import the reader");
+  assert.match(source, /from "\.\/owner-prompt"/, "create-owner.ts must use the tested prompt flow");
   assert.doesNotMatch(source, /setRawMode/, "raw mode must be handled in one place only");
   assert.doesNotMatch(source, /ch === "\\n"/, "Enter handling must live in line-reader.ts");
 });

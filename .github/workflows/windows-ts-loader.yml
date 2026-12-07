@@ -7,9 +7,9 @@ name: Windows regression tests
 # verification - cannot happen on Linux, where URL pathnames and filesystem
 # paths happen to agree.
 #
-# It also runs the interactive-prompt regression test: in raw mode a Windows
-# console reports Enter as CR, so a reader that only completes a line on LF
-# hangs at the hidden password prompt on Windows and nowhere else.
+# It also runs the interactive-prompt regression tests: on Windows the hidden
+# password prompt is where both input bugs appeared - Enter arrives as CR, and
+# the terminal mode must be set before anything reads.
 #
 # Both run on a real Windows runner, with the Node release the operator is told
 # to use.
@@ -21,8 +21,10 @@ on:
       - "scripts/register.mjs"
       - "src/lib/ts-loader.windows.test.ts"
       - "scripts/line-reader.ts"
+      - "scripts/owner-prompt.ts"
       - "scripts/create-owner.ts"
       - "src/lib/line-reader.test.ts"
+      - "src/lib/owner-prompt.test.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/windows-ts-loader.yml"
@@ -32,8 +34,10 @@ on:
       - "scripts/register.mjs"
       - "src/lib/ts-loader.windows.test.ts"
       - "scripts/line-reader.ts"
+      - "scripts/owner-prompt.ts"
       - "scripts/create-owner.ts"
       - "src/lib/line-reader.test.ts"
+      - "src/lib/owner-prompt.test.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/windows-ts-loader.yml"
@@ -65,7 +69,7 @@ jobs:
           Write-Output "Node: $(node --version)"
           Write-Output "Workspace: $env:GITHUB_WORKSPACE"
 
-          $out = (node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/ts-loader.windows.test.ts src/lib/line-reader.test.ts 2>&1 | Out-String)
+          $out = (node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/ts-loader.windows.test.ts src/lib/line-reader.test.ts src/lib/owner-prompt.test.ts 2>&1 | Out-String)
           $code = $LASTEXITCODE
 
           Write-Output $out

@@ -1,37 +1,52 @@
 /**
  * Minimal line reader for the interactive scripts.
  *
- * `readline` and raw-mode reading cannot share one stdin, so this reader serves
- * both an interactive terminal and piped input. Completed lines are queued,
- * because a pipe delivers every line in a single chunk. Characters are echoed
- * while typing a visible answer and hidden for a password.
+ * It serves both an interactive terminal and piped input. Completed lines are
+ * queued, because a pipe delivers every line in a single chunk. Characters are
+ * echoed while typing a visible answer and hidden for a password.
  *
- * THE WINDOWS ENTER BUG
- * ---------------------
- * Enter is not one character sequence:
+ * TWO WINDOWS BUGS, BOTH IN THE `raw mode` SEAM
+ * ---------------------------------------------
+ * Hiding a password is the only reason raw mode is needed: raw input is what
+ * stops the console echoing each character as it is typed.
  *
- *   • a Unix terminal delivers `\n` (LF);
- *   • a Windows console in raw mode delivers `\r` (CR) - and raw mode is
- *     required for the hidden password prompt, because it is the only way to
- *     stop the terminal echoing the characters as they are typed;
- *   • input piped from a file written on Windows normally carries `\r\n`.
+ * 1. ENTER IS NOT `\n` IN RAW MODE.
+ *    A Unix terminal delivers `\n` (LF), a Windows console in raw mode
+ *    delivers `\r` (CR), and piped input written on Windows normally carries
+ *    `\r\n`. The first version completed a line only on `\n` and discarded
+ *    `\r`, so on Windows the password was typed, Enter was pressed, and the
+ *    only character Enter produced was thrown away.
  *
- * The first version completed a line only on `\n` and discarded `\r`. On Windows
- * the password prompt therefore never completed: the operator typed the
- * password, pressed Enter, and nothing happened, because the only character
- * Enter produced was thrown away.
+ *    Accepting both naively has its own failure: `\r\n` would finish two
+ *    lines, queueing a blank one that the next prompt silently consumes. So a
+ *    CR completes the line and an immediately following LF is swallowed. The
+ *    "just saw a CR" flag lives outside the loop because a terminal or a pipe
+ *    can split `\r\n` across two reads.
  *
- * Accepting `\n` *as well* without care has its own failure: `\r\n` would finish
- * two lines, queueing a blank one that the next prompt silently consumes - an
- * empty email address, or a password that is empty instead of the one typed.
+ * 2. THE MODE MUST BE SET BEFORE ANYTHING READS.
+ *    The second version still hung at the same prompt, and this was why: it
+ *    enabled raw mode inside the *third* prompt - after two prompts had already
+ *    been answered on the same live stream. On Windows, libuv reads a console
+ *    in line mode with a blocking `ReadConsoleW()` on a thread-pool thread.
+ *    `uv_tty_set_mode()` - what `setRawMode()` calls - stops and restarts
+ *    reading when the handle is reading, but it cannot cancel a `ReadConsoleW()`
+ *    that is already blocked. The orphaned line-mode read keeps consuming
+ *    console input: every keystroke at the password prompt is taken by a read
+ *    whose completion the library no longer expects, so no `data` event is
+ *    ever emitted and the prompt waits forever. Nothing in this file is ever
+ *    paused, and the same sequence works on Unix, which is why the isolated
+ *    reader test passed and the real run did not.
  *
- * So a CR completes the line, and an LF that immediately follows a CR is
- * swallowed. The "just saw a CR" flag lives outside the loop because a terminal
- * or a pipe can split `\r\n` across two reads.
+ *    So raw mode is entered once, on the first prompt, *before* the stream is
+ *    resumed and before the `data` listener is attached - when no read is
+ *    pending - and is restored only by `cleanup()`. This is the same order
+ *    Node's own `readline` uses, and it is why `readline` works on Windows.
  */
 
 export interface LineReaderInput {
   isTTY?: boolean;
+  /** Present on a TTY; whether raw input is actually active afterwards. */
+  readonly isRaw?: boolean;
   setRawMode?: (mode: boolean) => unknown;
   setEncoding: (encoding: BufferEncoding) => unknown;
   resume: () => unknown;
@@ -61,8 +76,27 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
   const completedLines: string[] = [];
   let waiting: { resolve: (line: string) => void; hidden: boolean } | null = null;
   let rawModeSet = false;
+  let started = false;
   /** The previous character was a CR, so an immediately following LF is its pair. */
   let justSawCarriageReturn = false;
+
+  /**
+   * One-time setup, done before the first prompt is written: set the terminal
+   * mode while nothing is reading, then start the stream. Never repeated - a
+   * second mode change would be the mid-session switch described above.
+   */
+  function begin() {
+    if (started) return;
+    started = true;
+
+    if (input.isTTY && !rawModeSet) {
+      input.setRawMode?.(true);
+      rawModeSet = true;
+    }
+    input.setEncoding("utf8");
+    if (input.listenerCount("data") === 0) input.on("data", handleChunk);
+    input.resume();
+  }
 
   function finishLine(hidden: boolean) {
     const line = lineChars.join("");
@@ -120,14 +154,8 @@ export function createLineReader({ input, output, onInterrupt }: LineReaderOptio
   }
 
   async function readLine(label: string, hidden = false): Promise<string> {
+    begin();
     output.write(label);
-    if (input.isTTY && hidden && !rawModeSet) {
-      input.setRawMode?.(true);
-      rawModeSet = true;
-    }
-    input.setEncoding("utf8");
-    input.resume();
-    if (input.listenerCount("data") === 0) input.on("data", handleChunk);
 
     // A line may already be buffered from a pipe.
     if (completedLines.length > 0) return completedLines.shift() as string;

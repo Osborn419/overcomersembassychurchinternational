@@ -15,11 +15,11 @@
 import { stdin, stdout } from "node:process";
 import { q, queryOne, getDriver } from "../src/lib/db";
 import { ensureMigrated } from "../src/lib/db/migrate";
-import { hashPassword, checkPasswordPolicy, verifyPassword } from "../src/lib/security/passwords";
-import { DEMO_PASSWORD_REFUSAL, isDemoPassword } from "../src/lib/security/demo-password";
+import { hashPassword, verifyPassword } from "../src/lib/security/passwords";
 import { designateOwner, getOwner, OWNER_PROFILE_KEY, recordOwnerCreation } from "../src/lib/governance";
 import { randomUUID } from "node:crypto";
 import { createLineReader } from "./line-reader";
+import { OwnerPromptRefusal, promptForOwner, type OwnerAnswers } from "./owner-prompt";
 
 /**
  * Interactive reader. Enter handling - Windows CR, Unix LF, and piped CRLF -
@@ -59,28 +59,16 @@ async function main() {
       );
     }
 
-    const fullName = (await readLine("Head Pastor's full name: ")).trim();
-    if (fullName.length < 3) fail("A full name is required.");
-
-    const email = (await readLine("Church email address: ")).trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
-      fail("That does not look like a valid email address.");
+    // The four questions and every refusal that can happen before a write.
+    // `promptForOwner` owns no database access; see scripts/owner-prompt.ts.
+    let answers: OwnerAnswers;
+    try {
+      answers = await promptForOwner(readLine);
+    } catch (error) {
+      if (error instanceof OwnerPromptRefusal) fail(error.message);
+      throw error;
     }
-
-    const password = await readLine("Choose a password (not echoed): ", true);
-    // Refuses both the locally-configured fixture password and the retired,
-    // publicly-exposed one. Environment-independent: the retired value is pinned
-    // as a PBKDF2 digest, so this still fires when DEMO_PASSWORD is unset.
-    if (isDemoPassword(password)) {
-      fail(DEMO_PASSWORD_REFUSAL);
-    }
-    const policy = checkPasswordPolicy(password, [fullName, email.split("@")[0]]);
-    if (!policy.ok) fail(`Password rejected: ${policy.problems.join(" ")}`);
-
-    const confirmation = (
-      await readLine(`\nCreate the protected owner for ${email}? This account cannot be demoted or deleted. Type CREATE: `)
-    ).trim();
-    if (confirmation !== "CREATE") fail("Confirmation did not match. Nothing was written.");
+    const { fullName, email, password } = answers;
 
     const id = randomUUID();
     const hash = await hashPassword(password);
