@@ -25,6 +25,9 @@ export const metadata: Metadata = {
     "Teaching Academy",
   ],
   authors: [{ name: CHURCH.name }],
+  verification: {
+    google: "d3L5S32KEZttW2sgSKFj9c-im_4RYcdrZn8H7xdOlEw",
+  },
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
