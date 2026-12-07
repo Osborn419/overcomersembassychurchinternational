@@ -176,10 +176,12 @@ test("a script importing ../src/lib/db and @/lib/db runs through the loader", ()
     writeFileSync(
       fixturePath,
       [
-        'import { previewContentMode } from "../../src/lib/preview-mode";',
-        'import { dbDriver, databaseUrl } from "@/lib/env";',
+        // The directory imports come first so a failure reports the same
+        // EISDIR the operator saw at phase 5, not a neighbouring ENOENT.
         'import { getDriver } from "../../src/lib/db";',
         'import { getDriver as aliasDriver } from "@/lib/db";',
+        'import { previewContentMode } from "../../src/lib/preview-mode";',
+        'import { dbDriver, databaseUrl } from "@/lib/env";',
         "",
         'console.log("loader-fixture " + JSON.stringify({',
         '  relativeFile: typeof previewContentMode,',
