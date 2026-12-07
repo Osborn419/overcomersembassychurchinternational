@@ -143,63 +143,69 @@ jobs:
       # Behavioural proof, on the real interpreter, that -DryRun wins over the
       # switch combinations. The script stops at the certificate precondition
       # before contacting anything, so nothing is read from or written to a
-      # database, and no prompt is ever shown.
+      # database and no prompt is ever shown.
       - name: -DryRun overrides -Migrate and -CreateOwner
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
 
-          $script = Join-Path $PWD 'scripts/complete-oeci-production.ps1'
-          $missingCa = Join-Path $PWD 'no-such-ca-for-dry-run-test.crt'
-          $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          try {
+              $exe = (Get-Command powershell.exe -ErrorAction Stop).Source
+              Write-Host "Child interpreter: $exe"
 
-          if (-not (Test-Path -LiteralPath $exe)) { throw "powershell.exe not found at $exe" }
-          if (Test-Path -LiteralPath $missingCa) { throw 'the test CA path must not exist' }
+              $script = Join-Path $PWD 'scripts\complete-oeci-production.ps1'
+              $missingCa = Join-Path $PWD 'no-such-ca-for-dry-run-test.crt'
 
-          $cases = @(
-              @{ Name = 'DryRun';                       Args = @('-DryRun') },
-              @{ Name = 'DryRun + Migrate';             Args = @('-DryRun', '-Migrate') },
-              @{ Name = 'DryRun + CreateOwner';         Args = @('-DryRun', '-CreateOwner') },
-              @{ Name = 'DryRun + Migrate + CreateOwner'; Args = @('-DryRun', '-Migrate', '-CreateOwner') }
-          )
+              if (-not (Test-Path -LiteralPath $script)) { throw "script not found: $script" }
+              if (Test-Path -LiteralPath $missingCa) { throw "the test CA path must not exist: $missingCa" }
 
-          $failed = 0
+              $cases = @(
+                  @{ Name = 'DryRun';                        Args = @('-DryRun') },
+                  @{ Name = 'DryRun + Migrate';              Args = @('-DryRun', '-Migrate') },
+                  @{ Name = 'DryRun + CreateOwner';          Args = @('-DryRun', '-CreateOwner') },
+                  @{ Name = 'DryRun + Migrate + CreateOwner'; Args = @('-DryRun', '-Migrate', '-CreateOwner') }
+              )
 
-          foreach ($case in $cases) {
-              $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) + $case.Args + @('-CaPath', $missingCa)
-              $out = (& $exe @argv 2>&1 | Out-String)
-              $code = $LASTEXITCODE
+              $failed = 0
 
-              $flat = ($out -replace "`r?`n", ' / ')
-              if ($flat.Length -gt 400) { $flat = $flat.Substring(0, 400) }
+              foreach ($case in $cases) {
+                  $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script) + $case.Args + @('-CaPath', $missingCa)
+                  $out = (& $exe @argv 2>&1 | Out-String)
+                  $code = $LASTEXITCODE
 
-              if ($code -ne 2) {
-                  $msg = "$($case.Name): expected exit 2 (certificate missing), got $code | output: $flat"
-                  Write-Host "FAIL  $msg"
-                  Write-Host "::error title=dry-run combination failed::$msg"
-                  $failed = $failed + 1
-                  continue
+                  $flat = ($out -replace "`r?`n", ' / ')
+                  if ($flat.Length -gt 350) { $flat = $flat.Substring(0, 350) }
+
+                  $problem = $null
+                  if ($code -ne 2) {
+                      $problem = "expected exit 2 (certificate missing), got $code"
+                  }
+                  elseif ($out -notmatch 'Mode: READ-ONLY') {
+                      $problem = 'the mode banner did not say READ-ONLY'
+                  }
+                  elseif ($out -match 'Mode: MIGRATE') {
+                      $problem = 'announced a MIGRATE phase'
+                  }
+                  elseif ($out -match 'Applying migrations' -or $out -match 'Owner account') {
+                      $problem = 'a write phase was announced'
+                  }
+
+                  if ($problem) {
+                      $detail = "$($case.Name): $problem | output: $flat"
+                      Write-Host "FAIL  $detail"
+                      Write-Host "::error title=dry-run combination failed::$detail"
+                      $failed = $failed + 1
+                  }
+                  else {
+                      Write-Host "OK    $($case.Name) -> Mode: READ-ONLY, exit 2"
+                  }
               }
-              if ($out -notmatch 'Mode: READ-ONLY') {
-                  $msg = "$($case.Name): the mode banner did not say READ-ONLY | output: $flat"
-                  Write-Host "FAIL  $msg"
-                  Write-Host "::error title=dry-run combination failed::$msg"
-                  $failed = $failed + 1
-                  continue
-              }
-              if ($out -match 'Mode: MIGRATE') {
-                  Write-Host "FAIL  $($case.Name): announced a MIGRATE phase"
-                  $failed = $failed + 1
-                  continue
-              }
-              if ($out -match 'Applying migrations' -or $out -match 'Owner account') {
-                  Write-Host "FAIL  $($case.Name): a write phase was announced"
-                  $failed = $failed + 1
-                  continue
-              }
 
-              Write-Host "OK    $($case.Name) -> Mode: READ-ONLY, exit 2"
+              if ($failed -gt 0) { throw "$failed dry-run combination(s) failed." }
+              Write-Host 'DryRun overrides every switch combination.'
           }
-
-          if ($failed -gt 0) { throw "$failed dry-run combination(s) failed." }
-          Write-Host 'DryRun overrides every switch combination.'
+          catch {
+              $msg = $_.Exception.Message -replace "`r?`n", ' / '
+              Write-Host "::error title=dry-run check error::$msg"
+              throw
+          }
