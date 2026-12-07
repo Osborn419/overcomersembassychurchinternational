@@ -401,7 +401,7 @@ test("the prompt flow cannot reach a database", () => {
   assert.doesNotMatch(source, /\bgetDriver\b|\bqueryOne\b|\bq\(/, "no query helpers");
 });
 
-test("create-owner.ts restores the terminal on every exit path it owns", () => {
+test("create-owner.ts restores the terminal on every exit path Node can intercept", () => {
   /*
    * Behaviour is covered by the reader tests; this pins the wiring, because the
    * reader cannot register the process hook itself.

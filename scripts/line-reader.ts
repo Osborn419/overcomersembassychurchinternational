@@ -53,6 +53,35 @@
  * What the current order guarantees regardless of that hypothesis: the terminal
  * mode is changed exactly once, before any read is pending, and the console is
  * never switched between modes mid-session.
+ *
+ * RESTORING THE CONSOLE: WHAT IS AND IS NOT COVERED
+ * -------------------------------------------------
+ * Once the console is in raw mode, echo is off, so leaving it there makes the
+ * operator's PowerShell window look dead. Three mechanisms restore it, and they
+ * do not cover the same ground:
+ *
+ *   normal JavaScript exit            'exit' hook (the process ends normally,
+ *                                     after the event loop drains)
+ *   explicit process.exit()           'exit' hook; the refusal path in
+ *                                     create-owner.ts also calls cleanup() first
+ *   uncaught exception / rejection     'exit' hook (Node terminates through
+ *                                     process.exit after printing the stack)
+ *   Ctrl+C while in raw mode           handled here: the byte \u0003 arrives as
+ *                                     input, so the console is restored before
+ *                                     the interrupt handler runs or exit(1)
+ *
+ *   SIGTERM / SIGINT with no listener  NOT covered. Verified: a process killed
+ *                                     by SIGTERM exits 143 and by SIGINT 130
+ *                                     without running 'exit' listeners.
+ *   external or forced termination     NOT covered, and not coverable. A forced
+ *                                     kill (taskkill /f, TerminateProcess,
+ *                                     SIGKILL), closing the console window, a
+ *                                     host crash or a power loss runs no
+ *                                     JavaScript at all. The console may stay in
+ *                                     raw mode; a new terminal window, or
+ *                                     `reset` in the same one, clears it.
+ *
+ * Nothing here claims protection against termination Node.js cannot intercept.
  */
 
 export interface LineReaderInput {
@@ -81,8 +110,9 @@ export interface LineReaderOptions {
   onInterrupt?: () => void;
   /**
    * Where to register the restore-on-exit hook - `process` in production.
-   * Injected so the guarantee is testable: whatever ends the process, including
-   * an uncaught exception, the console must not stay in raw mode.
+   * Injected so the guarantee is testable. It covers exits Node can intercept
+   * (normal completion, `process.exit()`, an uncaught exception); it does not,
+   * and cannot, cover a forced kill or a closed console window. See the header.
    */
   processEvents?: { once: (event: string, listener: () => void) => unknown };
 }
@@ -125,9 +155,11 @@ export function createLineReader({
     if (input.isTTY && !rawModeSet) {
       input.setRawMode?.(true);
       rawModeSet = true;
-      // Belt and braces for every exit path that does not come back through
-      // `cleanup()` - an uncaught exception, a signal-backed termination, or a
-      // `process.exit()` somewhere else in the program.
+      // Belt and braces for the exit paths that do not come back through
+      // `cleanup()`: normal completion, an explicit `process.exit()` elsewhere,
+      // and an uncaught exception or rejection - all of which run 'exit'
+      // listeners. A forced kill or a closed console window runs no JavaScript,
+      // so nothing here can restore the console for those.
       processEvents?.once("exit", cleanup);
     }
     input.setEncoding("utf8");

@@ -428,8 +428,11 @@ test("Ctrl-C restores the terminal, then interrupts, without answering", { timeo
 
 test("the terminal is restored when the process exits by another path", { timeout: 5_000 }, async () => {
   /*
-   * Ctrl-C is not the only way out: an uncaught exception, a signal-backed
-   * termination or a `process.exit()` elsewhere all bypass `cleanup()`.
+   * Ctrl-C is not the only way out: normal completion, an explicit
+   * `process.exit()` elsewhere and an uncaught exception all bypass `cleanup()`
+   * and all run 'exit' listeners. This is the widest guarantee Node offers - a
+   * forced kill or a closed console window runs no JavaScript and is not, and
+   * cannot be, covered here.
    */
   const processEvents = fakeProcessEvents();
   const { input, reader } = harness({ processEvents });
