@@ -140,17 +140,6 @@ jobs:
           }
           Write-Host 'Both confirmation phrases are present and distinct.'
 
-      # Diagnostic probe. `continue-on-error` keeps the job green; the point is
-      # to learn whether a workflow command written from `shell: powershell`
-      # reaches the check-run annotations, which are the only CI output that can
-      # be read from this environment (job logs are not downloadable).
-      - name: Probe that annotations are visible
-        shell: powershell
-        continue-on-error: true
-        run: |
-          Write-Output '::error title=dryrun probe::annotations from shell powershell are visible'
-          exit 1
-
   # Behavioural proof, on the real Windows PowerShell 5.1 interpreter, that
   # -DryRun wins over every switch combination. One matrix entry per
   # combination, so each combination reports its own pass/fail in the run
@@ -213,3 +202,11 @@ jobs:
           }
 
           Write-Output "DryRun held for [$env:DRYRUN_SWITCHES]."
+
+          # GitHub appends `exit $LASTEXITCODE` to every `shell: powershell`
+          # step. The setup script legitimately exits 2 here (it stops at the
+          # certificate precondition), so without this explicit exit the step
+          # would inherit that 2 and be marked failed even though every
+          # assertion above passed. That was the real cause of the earlier
+          # "Process completed with exit code 1" failures.
+          exit 0
