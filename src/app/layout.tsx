@@ -83,6 +83,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // Issued per request by middleware; required for the CSP-approved inline
   // theme bootstrap and for Next.js's own hydration scripts.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const website = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: CHURCH.name,
+    alternateName: [CHURCH.shortName, CHURCH.acronym],
+    url: `${siteUrl()}/`,
+  };
   const organisation = {
     "@context": "https://schema.org",
     "@type": "Church",
@@ -125,7 +132,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           type="application/ld+json"
           nonce={nonce}
           // Static, developer-authored structured data (no user input).
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organisation) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify([website, organisation]) }}
         />
       </body>
     </html>
