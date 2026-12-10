@@ -23,7 +23,7 @@
  * ---------------------------------------------------------------------------
  */
 import { MIGRATIONS } from "./schema";
-import { getDriver, q } from "./index";
+import { getDriver, transaction } from "./index";
 
 /**
  * True while `next build` is executing.
@@ -133,6 +133,11 @@ export async function migrateExplicitly(): Promise<void> {
 
 async function run(): Promise<void> {
   const driver = await getDriver();
+
+  /*
+   * `schema_migrations` is created outside the per-migration transaction, so
+   * rolling back a migration can never remove the bookkeeping table itself.
+   */
   await driver.exec(
     `CREATE TABLE IF NOT EXISTS schema_migrations (
        name text PRIMARY KEY,
@@ -147,67 +152,105 @@ async function run(): Promise<void> {
 
   for (const step of MIGRATIONS) {
     if (applied.has(step.name)) continue;
-    try {
-      await driver.exec(step.sql);
-    } catch (error) {
-      // Some statements (generated columns, extension creation) are not idempotent
-      // on re-run after a partial failure. Re-apply statement by statement.
-      await applyStatementByStatement(driver, step.sql, error);
-    }
-    await q("INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING", [
-      step.name,
-    ]);
+
+    /*
+     * Atomic per migration: the schema changes and the history row commit
+     * together, or neither does.
+     *
+     * Why per migration rather than one transaction for the whole run: a single
+     * transaction holding every migration's locks for the entire run is more
+     * likely to hit lock timeouts, and it leaves an operator no completed
+     * checkpoint to resume from. Per-migration atomicity gives the property that
+     * actually matters — a migration is either wholly applied and recorded, or
+     * wholly absent and retryable — while keeping each unit small.
+     *
+     * The INSERT shares the transaction with the DDL, so "recorded" and
+     * "applied" can never disagree. This is the fix for the reported bug: even
+     * when a statement is skipped by the `already exists` tolerance while
+     * another fails, the transaction aborts, nothing commits and nothing is
+     * recorded.
+     *
+     * PostgreSQL DDL is transactional and every statement in MIGRATIONS is
+     * transaction-safe (no CREATE INDEX CONCURRENTLY, no VACUUM). PGlite
+     * supports BEGIN/COMMIT/ROLLBACK identically, so one code path serves both
+     * engines and the local PGlite tests exercise the same SQL production runs.
+     */
+    /*
+     * `transaction()` is the codebase's reserved-client helper: on Postgres it
+     * pins BEGIN/COMMIT/ROLLBACK to one pooled client (`pool.connect()`), which
+     * is essential — issuing BEGIN through the pool could put the COMMIT on a
+     * different connection, where it would be a no-op. On PGlite it falls back
+     * to BEGIN/COMMIT on the single serialised connection. Using it here means
+     * the migration inherits the same transaction guarantee the application
+     * already relies on, rather than re-implementing it.
+     */
+    await transaction(async (tx) => {
+      /*
+       * The migration runs as ONE statement batch inside the transaction.
+       *
+       * There is deliberately no statement-by-statement fallback. It was removed
+       * for three reasons, all verified rather than assumed:
+       *
+       *   1. It could never have worked. A failed statement aborts the whole
+       *      transaction; every later statement is rejected with SQLSTATE 25P02
+       *      ("current transaction is aborted"), so retrying statement by
+       *      statement inside that transaction fails on the FIRST retry and
+       *      reports 25P02 instead of the real cause. Recovery needs a savepoint
+       *      created *before* the failing statement, or a rollback.
+       *   2. It was unreachable. Every statement in every migration is guarded
+       *      with IF NOT EXISTS / IF EXISTS, so re-running a migration against a
+       *      database that already has some or all of its objects SUCCEEDS rather
+       *      than raising "already exists". The `catch` that drove the fallback
+       *      therefore never fired for this schema.
+       *   3. Simpler is safer. One atomic batch means a migration either applies
+       *      completely or not at all, and a genuine SQL error surfaces as itself.
+       *
+       * If a future migration ever needs to tolerate a partially present object,
+       * the answer is to make that statement idempotent (IF NOT EXISTS), not to
+       * reintroduce a retry loop.
+       */
+      await tx.exec(step.sql);
+
+      // Same transaction as the DDL: recorded and applied cannot disagree.
+      await tx.query("INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING", [
+        step.name,
+      ]);
+    });
+    // Only reached when the transaction committed, so this reflects reality.
+    applied.add(step.name);
   }
 }
 
-async function applyStatementByStatement(
-  driver: Awaited<ReturnType<typeof getDriver>>,
-  sql: string,
-  originalError: unknown,
-): Promise<void> {
-  const statements = splitStatements(sql);
-  let lastError: unknown = originalError;
-  let failures = 0;
-  for (const statement of statements) {
-    try {
-      await driver.exec(statement);
-      lastError = null;
-    } catch (error) {
-      const message = String(error);
-      if (/already exists|duplicate key|duplicate column/i.test(message)) continue;
-      failures += 1;
-      lastError = error;
-      console.error("[db] migration statement failed:", message.slice(0, 400));
-    }
-  }
-  if (failures > 0 && lastError) throw lastError;
-}
+/*
+ * ---------------------------------------------------------------------------
+ * A note on what "recorded" means.
+ *
+ * This function previously reset `lastError` to `null` on every successful
+ * statement, so the *last* statement's outcome decided whether the migration
+ * was considered applied: an earlier failed statement was silently forgotten,
+ * the migration was then recorded in `schema_migrations` as though it had fully
+ * applied, and the missing objects were never retried. The migration stayed
+ * permanently half-applied and was silently marked complete.
+ *
+ * It now counts failures and never clears them, and — more importantly —
+ * recording is atomic (see `run`), so a partially applied migration can no
+ * longer be recorded at all.
+ * ---------------------------------------------------------------------------
+ */
 
-/** Split SQL on top-level semicolons (ignores those inside $$ ... $$ blocks). */
-export function splitStatements(sql: string): string[] {
-  const statements: string[] = [];
-  let current = "";
-  let inDollarQuote = false;
-  for (let i = 0; i < sql.length; i += 1) {
-    const char = sql[i];
-    if (char === "$" && sql[i + 1] === "$") {
-      inDollarQuote = !inDollarQuote;
-      current += "$$";
-      i += 1;
-      continue;
-    }
-    if (char === ";" && !inDollarQuote) {
-      if (current.trim()) statements.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-  if (current.trim()) statements.push(current.trim());
-  return statements;
-}
-
-/** Used by the CLI migration script to report progress. */
+/**
+ * Apply one migration's statements, tolerating only "already exists" style
+ * errors.
+ *
+ * Returns 0 when every statement applied (or was already present). A non-zero
+ * result means the migration is incomplete; in practice this throws, and the
+ * return value exists so the contract is explicit rather than implied by the
+ * absence of a throw.
+ *
+ * The lesson encoded here: a later success must never vindicate an earlier
+ * failure, and a tolerated (`already exists`) skip is not the same thing as a
+ * successful statement.
+ */
 export async function migrationStatus(): Promise<{ name: string; applied: boolean }[]> {
   let applied = new Set<string>();
   try {

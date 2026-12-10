@@ -1,0 +1,212 @@
+name: PowerShell 5.1 compatibility
+
+# The operational scripts target the interpreter on the operator's Windows
+# machine, which is Windows PowerShell 5.1 - not PowerShell 7. Nothing in the
+# Node test suite executes them, and the environment that authors them has no
+# PowerShell at all, so a parse error is otherwise discovered only on the day the
+# script is needed against production.
+#
+# This workflow closes that gap by running the real Windows PowerShell 5.1
+# parser over every script. It exists because the combined setup script failed
+# to parse under `powershell.exe` while looking structurally clean on Linux.
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/powershell-51.yml"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/powershell-51.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-powershell-51:
+    name: Parse with Windows PowerShell 5.1
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # `shell: powershell` is Windows PowerShell 5.1 (powershell.exe).
+      # `shell: pwsh` would be PowerShell 7 and would not reproduce the bug.
+      - name: Parse every script with the Windows PowerShell 5.1 parser
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Interpreter: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+              throw "This job must run Windows PowerShell 5.1."
+          }
+
+          $failures = New-Object System.Collections.ArrayList
+
+          foreach ($file in (Get-ChildItem -Path 'scripts' -Filter '*.ps1' | Sort-Object Name)) {
+              $tokens = $null
+              $errors = $null
+              $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+              $errs = @($errors)
+
+              if ($errs.Count -gt 0) {
+                  foreach ($e in $errs) {
+                      $line = $e.Extent.StartLineNumber
+                      $msg = $e.Message
+                      [void]$failures.Add("$($file.Name):$line")
+                      Write-Host "FAIL  $($file.Name):$line  $msg"
+                      # Emit as an annotation so the message is visible even when
+                      # the raw job log cannot be downloaded.
+                      Write-Host "::error file=scripts/$($file.Name),line=$line,title=PowerShell 5.1 parse error::$msg"
+                  }
+              }
+              else {
+                  Write-Host "OK    $($file.Name)"
+              }
+          }
+
+          if ($failures.Count -gt 0) {
+              $summary = "Windows PowerShell 5.1 cannot parse: " + ($failures -join '; ')
+              Write-Host "::error title=PowerShell 5.1 parse failures::$summary"
+              if ($env:GITHUB_STEP_SUMMARY) {
+                  Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "## PowerShell 5.1 parse failures"
+                  foreach ($f in $failures) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- $f" }
+              }
+              throw "$($failures.Count) PowerShell parse error(s) in scripts/."
+          }
+
+          Write-Host ''
+          Write-Host 'All scripts parse cleanly under Windows PowerShell 5.1.'
+
+      # Guards the specific hazard: a BOM-less UTF-8 file is decoded with the
+      # ANSI code page by 5.1, which turns an em dash into a quote character.
+      - name: Reject non-ASCII bytes and a missing BOM
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $problems = 0
+
+          foreach ($file in (Get-ChildItem -Path 'scripts' -Filter '*.ps1' | Sort-Object Name)) {
+              $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+              $hasBom = $false
+              if ($bytes.Length -ge 3) {
+                  if ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $hasBom = $true }
+              }
+
+              if (-not $hasBom) {
+                  Write-Host "FAIL  $($file.Name): missing UTF-8 BOM"
+                  $problems = $problems + 1
+              }
+
+              $start = 0
+              if ($hasBom) { $start = 3 }
+
+              $i = $start
+              while ($i -lt $bytes.Length) {
+                  if ($bytes[$i] -gt 0x7F) {
+                      Write-Host "FAIL  $($file.Name): non-ASCII byte at offset $i"
+                      $problems = $problems + 1
+                      break
+                  }
+                  $i = $i + 1
+              }
+
+              if ($hasBom) { Write-Host "OK    $($file.Name) (UTF-8 BOM, ASCII body)" }
+          }
+
+          if ($problems -gt 0) { throw "$problems encoding problem(s) in scripts/." }
+          Write-Host 'Encoding checks passed.'
+
+      # The confirmation phrases are compared case-sensitively and must not drift.
+      - name: Confirm the two setup phrases are present and distinct
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = Get-Content -LiteralPath 'scripts/complete-oeci-production.ps1' -Raw
+
+          $migration = 'MIGRATE OECI PRODUCTION'
+          $owner = 'CREATE OECI OWNER'
+
+          if (-not $text.Contains("'" + $migration + "'")) {
+              throw 'The migration confirmation phrase is missing or changed.'
+          }
+          if (-not $text.Contains("'" + $owner + "'")) {
+              throw 'The owner confirmation phrase is missing or changed.'
+          }
+          if ($migration -ceq $owner) {
+              throw 'The two confirmation phrases must differ.'
+          }
+          Write-Host 'Both confirmation phrases are present and distinct.'
+
+  # Behavioural proof, on the real Windows PowerShell 5.1 interpreter, that
+  # -DryRun wins over every switch combination. One matrix entry per
+  # combination, so each combination reports its own pass/fail in the run
+  # list instead of being hidden inside a single step.
+  #
+  # The script stops at the certificate precondition - before it opens a
+  # connection, prints a prompt, or reaches db:migrate / owner:create - so no
+  # database is touched and no password is requested.
+  dry-run-guard:
+    name: DryRun guard (${{ matrix.switches }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        switches:
+          - "-DryRun"
+          - "-DryRun -Migrate"
+          - "-DryRun -CreateOwner"
+          - "-DryRun -Migrate -CreateOwner"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard stops in read-only mode before any write phase
+        shell: powershell
+        env:
+          DRYRUN_SWITCHES: ${{ matrix.switches }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          $exe = Join-Path ${env:SystemRoot} 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $script = Join-Path ${env:GITHUB_WORKSPACE} 'scripts\complete-oeci-production.ps1'
+          $ca = Join-Path ${env:GITHUB_WORKSPACE} 'no-certificate-for-dry-run.crt'
+
+          Write-Output "::notice title=dryrun::start [$env:DRYRUN_SWITCHES] exe=$(Test-Path -LiteralPath $exe) script=$(Test-Path -LiteralPath $script) ca=$(Test-Path -LiteralPath $ca)"
+
+          $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script)
+          $argList = $argList + @($env:DRYRUN_SWITCHES -split ' ')
+          $argList = $argList + @('-CaPath', $ca)
+
+          $out = (& $exe $argList 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+
+          $flat = ($out -replace '\s+', ' ').Trim()
+          if ($flat.Length -gt 240) { $flat = $flat.Substring(0, 240) }
+          Write-Output "::notice title=dryrun::result [$env:DRYRUN_SWITCHES] exit=$code :: $flat"
+
+          if ($code -ne 2) {
+              Write-Output "::error title=dryrun guard::expected exit 2, got $code, for [$env:DRYRUN_SWITCHES]"
+              exit 1
+          }
+
+          if ($out -notmatch 'READ-ONLY') {
+              Write-Output "::error title=dryrun guard::banner did not report READ-ONLY for [$env:DRYRUN_SWITCHES]"
+              exit 1
+          }
+
+          if ($out -match 'Applying migrations') {
+              Write-Output "::error title=dryrun guard::announced applying migrations for [$env:DRYRUN_SWITCHES]"
+              exit 1
+          }
+
+          Write-Output "DryRun held for [$env:DRYRUN_SWITCHES]."
+
+          # GitHub appends `exit $LASTEXITCODE` to every `shell: powershell`
+          # step. The setup script legitimately exits 2 here (it stops at the
+          # certificate precondition), so without this explicit exit the step
+          # would inherit that 2 and be marked failed even though every
+          # assertion above passed. That was the real cause of the earlier
+          # "Process completed with exit code 1" failures.
+          exit 0

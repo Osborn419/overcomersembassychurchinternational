@@ -147,7 +147,19 @@ test("governance: owner is unique, protected, and setup stays incomplete without
 
     // Setup cannot be marked complete without MFA enrolled.
     await assert.rejects(() => gov.markOwnerSetupComplete(owner.id), /multi-factor/);
+
     await q("UPDATE profiles SET mfa_enabled = true WHERE id = $1", [owner.id]);
+
+    /*
+     * MFA alone is not enough. This gate was previously documented as requiring
+     * recovery codes but only checked MFA — a lost authenticator would have
+     * locked the protected owner out permanently, and nobody else can reset them.
+     * The test above used to assert success here, i.e. it encoded the bug.
+     */
+    await assert.rejects(() => gov.markOwnerSetupComplete(owner.id), /recovery codes/);
+
+    const { issueRecoveryCodes } = await import("./security/recovery-codes");
+    await issueRecoveryCodes(owner.id);
     await gov.markOwnerSetupComplete(owner.id);
     assert.equal((await gov.getOwner())?.setupComplete, true);
 
@@ -791,26 +803,40 @@ test("OECI_ALLOW_PGLITE cannot survive the public-site photo flag", async () => 
   assert.equal(policy.pgliteAllowed, false, "marking a public build must refuse PGlite");
 });
 
-test("loopback site URLs and a genuine local preview still allow PGlite", async () => {
+test("a genuine local preview keeps PGlite: opt-in AND a loopback site URL", async () => {
   const { databasePolicy } = await import("./db");
 
-  // The documented local preview: production mode, explicit opt-in, no hosting.
-  assert.equal(
-    databasePolicy({ NODE_ENV: "production", OECI_ALLOW_PGLITE: "1" }).pgliteAllowed,
-    true,
-    "the local production preview must keep working",
-  );
-  // A loopback site URL is not a deployment.
-  for (const site of ["http://localhost:4500", "http://127.0.0.1:3000", "http://0.0.0.0:8080", "http://[::1]:3000"]) {
-    assert.equal(
-      databasePolicy({ NODE_ENV: "production", OECI_ALLOW_PGLITE: "1", NEXT_PUBLIC_SITE_URL: site })
-        .pgliteAllowed,
-      true,
-      `loopback ${site} must not count as a deployment`,
-    );
+  // The documented local preview: production mode, explicit opt-in, and a site
+  // URL that names its own loopback origin. All three, or it is refused.
+  for (const site of [
+    "http://localhost:4500",
+    "http://127.0.0.1:3000",
+    "http://[::1]:3000",
+    "http://localhost:4500/",
+    "https://localhost:4500",
+  ]) {
+    const policy = databasePolicy({
+      NODE_ENV: "production",
+      OECI_ALLOW_PGLITE: "1",
+      NEXT_PUBLIC_SITE_URL: site,
+    });
+    assert.equal(policy.pgliteAllowed, true, `loopback ${site} must be treated as a local preview`);
+    // The reason must name the origin, so a log line identifies the preview.
+    assert.match(policy.reason, /loopback|preview/i, "the allowed reason must explain why");
   }
+
   // Plain development and tests need no ceremony.
   assert.equal(databasePolicy({}).pgliteAllowed, true, "development must allow PGlite");
+  assert.equal(
+    databasePolicy({ NODE_ENV: "test" }).pgliteAllowed,
+    true,
+    "the test workflow must allow PGlite",
+  );
+  assert.equal(
+    databasePolicy({ NODE_ENV: "development", OECI_ALLOW_PGLITE: "1" }).pgliteAllowed,
+    true,
+    "development stays zero-config",
+  );
 });
 
 test("production mode without the opt-in does not silently use PGlite", async () => {
@@ -818,6 +844,115 @@ test("production mode without the opt-in does not silently use PGlite", async ()
   const policy = databasePolicy({ NODE_ENV: "production" });
   assert.equal(policy.pgliteAllowed, false, "a production-mode process must opt in explicitly");
   assert.match(policy.reason, /OECI_ALLOW_PGLITE/, "the refusal must name the missing opt-in");
+});
+
+/* ------------------------------- default-deny: the closed gap (regression) */
+
+test("production opt-in without a site URL is refused (the closed gap)", async () => {
+  const { databasePolicy } = await import("./db");
+
+  /*
+   * This is the exact hole this change closes: `next start` sets
+   * NODE_ENV=production, so a server started with a stray OECI_ALLOW_PGLITE=1 and
+   * no site URL used to look identical to a laptop. It must now be refused.
+   */
+  const policy = databasePolicy({ NODE_ENV: "production", OECI_ALLOW_PGLITE: "1" });
+  assert.equal(policy.pgliteAllowed, false, "opt-in alone must no longer be sufficient");
+  assert.match(policy.reason, /NEXT_PUBLIC_SITE_URL/, "the refusal must name the missing URL");
+  assert.match(policy.reason, /unset/, "the refusal must say the URL is unset");
+});
+
+test("production opt-in with a public site URL is refused", async () => {
+  const { databasePolicy } = await import("./db");
+
+  for (const site of [
+    "https://overcomersembassy.org",
+    "https://www.overcomersembassy.org",
+    "http://192.168.1.50:4500",
+    "https://preview.example.com",
+  ]) {
+    const policy = databasePolicy({
+      NODE_ENV: "production",
+      OECI_ALLOW_PGLITE: "1",
+      NEXT_PUBLIC_SITE_URL: site,
+    });
+    assert.equal(policy.pgliteAllowed, false, `non-loopback ${site} must be refused`);
+    /*
+     * A public origin is caught earlier, by the deployment veto — before the
+     * production block is even reached. Assert the real reason rather than a
+     * message from a branch that cannot execute.
+     */
+    assert.equal(policy.location, "deployment", `non-loopback ${site} must count as a deployment`);
+    assert.match(policy.reason, /public origin|refused/, "the refusal must state why");
+  }
+});
+
+test("deployment evidence vetoes PGlite regardless of the opt-in and URL", async () => {
+  const { databasePolicy } = await import("./db");
+
+  const markers = [
+    { VERCEL: "1" },
+    { VERCEL_URL: "x.vercel.app" },
+    { VERCEL_ENV: "production" },
+    { NETLIFY: "true" },
+    { AWS_LAMBDA_FUNCTION_NAME: "fn" },
+    { K_SERVICE: "svc" },
+    { KUBERNETES_SERVICE_HOST: "10.0.0.1" },
+    { DYNO: "web.1" },
+    { RENDER: "true" },
+    { FLY_APP_NAME: "app" },
+    { CF_PAGES: "1" },
+    { GOOGLE_CLOUD_PROJECT: "proj" },
+    { OECI_PUBLIC_PHOTOGRAPHS: "1" },
+  ];
+
+  for (const marker of markers) {
+    const key = Object.keys(marker)[0];
+    // Even with the opt-in AND a loopback URL — the strongest possible local claim.
+    const policy = databasePolicy({
+      NODE_ENV: "production",
+      OECI_ALLOW_PGLITE: "1",
+      NEXT_PUBLIC_SITE_URL: "http://localhost:4500",
+      ...marker,
+    });
+    assert.equal(
+      policy.pgliteAllowed,
+      false,
+      `PGlite must be refused when ${key} is set, even with opt-in and loopback URL`,
+    );
+    assert.equal(policy.location, "deployment", "the policy must classify this as a deployment");
+  }
+});
+
+test("the full decision table holds", async () => {
+  const { databasePolicy } = await import("./db");
+
+  const LB = "http://localhost:4500";
+  const PUB = "https://overcomersembassy.org";
+
+  const table: Array<[string, Record<string, string | undefined>, boolean]> = [
+    // [description, env, expected pgliteAllowed]
+    ["deployment marker always wins", { NODE_ENV: "production", VERCEL: "1", OECI_ALLOW_PGLITE: "1", NEXT_PUBLIC_SITE_URL: LB }, false],
+    ["prod + public URL, no opt-in", { NODE_ENV: "production", NEXT_PUBLIC_SITE_URL: PUB }, false],
+    ["prod + public URL + opt-in", { NODE_ENV: "production", NEXT_PUBLIC_SITE_URL: PUB, OECI_ALLOW_PGLITE: "1" }, false],
+    ["prod + loopback URL, no opt-in", { NODE_ENV: "production", NEXT_PUBLIC_SITE_URL: LB }, false],
+    ["prod + loopback URL + opt-in", { NODE_ENV: "production", NEXT_PUBLIC_SITE_URL: LB, OECI_ALLOW_PGLITE: "1" }, true],
+    ["prod + unset URL + opt-in", { NODE_ENV: "production", OECI_ALLOW_PGLITE: "1" }, false],
+    ["prod + unset URL, no opt-in", { NODE_ENV: "production" }, false],
+    ["prod + blank URL + opt-in", { NODE_ENV: "production", NEXT_PUBLIC_SITE_URL: "   ", OECI_ALLOW_PGLITE: "1" }, false],
+    ["dev, bare", { NODE_ENV: "development" }, true],
+    ["dev + opt-in", { NODE_ENV: "development", OECI_ALLOW_PGLITE: "1" }, true],
+    ["test, bare", { NODE_ENV: "test" }, true],
+    ["no NODE_ENV (bare)", {}, true],
+  ];
+
+  for (const [description, env, expected] of table) {
+    assert.equal(
+      databasePolicy(env).pgliteAllowed,
+      expected,
+      `decision table: ${description} should be ${expected ? "allowed" : "refused"}`,
+    );
+  }
 });
 
 test("a refused deployment throws a reason-bearing error instead of booting on PGlite", async () => {
@@ -951,5 +1086,203 @@ test("the docs specify session pooling on 5432 for this app's transactions", asy
     db,
     /const client = await pool\.connect\(\)/,
     "transactions must reserve one client — the reason session pooling is required",
+  );
+});
+
+
+/* ---------------------------------------------- loopback URL validation (hardening) */
+
+test("isLoopbackSiteUrl accepts exactly the three loopback hostnames", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  const accepted = [
+    "http://localhost",
+    "http://localhost:4500",
+    "https://localhost:4500",
+    "http://localhost:4500/",
+    "http://localhost:4500/some/path?q=1#frag",
+    "HTTP://LOCALHOST:4500", // parser normalises scheme and host
+    "  http://localhost:4500  ", // surrounding whitespace is trimmed
+    "http://127.0.0.1",
+    "http://127.0.0.1:3000",
+    "https://127.0.0.1:8443",
+    "http://[::1]",
+    "http://[::1]:3000",
+  ];
+
+  for (const site of accepted) {
+    assert.equal(isLoopbackSiteUrl(site), true, `${JSON.stringify(site)} must be accepted`);
+  }
+
+  // The parser normalises the scheme, so the port-4500 preview is unchanged.
+  assert.equal(isLoopbackSiteUrl("http://localhost:4500"), true, "the documented preview must stay valid");
+});
+
+test("loopback lookalike hostnames are rejected", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  const lookalikes = [
+    "http://localhost.attacker.example",
+    "http://localhost.attacker.example:4500",
+    "https://localhost.attacker.example",
+    "http://127.0.0.1.evil.com",
+    "http://127.0.0.1.evil.com:4500",
+    "http://127.0.0.1.nip.io",
+    "http://localhostx",
+    "http://localhostx:4500",
+    "http://127.0.0.11",
+    "http://127.0.0.11:4500",
+    "http://localhost-",
+    "http://localhost..",
+  ];
+
+  for (const site of lookalikes) {
+    assert.equal(
+      isLoopbackSiteUrl(site),
+      false,
+      `${JSON.stringify(site)} must NOT be treated as loopback — it is a different host`,
+    );
+  }
+});
+
+test("legacy IPv4 spellings that normalise to 127.0.0.1 are treated as loopback", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  /*
+   * The WHATWG URL parser expands shortened, octal and hex IPv4 forms. Each of
+   * these resolves to the loopback address 127.0.0.1 on the wire, so accepting
+   * them is *not* a bypass — they name this machine, not a remote host. What
+   * matters is that the parser, not the literal string, decides: a value that
+   * normalises to anything other than the three permitted hostnames is refused.
+   *
+   * These are asserted deliberately so the behaviour is recorded rather than
+   * discovered later, and so a change in parser semantics is caught.
+   */
+  const normalisesToLoopback: Array<[string, string]> = [
+    ["http://127.1", "127.0.0.1"],
+    ["http://127.0.1", "127.0.0.1"],
+    ["http://2130706433", "127.0.0.1"], // decimal form of 127.0.0.1
+    ["http://0x7f000001", "127.0.0.1"], // hex form
+    ["http://0177.0.0.1", "127.0.0.1"], // octal first octet
+    ["http://127.000.000.001", "127.0.0.1"], // zero-padded octets
+    ["http://[0:0:0:0:0:0:0:1]", "[::1]"], // fully expanded IPv6 loopback
+  ];
+
+  for (const [site, expected] of normalisesToLoopback) {
+    const hostname = new URL(site).hostname;
+    assert.equal(
+      hostname,
+      expected,
+      `${site} should normalise to ${expected} (parser behaviour this test depends on)`,
+    );
+    assert.equal(
+      isLoopbackSiteUrl(site),
+      true,
+      `${site} normalises to a genuine loopback address, so it is accepted`,
+    );
+  }
+
+  // The boundary: 127.0.0.11 is a *different* address, not loopback.
+  assert.equal(isLoopbackSiteUrl("http://127.0.0.11"), false, "127.0.0.11 is not loopback");
+});
+
+test("0.0.0.0 and other non-loopback addresses are rejected", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  /*
+   * 0.0.0.0 is the unspecified address, not a loopback address: a URL naming it
+   * does not identify this machine. It used to be accepted and is now refused.
+   */
+  const rejected = [
+    "http://0.0.0.0",
+    "http://0.0.0.0:8080",
+    "http://[::ffff:127.0.0.1]", // IPv4-mapped IPv6 normalises to [::ffff:7f00:1]
+    "http://192.168.1.50:4500",
+    "http://10.0.0.5",
+    "http://172.16.0.1",
+    "https://overcomersembassy.org",
+    "https://www.overcomersembassy.org",
+    "https://preview.example.com",
+  ];
+
+  for (const site of rejected) {
+    assert.equal(isLoopbackSiteUrl(site), false, `${JSON.stringify(site)} must be rejected`);
+  }
+});
+
+test("URLs carrying credentials are rejected even when the host is loopback", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  for (const site of [
+    "http://user:pass@localhost:4500",
+    "http://user@localhost:4500",
+    "https://admin:secret@127.0.0.1:4500",
+    "http://user:pass@[::1]:4500",
+  ]) {
+    assert.equal(
+      isLoopbackSiteUrl(site),
+      false,
+      `${JSON.stringify(site)} embeds credentials and must be refused`,
+    );
+  }
+});
+
+test("invalid and out-of-range ports are rejected", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  for (const site of [
+    "http://localhost:99999", // beyond 65535
+    "http://localhost:65536",
+    "http://localhost:-1",
+    "http://localhost:abc",
+    "http://localhost:45 00",
+    "http://127.0.0.1:99999",
+  ]) {
+    assert.equal(
+      isLoopbackSiteUrl(site),
+      false,
+      `${JSON.stringify(site)} has an invalid port and must be refused`,
+    );
+  }
+});
+
+test("malformed URLs and unsupported protocols are rejected", async () => {
+  const { isLoopbackSiteUrl } = await import("./env");
+
+  for (const site of [
+    "",
+    "   ",
+    "localhost:4500", // no scheme — parsed as protocol "localhost:"
+    "//localhost:4500",
+    "localhost",
+    "not a url",
+    "http://",
+    "http://:4500",
+    "ftp://localhost:4500",
+    "file:///etc/passwd",
+    "ws://localhost:4500",
+    "javascript:alert(1)",
+    "data:text/html,<script>",
+  ]) {
+    assert.equal(
+      isLoopbackSiteUrl(site),
+      false,
+      `${JSON.stringify(site)} is not a valid http(s) loopback URL`,
+    );
+  }
+
+  // Absent / undefined input must not throw.
+  assert.equal(isLoopbackSiteUrl(undefined), false, "undefined must be refused, not thrown");
+});
+
+test("the port-4500 preview URL remains valid under the new parser", async () => {
+  const { isLoopbackSiteUrl, deploymentEvidence } = await import("./env");
+
+  const previewUrl = "http://localhost:4500";
+  assert.equal(isLoopbackSiteUrl(previewUrl), true, "the preview URL must be loopback");
+  assert.equal(
+    deploymentEvidence({ NEXT_PUBLIC_SITE_URL: previewUrl }),
+    null,
+    "the preview URL must not count as deployment evidence",
   );
 });

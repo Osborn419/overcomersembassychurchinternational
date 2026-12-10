@@ -21,8 +21,8 @@
  * Exit codes: 0 = ready, 1 = a check failed (read the message).
  */
 import { connect } from "node:net";
-import { databaseUrl, dbDriver, pgliteDataDir, isDeployment, deploymentEvidence } from "../src/lib/env";
-import { verifyDatabaseCertificate } from "../src/lib/env";
+import { databaseUrl, dbDriver, pgliteDataDir, deploymentEvidence } from "../src/lib/env";
+import { databaseTlsConfig, tlsIsMandatory } from "../src/lib/env";
 import { MIGRATIONS } from "../src/lib/db/schema";
 import { getDriver } from "../src/lib/db";
 
@@ -107,18 +107,34 @@ if (driver === "pglite") {
 
     /* ----------------------------------------------------------- 2. TLS */
     console.log("\n2. Transport security");
-    const verify = verifyDatabaseCertificate();
-    if (verify) {
-      pass("certificate verification is ON (cannot be disabled on a deployment)");
-    } else {
-      warn("certificate verification is OFF — acceptable only for a local container");
+    /*
+     * The single source of truth. `databaseTlsConfig()` is exactly what
+     * `createPgDriver()` passes to `pg.Pool`, so this check cannot pass against a
+     * TLS setup the application would not actually use — and any insecure
+     * sslmode/ssl parameter in the URL fails here, before a connection is opened.
+     */
+    try {
+      const tls = databaseTlsConfig(url);
+      if (tls.rejectUnauthorized) {
+        pass("TLS is enabled with certificate verification ON");
+        if (tls.ca) {
+          const blocks = tls.ca.match(/-----BEGIN CERTIFICATE-----/g)?.length ?? 0;
+          pass(`DB_SSL_CA supplies ${blocks} certificate(s) and is passed to the driver`);
+        } else {
+          warn(
+            "DB_SSL_CA is not set. Fine for a public CA; for Supabase's private CA the " +
+              "connection will fail unless NODE_EXTRA_CA_CERTS provides it.",
+          );
+        }
+      } else {
+        warn("certificate verification is OFF — acceptable only for a local container");
+      }
+    } catch (error) {
+      fail((error as Error).message);
     }
-    if (/sslmode=disable/.test(url)) {
-      fail("the connection string contains sslmode=disable. Remove it; traffic would be plaintext.");
-    } else if (!/sslmode=/.test(url)) {
-      warn("no sslmode in the connection string; this app requests TLS explicitly, but confirm");
-    } else {
-      pass("connection string requests TLS");
+
+    if (tlsIsMandatory()) {
+      pass("TLS is mandatory here (deployment evidence, or DB_SSL_CA is set)");
     }
 
     /* -------------------------------------------------------- 3. network */

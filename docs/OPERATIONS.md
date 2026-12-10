@@ -162,6 +162,67 @@ npm run smoke         # every public/member/admin route answers without a 5xx
 `npm run smoke` needs a running server and a development database; it signs in using the
 dev-only helper, so it must never be pointed at production.
 
+## Dependency overrides — why they exist and when to remove them
+
+`package.json` carries an `overrides` block. JSON cannot hold comments, so the
+reasoning lives here. There is currently **one** override.
+
+### `overrides.postcss = "^8.5.23"`
+
+**Why.** `next@15.5.29` pins `postcss` to an exact version, `8.4.31`, as its own
+nested dependency. That copy sits inside four published advisories:
+
+| Advisory | Affected | Patched |
+| --- | --- | --- |
+| GHSA-qx2v-qp2m-jg93 — unescaped `</style>` in stringify output | `<8.5.10` | 8.5.10 |
+| GHSA-6g55-p6wh-862q — arbitrary file read via `sourceMappingURL` | `<=8.5.11` | 8.5.12 |
+| GHSA-r28c-9q8g-f849 — path traversal in previous source-map loading | `<=8.5.17` | 8.5.18 |
+| GHSA-fxqj-rqcc-2cmp — incomplete fix of the above | `<=8.5.22` | 8.5.23 |
+
+The application's own `postcss` was already `8.5.34` and unaffected — the
+vulnerable package was only the nested copy. The override forces every consumer,
+including Next, onto the patched line, which also lets npm deduplicate it away
+entirely.
+
+**Risk in practice was low**, and this is worth recording rather than
+overstating: all four advisories require an attacker to control the *CSS input*
+passed to `postcss().process()`. The site has exactly one stylesheet
+(`src/app/globals.css`), no user-supplied CSS, and no runtime call into postcss;
+it is processed once at build time. `postcss` appears in no file of the built
+server bundle. The upgrade is taken because it is free and closes the finding,
+not because the site was exploitable.
+
+**When it can be removed.** Next pins a patched postcss natively from
+**`next@16.3.0`** onward (8.5.23). No 15.x release does — 15.5.24 through 15.5.29
+all pin 8.4.31, and so do 16.0.0 and 16.1.0. When Next is upgraded to 16.3.0 or
+later, delete this override, regenerate the lockfile, and confirm
+`npm audit` still reports zero. Doing it earlier would leave the nested copy
+vulnerable again.
+
+### `sharp` is held at `^0.35.6` (not an override — a direct upgrade)
+
+`next` accepts `^0.34.3 || ^0.35.5`, so 0.35.6 is within Next's own range and npm
+deduplicates to it. This clears three libvips/libheif/librsvg advisories, all
+scoped to *"those processing untrusted input"*.
+
+**What that means for this site, stated precisely.** The application has no
+user-upload path — no form action reads a `File` from `FormData` — and
+`next.config.ts` sets neither `remotePatterns` nor `domains`, so `next/image` has
+no configured way to fetch a remote source. In the configuration as it stands,
+the images it optimises are the ones committed under `public/`.
+
+That is a statement about **this configuration and these inputs**, not a proof
+that every conceivable path into libvips has been enumerated. `sharp` is also
+invoked directly by `scripts/build-icons.mjs` and `scripts/build-portraits.mjs`,
+which run locally against committed or owner-supplied files. If a future change
+adds an upload handler, a remote image pattern, or any endpoint that decodes
+attacker-supplied image bytes, treat these advisories as live and re-assess
+before shipping it. Keeping `sharp` on a patched line is the durable answer;
+reasoning about reachability is the stopgap.
+
+`sharp@0.35.6` requires **Node >= 20.9.0** (0.34.x allowed 18.x). Confirm the host
+runtime meets that before deploying.
+
 ## Known operational notes
 
 * PGlite is a single-process embedded database. Only one process may open `data/pglite` at a
@@ -293,6 +354,7 @@ than invented.
 | `DATABASE_URL` | **yes** | Managed PostgreSQL (Supabase). Its absence is a hard failure — see below |
 | `DB_DRIVER` | optional | `postgres` is inferred from `DATABASE_URL` |
 | `DB_SSL_NO_VERIFY` | **never** | Honoured only on a local container. **Ignored on any deployment** and logged as refused |
+| `DB_SSL_CA` | optional | PEM of a private CA (Supabase's `prod-ca-2021.crt`). **Adds** a trusted root; never disables verification |
 | `NEXT_PUBLIC_SITE_URL` | **yes** | Canonical origin for metadata, sitemap and robots |
 | `OECI_PUBLIC_PHOTOGRAPHS` | **yes** (`=1`) | Marks the build as the public site; opens the photo gate |
 | `OECI_HSTS_MAX_AGE` | no | Overrides the 180-day HSTS max-age |
@@ -300,32 +362,70 @@ than invented.
 | `DEMO_PASSWORD` | no | Local fixture only; must never be set with the retired value |
 | `IP_HASH_SALT` | **yes** | Salt for IP hashing in security logs |
 | `OECI_FRAME_ANCESTORS` | no | Extra CSP `frame-ancestors` origins. Leave **unset** in production |
-| `OECI_ALLOW_PGLITE` | no | Local production-preview opt-in only. Never set on a server |
+| `OECI_ALLOW_PGLITE` | no | Local preview opt-in only, and only together with a loopback `NEXT_PUBLIC_SITE_URL`. Never set on a server |
 | `OECI_PREVIEW_PHOTOGRAPHS`, `OECI_PREVIEW_NOTES` | **no** | Review builds only. Setting these in production shows the review bar |
 
 ### PGlite is local-only, enforced
 
-`src/lib/db/index.ts` refuses to serve an embedded database on a real deployment. The guard keys
-on how the build identifies itself — `NEXT_PUBLIC_SITE_URL`, `VERCEL_URL` or
-`OECI_PUBLIC_PHOTOGRAPHS` — not on `NODE_ENV`, because `next start` sets `NODE_ENV=production`
-even on a laptop. `NODE_ENV` alone would have broken the documented local preview while still
-letting a misconfigured server boot on an empty embedded database.
+`src/lib/db/index.ts` refuses to serve an embedded database on a real deployment. It combines two
+independent signals:
 
-| Situation | PGlite |
-| --- | --- |
-| `npm run dev`, no deployment signals | allowed |
-| local `next start` preview, no deployment signals | allowed |
-| `NEXT_PUBLIC_SITE_URL` set | **refused** |
-| `VERCEL_URL` set | **refused** |
-| `OECI_PUBLIC_PHOTOGRAPHS=1` | **refused** |
-| `OECI_ALLOW_PGLITE=1`, no hosting signal | allowed (explicit local opt-in) |
-| `OECI_ALLOW_PGLITE=1` **and** any hosting signal | **refused** — the opt-in cannot override a deployment |
+1. **Deployment evidence** — `VERCEL_URL`, `OECI_PUBLIC_PHOTOGRAPHS`, a non-loopback
+   `NEXT_PUBLIC_SITE_URL`, and the other hosting variables listed below. Any one of them is an
+   absolute veto.
+2. **An affirmative local claim** — in production mode, `OECI_ALLOW_PGLITE=1` *and* a loopback
+   `NEXT_PUBLIC_SITE_URL`.
+
+The guard deliberately does not key on `NODE_ENV` alone, because `next start` sets
+`NODE_ENV=production` even on a laptop. It does not key on `NEXT_PUBLIC_SITE_URL` alone either:
+an unset URL must not read as "local".
+
+| `NODE_ENV` | hosting marker | `NEXT_PUBLIC_SITE_URL` | `OECI_ALLOW_PGLITE` | PGlite |
+| --- | --- | --- | --- | --- |
+| any | **set** | any | any | **refused** — deployment evidence is an absolute veto |
+| production | — | public | any | **refused** |
+| production | — | unset | `1` | **refused** — no local origin declared |
+| production | — | unset | unset | **refused** |
+| production | — | loopback | unset | **refused** |
+| production | — | loopback | `1` | **allowed** — the local preview |
+| development / test | any | any | any | **allowed** |
+
+**Production-mode default deny.** In production mode PGlite needs *two* positive
+signals — `OECI_ALLOW_PGLITE=1` **and** a loopback `NEXT_PUBLIC_SITE_URL`. Anything
+else is refused. This closes the case where a server was started with a stray
+`OECI_ALLOW_PGLITE=1` and no site URL: `next start` always sets
+`NODE_ENV=production`, so that process was indistinguishable from a laptop. A
+real preview always knows its own origin, so requiring it costs a genuine
+preview nothing.
+
+**What counts as a loopback origin.** `NEXT_PUBLIC_SITE_URL` is parsed with the
+WHATWG `URL` parser and the hostname must be exactly one of `localhost`,
+`127.0.0.1` or `[::1]`. The scheme must be `http` or `https`; the URL must not
+carry credentials; and a malformed URL or an invalid/out-of-range port is
+refused. Lookalike hosts (`localhost.attacker.example`, `127.0.0.1.nip.io`,
+`127.0.0.11`) are different hostnames and never match.
+
+`0.0.0.0` is **not** accepted. It is the unspecified address, not a loopback
+address, and a URL naming it does not identify this machine. Note this is
+distinct from the `-H 0.0.0.0` **bind** flag used to make the preview reachable
+from outside the container: binding to all interfaces is fine, but the site URL
+the app advertises must still name a real loopback host.
+
+**The local preview therefore must name its origin**, for example:
+
+```bash
+NODE_ENV=production OECI_ALLOW_PGLITE=1 \
+NEXT_PUBLIC_SITE_URL=http://localhost:4500 \
+PGLITE_DATA_DIR=/tmp/oeci-db npx next start -p 4500 -H 0.0.0.0
+```
 
 Detection covers `VERCEL`, `VERCEL_URL`, `VERCEL_ENV`, `VERCEL_PROJECT_PRODUCTION_URL`, `NETLIFY`,
 `AWS_LAMBDA_FUNCTION_NAME`, `AWS_EXECUTION_ENV`, `K_SERVICE`, `KUBERNETES_SERVICE_HOST`, `DYNO`,
 `RENDER`, `FLY_APP_NAME`, `CF_PAGES`, `GOOGLE_CLOUD_PROJECT`, a non-loopback `NEXT_PUBLIC_SITE_URL`,
 and `OECI_PUBLIC_PHOTOGRAPHS=1`. The check runs **before** the opt-in is consulted, and the
 decision is exposed as `databasePolicy()` so it can be table-tested against every bypass.
+The full decision table is asserted by `src/lib/governance.test.ts`, including the regression
+case that opt-in without a site URL is refused.
 
 A failed Postgres connection follows the same rule: it falls back to PGlite only where PGlite is
 allowed, and otherwise throws a named error so the deployment fails visibly instead of quietly
@@ -350,6 +450,46 @@ the client's lifetime, which is what the transaction handling depends on.
 
 The direct string is unsuitable for a hosted runtime because each instance opens several
 connections without a pooler to multiplex them.
+
+### Database TLS and the Supabase CA
+
+Certificate verification is on by default and **cannot be turned off on a deployment**:
+`verifyDatabaseCertificate()` returns `true` whenever deployment evidence is present, and a
+`DB_SSL_NO_VERIFY=true` request is logged as refused rather than honoured.
+
+Supabase signs its database certificates with a private CA, so the operating system trust store
+does not recognise them. Locally the usual fix is a file:
+
+```bash
+NODE_EXTRA_CA_CERTS=./prod-ca-2021.crt npm run db:migrate
+```
+
+That does not work on a serverless runtime. `NODE_EXTRA_CA_CERTS` points at a file that is not
+deployed, and Node reads it once at process start — before platform environment variables are
+necessarily in place. So the certificate is supplied as a value:
+
+```bash
+vercel env add DB_SSL_CA production < prod-ca-2021.crt
+```
+
+`DB_SSL_CA` accepts either a literal multiline PEM (what a dashboard editor produces) or a
+single-line value with escaped `\n` sequences (what the command above produces). Both are
+normalised to real newlines. A value that is set but contains no PEM certificate is a **hard
+error**, deliberately: silently ignoring a malformed CA would resurface later as an unexplained
+certificate failure, and the temptation then is to disable verification.
+
+The CA is applied by `databaseTlsConfig()` in `src/lib/env.ts`, which both `createPgDriver()` and
+`npm run db:preflight` call — so the preflight reports the TLS setup the application will actually
+use, not a parallel copy of it. It only ever **adds** a trusted root:
+
+| Setting | Value | Effect |
+| --- | --- | --- |
+| `rejectUnauthorized` | `true` (forced on deployments) | An untrusted or expired chain still fails |
+| `ca` | the supplied PEM | The private CA is trusted **in addition to** the public roots |
+| hostname verification | untouched | A certificate for the wrong host still fails |
+
+There is no configuration, variable or code path in this repository that disables certificate
+verification on a deployment.
 
 ### Security headers
 
