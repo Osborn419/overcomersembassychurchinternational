@@ -11,6 +11,7 @@ import {
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
 import { CHURCH } from "@/lib/church";
+import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
 export const metadata: Metadata = {
   title: "Events & Programmes",
@@ -201,8 +202,11 @@ export default async function EventsPage() {
 
           <dl className="mt-9 grid gap-4 sm:grid-cols-2">
             {[
-              { day: "Sunday", label: "Morning Service", time: "8:20 AM – 10:30 AM" },
-              { day: "Wednesday", label: "Evening Service", time: "7:20 PM – 9:00 PM" },
+              ...WEEKLY_SERVICES.map((service) => ({
+                day: DAY_NAMES[service.dayOfWeek] ?? "",
+                label: service.name,
+                time: formatServiceRange(service.start, service.end) ?? "",
+              })),
             ].map((service) => (
               <div
                 key={service.day}

@@ -101,6 +101,19 @@ export const DIRECTIONS_URL =
 export const MAPS_PLACE_URL =
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${SUNDAY_VENUE.fullPlusCode} ${SUNDAY_VENUE.mapsQuery}`)}`;
 
+/**
+ * The named search the church asked visitors to use, if they prefer a name to a code.
+ *
+ * "Overcomers Embassy Church International, Sakumono, Tema, Ghana" is the exact
+ * string: a bare church name alone is ambiguous in Maps, and the Plus Code above
+ * remains the precise identifier. Both are offered so a visitor can use whichever
+ * their app understands.
+ */
+export const CHURCH_NAME_QUERY = "Overcomers Embassy Church International, Sakumono, Tema, Ghana";
+
+export const MAPS_NAME_SEARCH_URL =
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(CHURCH_NAME_QUERY)}`;
+
 /** Embeddable map, keyed on the resolved coordinates. No API key required. */
 export const MAPS_EMBED_URL =
   `https://www.google.com/maps?q=${SUNDAY_VENUE.latitude},${SUNDAY_VENUE.longitude}&z=17&output=embed`;

@@ -13,7 +13,7 @@ import {
   SUNDAY_VENUE_FULL,
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
-import { CHURCH } from "@/lib/church";
+import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
 export const dynamic = "force-dynamic";
 
@@ -148,14 +148,16 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="rounded-[18px] border border-rule bg-surface p-6">
                 <p className="eyebrow text-[color:var(--t-accent)]">Weekly services</p>
                 <ul className="mt-4 space-y-3 text-[13px] text-fg-soft">
-                  <li className="flex justify-between gap-3">
-                    <span className="text-muted">Sunday</span>
-                    <span>8:20 AM – 10:30 AM</span>
-                  </li>
-                  <li className="flex justify-between gap-3">
-                    <span className="text-muted">Wednesday</span>
-                    <span>7:20 PM – 9:00 PM</span>
-                  </li>
+                  {WEEKLY_SERVICES.map((service) => (
+                    <li key={service.key} className="flex justify-between gap-3">
+                      <span className="text-muted">
+                        {DAY_NAMES[service.dayOfWeek - 1]} — {service.name}
+                      </span>
+                      <span className="whitespace-nowrap">
+                        {formatServiceRange(service.start, service.end)}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
                 <ButtonLink href="/services" variant="outline" className="mt-5 w-full">
                   Service details

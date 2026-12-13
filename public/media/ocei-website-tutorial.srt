@@ -1,0 +1,206 @@
+1
+00:00:03,600 --> 00:00:09,418
+Welcome to the official website of Overcomers Embassy
+Church International, where we are on top.
+
+2
+00:00:09,418 --> 00:00:16,387
+This short tour shows you how to find the church online,
+how to use each page, and who to contact if you need help.
+
+3
+00:00:16,387 --> 00:00:20,023
+The address is overcomers-embassy-church dot vercel dot
+app.
+
+4
+00:00:20,023 --> 00:00:23,720
+Type it into your phone or computer browser, and press
+enter.
+
+5
+00:00:24,620 --> 00:00:26,196
+This is the home page.
+
+6
+00:00:26,196 --> 00:00:35,579
+The menu across the top takes you to every section: About,
+Services, Sermons, Events, the Academy, Branches, New
+Here, and Contact.
+
+7
+00:00:35,579 --> 00:00:41,310
+Below the menu you will see the church name, the motto,
+and the welcome message.
+
+8
+00:00:41,310 --> 00:00:47,470
+Scroll down to find the service times, the location, and a
+summary of the giving page.
+
+9
+00:00:48,370 --> 00:00:54,488
+Open About to learn who the church is, and to meet the
+Head Pastor, Prophet Robert Darko Frimpong.
+
+10
+00:00:54,488 --> 00:00:57,172
+Open Services to see the weekly gatherings.
+
+11
+00:00:57,172 --> 00:01:03,789
+Sunday morning runs from eight twenty to ten thirty, and
+Wednesday evening runs from seven twenty to nine.
+
+12
+00:01:03,789 --> 00:01:05,350
+All times are Ghana time.
+
+13
+00:01:05,350 --> 00:01:09,470
+The location panel gives the Plus Code you can use for
+directions.
+
+14
+00:01:10,370 --> 00:01:12,033
+Sermons holds the messages.
+
+15
+00:01:12,033 --> 00:01:20,471
+Recordings appear when the media team publishes them, and
+written summaries of recent services are published as the
+church supplies them.
+
+16
+00:01:20,471 --> 00:01:26,999
+If no recording has been supplied, the page says so
+plainly, instead of showing a player that cannot work.
+
+17
+00:01:26,999 --> 00:01:31,680
+There is no live stream running today, and the page tells
+you that honestly.
+
+18
+00:01:32,580 --> 00:01:38,070
+On the Giving page, the church publishes its two approved
+MTN Mobile Money accounts.
+
+19
+00:01:38,070 --> 00:01:42,384
+Before you approve any transfer, check the name your
+wallet shows.
+
+20
+00:01:42,384 --> 00:01:47,417
+It must be Robert Darko Frimpong, or Overcomers Embassy
+Church International.
+
+21
+00:01:47,417 --> 00:01:49,573
+If the name does not match, stop.
+
+22
+00:01:49,573 --> 00:01:54,410
+The church will never ask for your PIN, a one time code,
+or a card number.
+
+23
+00:01:55,310 --> 00:01:57,778
+The Contact page reaches the church office.
+
+24
+00:01:57,778 --> 00:02:03,690
+You can send a message with the form, send an email to the
+address shown, or call the telephone number.
+
+25
+00:02:03,690 --> 00:02:06,559
+If you would rather type, use the WhatsApp button.
+
+26
+00:02:06,559 --> 00:02:09,314
+It opens a chat with the church's official line.
+
+27
+00:02:09,314 --> 00:02:14,480
+That is the same number that answers your call, and no
+other number is used by the church.
+
+28
+00:02:15,380 --> 00:02:24,177
+The Help and Tutorial Centre explains the website in plain
+steps, for three groups of people: visitors, members, and
+administrators.
+
+29
+00:02:24,177 --> 00:02:28,709
+Every guide is written out, so you do not need a video to
+follow it.
+
+30
+00:02:28,709 --> 00:02:37,840
+Administrators can read how the dashboard is reached and
+what each role may do, without any passwords or private
+details being published.
+
+31
+00:02:38,740 --> 00:02:44,046
+To join the member area, choose Join and create an account
+with your email address.
+
+32
+00:02:44,046 --> 00:02:48,649
+When you return, sign in on this page with your email and
+your password.
+
+33
+00:02:48,649 --> 00:02:53,444
+If you have turned on two step verification, enter your
+authenticator code.
+
+34
+00:02:53,444 --> 00:03:00,220
+If you forget your password, the church office resets it
+for you while email delivery is being configured.
+
+35
+00:03:01,120 --> 00:03:08,092
+Administrators sign in through the same page, and the
+dashboard opens only for accounts that hold the right
+permission.
+
+36
+00:03:08,092 --> 00:03:11,081
+This tour deliberately stops at the sign in screen.
+
+37
+00:03:11,081 --> 00:03:21,100
+Passwords, recovery codes, and security settings are never
+shown publicly, and they should never be shared with
+anyone, not even someone who says they are from the
+church.
+
+38
+00:03:22,000 --> 00:03:23,626
+That is the whole website.
+
+39
+00:03:23,626 --> 00:03:32,696
+Everything the church has supplied is published here: the
+service times, the location, the two giving accounts, the
+programmes, and these guides.
+
+40
+00:03:32,696 --> 00:03:38,889
+Where something is missing, it is because the church has
+not supplied it yet, and the page says so.
+
+41
+00:03:38,889 --> 00:03:42,954
+Explore the site, and we look forward to welcoming you in
+person.
+
+42
+00:03:42,954 --> 00:03:43,830
+We are on top.

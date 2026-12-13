@@ -1,6 +1,7 @@
 import {
   DIRECTIONS_URL,
   MAPS_EMBED_URL,
+  MAPS_NAME_SEARCH_URL,
   MAPS_PLACE_URL,
   SUNDAY_VENUE,
   SUNDAY_VENUE_FULL,
@@ -73,6 +74,19 @@ export function ChurchLocation({
           </svg>
         </a>
       </div>
+
+      <p className="mt-3 text-[12px] leading-relaxed text-muted">
+        If your map app cannot read a Plus Code,{" "}
+        <a
+          href={MAPS_NAME_SEARCH_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="link-underline text-fg-soft"
+        >
+          search the church by name
+        </a>{" "}
+        — Overcomers Embassy Church International, Sakumono, Tema, Ghana.
+      </p>
 
       {showMap && (
         <details className="group mt-5 rounded-[14px] border border-rule bg-subtle">

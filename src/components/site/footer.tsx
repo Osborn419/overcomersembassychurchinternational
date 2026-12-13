@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/brand/logo";
 import { CHURCH, NAVIGATION } from "@/lib/church";
+import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export function SiteFooter() {
   const year = new Date().getFullYear();
@@ -24,6 +25,18 @@ export function SiteFooter() {
               Word, raising disciples and celebrating every victory in Christ.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
+              <WhatsAppButton size="sm" showNumber={false} label="WhatsApp the office" />
+            </div>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
+              <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline hover:text-fg">
+                {CHURCH.contact.phone}
+              </a>{" "}
+              ·{" "}
+              <a href={`mailto:${CHURCH.contact.email}`} className="link-underline break-all hover:text-fg">
+                {CHURCH.contact.email}
+              </a>
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <span className="chip">PWA ready</span>
               <span className="chip">
                 {CHURCH.defaultTimezone.replace("_", " ")}
@@ -76,11 +89,11 @@ export function SiteFooter() {
           </div>
           <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-muted">
               Everything the church has supplied is published: its location, service times, the
-              December programmes, the sermon summaries and its own photographs. Where a section is
-              empty it is because the information has not been supplied — the biography, statement
-              of faith, ministries, social accounts and giving details are left blank rather than
-              invented. The monthly leaderboard reflects learning participation only — never
-              spiritual worth.
+              December programmes, the sermon summaries, its own photographs, its email, telephone
+              and WhatsApp line, and its two approved giving accounts. Where a section is empty it
+              is because the information has not been supplied — the biography, statement of faith,
+              ministries, social accounts and postal address are left blank rather than invented.
+              The monthly leaderboard reflects learning participation only — never spiritual worth.
           </p>
         </div>
       </div>

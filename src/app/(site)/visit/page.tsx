@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { VisitForm } from "@/components/forms/visit-form";
 import { ChurchLocation } from "@/components/site/church-location";
 import { AwaitingConfirmation } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { PENDING_VERIFICATION } from "@/lib/church";
+import { PENDING_VERIFICATION, CHURCH } from "@/lib/church";
+import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export const metadata: Metadata = {
   title: "Plan Your Visit",
@@ -67,9 +69,14 @@ export default async function VisitPage() {
           <div className="rounded-2xl border border-rule bg-subtle p-6">
             <h2 className="font-display text-lg text-fg">Questions before you come?</h2>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-              Our contact page reaches the church office directly. If it is urgent, call the number
-              listed there once the church's official contact details are published.
+              The <Link href="/contact" className="link-underline text-gold-deep">contact page</Link>{" "}
+              reaches the church office directly. If it is urgent, call{" "}
+              <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline text-gold-deep">
+                {CHURCH.contact.phone}
+              </a>
+              .
             </p>
+            <WhatsAppButton className="mt-4 w-full" size="sm" label="Ask on WhatsApp" />
           </div>
 
           <AwaitingConfirmation
