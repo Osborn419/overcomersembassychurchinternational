@@ -49,14 +49,21 @@ trap 'rm -rf "$workdir"' EXIT
 pass=0
 fail=0
 
+# Every result is kept so the run can end with one readable annotation. The
+# Actions log is not always the place people look, and a step that only says
+# "success" does not tell the church *what* was verified; the annotation does.
+results=()
+
 report_pass() {
   pass=$((pass + 1))
-  printf '  \033[32mPASS\033[0m %s\n' "$1"
+  results+=("PASS $1")
+  printf '  PASS %s\n' "$1"
 }
 
 report_fail() {
   fail=$((fail + 1))
-  printf '  \033[31mFAIL\033[0m %s\n' "$1"
+  results+=("FAIL $1")
+  printf '  FAIL %s\n' "$1"
   # Annotations surface the failure at the top of the Actions run.
   printf '::error title=Production smoke test::%s\n' "$1"
 }
@@ -260,4 +267,14 @@ fi
 
 echo
 echo "  $pass passed, $fail failed"
+
+# One annotation, newline-encoded, so the evidence travels with the run even
+# when the step log is not read. `%0A` is GitHub's escape for a line break.
+summary=""
+for line in "${results[@]}"; do
+  summary+="${line//$'\n'/ }%0A"
+done
+summary="${summary%\%0A}"
+printf '::notice title=Production smoke test: %s passed, %s failed::%s\n' "$pass" "$fail" "$summary"
+
 [ "$fail" -eq 0 ] || exit 1
