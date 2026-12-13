@@ -208,7 +208,7 @@ expect_page "/help" \
   'kind="captions"' \
   "/media/ocei-website-tutorial.vtt" \
   "5 min 18 s" \
-  "#t=156.0" \
+  "#t=156" \
   "Download the video (MP4)"
 expect_page "/legal/privacy" "Privacy"
 expect_page "/robots.txt" "Sitemap"
