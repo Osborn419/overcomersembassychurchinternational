@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Notice } from "@/components/ui";
 import { Field, Check } from "@/components/forms/form-shell";
+import { EventMediaManager, type MediaDraft } from "@/components/admin/event-media";
 import {
   saveAnnouncement,
   deleteAnnouncement,
@@ -202,6 +203,8 @@ export function EventForm({
     requiresRegistration: boolean;
     capacity: number | null;
     isPublished: boolean;
+    media?: MediaDraft;
+    canManageMedia?: boolean;
   };
 }) {
   const [state, action, pending] = useActionState<AdminState | null, FormData>(saveEvent, null);
@@ -267,6 +270,10 @@ export function EventForm({
           error={state?.fieldErrors?.capacity}
         />
       </div>
+      <EventMediaManager
+        initial={event?.media ?? { poster: null, photos: [], video: null }}
+        canManage={event?.canManageMedia ?? true}
+      />
       <Check
         name="publish"
         label="Publish to the public site"

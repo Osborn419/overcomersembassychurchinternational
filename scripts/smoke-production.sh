@@ -179,7 +179,12 @@ expect_page "/" \
   "Overcomers Embassy Church International" \
   "WE ARE ON TOP"
 expect_page "/about" \
-  "Prophet Robert Darko Frimpong"
+  "Prophet Robert Darko Frimpong" \
+  "To equip people into ministry" \
+  "To raise global leaders" \
+  "To make the hopeless hope" \
+  "The Word of Faith" \
+  "does not give a separate mission statement"
 expect_page "/services" \
   "8:20" \
   "7:20" \
@@ -220,6 +225,31 @@ echo
 echo "Anonymous visitors are still gates, not portals"
 expect_codes "/portal" 200 302 307 308
 expect_codes "/admin" 200 302 307 308
+
+echo
+echo "Event and programme media"
+# The upload endpoint is deployed, and it refuses an anonymous visitor instead of
+# accepting a file. A 404 here would mean the route never reached production; a
+# 500 would mean the media schema is missing.
+upload_code=$(curl -sS --max-time 45 -o "$workdir/upload.json" -w '%{http_code}' \
+  -A 'OECI-production-smoke/1.0' \
+  -X POST "$BASE/api/admin/media" -F 'kind=image' 2>/dev/null || true)
+if [ "$upload_code" = "401" ] && grep -q 'Sign in to upload media' "$workdir/upload.json" 2>/dev/null; then
+  report_pass "/api/admin/media refuses an anonymous upload (401) without accepting a file"
+else
+  report_fail "/api/admin/media answered ${upload_code:-none} for an anonymous upload: expected 401 with a sign-in message"
+fi
+
+# An unknown media id is answered by the media route itself ("Not found"), not by
+# a broken schema. The header check proves it is our handler.
+media_code=$(curl -sS --max-time 45 -o "$workdir/media.txt" -D "$workdir/media.h" -w '%{http_code}' \
+  -A 'OECI-production-smoke/1.0' \
+  "$BASE/media/00000000-0000-4000-8000-000000000000/missing.jpg" 2>/dev/null || true)
+if [ "$media_code" = "404" ] && grep -qi 'x-content-type-options: nosniff' "$workdir/media.h" 2>/dev/null; then
+  report_pass "/media/<unknown> 404s from the media handler (schema present, no 500)"
+else
+  report_fail "/media/<unknown> answered ${media_code:-none}: expected the media handler's 404"
+fi
 
 echo
 echo "Tutorial video files"

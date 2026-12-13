@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
 import { AwaitingConfirmation, Badge, ButtonLink } from "@/components/ui";
 import { getEvents } from "@/lib/content";
+import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
 import { formatInTimezone } from "@/lib/academy/periods";
 import {
   DIRECTIONS_URL,
@@ -175,26 +176,143 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const event = events.find((e) => e.slug === slug);
   if (!event) notFound();
 
+  const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
+  const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
+  const missing = !event.venue || !event.startsAt;
+
   return (
     <>
-      <PageHero eyebrow="Programme" title={event.title} intro={event.summary ?? undefined} />
-      <section className="bg-canvas py-16">
-        <div className="container-page max-w-3xl">
-          <div className="flex flex-wrap items-center gap-3">
-            <Badge tone="gold">{event.category}</Badge>
-            {event.startsAt && (
-              <span className="text-[13px] text-muted">{formatInTimezone(event.startsAt)}</span>
+      <PageHero
+        eyebrow="Programme"
+        title={event.title}
+        intro={event.summary ?? undefined}
+        caption={event.venue ?? undefined}
+      />
+      <section className="bg-canvas py-16 sm:py-20">
+        <div className="container-page grid gap-10 lg:grid-cols-[1.55fr_1fr] lg:gap-14">
+          <div className="min-w-0">
+            {media.poster && (
+              /* The stored asset is already sized and compressed; it is served
+                 from an immutable URL, so no optimiser pass is needed. */
+              <figure className="overflow-hidden rounded-[18px] border border-rule bg-subtle">
+                <img
+                  src={media.poster.url}
+                  alt={`Poster for ${event.title}`}
+                  className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
+                />
+              </figure>
+            )}
+
+            {event.description && (
+              <div className="mt-8 whitespace-pre-line text-[15px] leading-relaxed text-fg-soft">
+                {event.description}
+              </div>
+            )}
+
+            {media.video && (
+              <div className="mt-10">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">Video</h2>
+                {media.video.external ? (
+                  <div className="mt-4">
+                    <a
+                      href={media.video.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-outline"
+                    >
+                      Watch the video
+                    </a>
+                    <p className="mt-2 break-all text-[11.5px] text-muted">{media.video.url}</p>
+                  </div>
+                ) : isDirectVideo(media.video.url) ? (
+                  <video
+                    src={media.video.url}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="mt-4 w-full rounded-[14px] border border-rule bg-black"
+                  >
+                    Your browser cannot play this video.
+                  </video>
+                ) : (
+                  <div className="mt-4">
+                    <a
+                      href={media.video.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-outline"
+                    >
+                      Watch the video
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {media.photos.length > 0 && (
+              <div className="mt-10">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">
+                  Photographs{media.photos.length > 1 ? ` (${media.photos.length})` : ""}
+                </h2>
+                <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {media.photos.map((photo, index) => (
+                    <li key={photo.assetId} className="overflow-hidden rounded-[14px] border border-rule bg-surface">
+                      <img
+                        src={photo.url}
+                        alt={photo.caption ?? `Photograph ${index + 1} from ${event.title}`}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
-          <div className="mt-8">
-            <AwaitingConfirmation
-              subject="Programme details"
-              needs="The venue and start time for this programme have not been supplied, so they are not displayed rather than guessed."
-            />
-          </div>
-          <ButtonLink href="/events" variant="outline" className="mt-8">
-            All programmes
-          </ButtonLink>
+
+          <aside className="space-y-5">
+            <div className="rounded-[18px] border border-rule bg-surface p-6">
+              <p className="eyebrow text-[color:var(--t-accent)]">Details</p>
+              <dl className="mt-4 space-y-3 text-[13px]">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Date</dt>
+                  <dd className="text-right text-fg-soft">
+                    {event.startsAt ? formatInTimezone(event.startsAt, event.timezone) : "Not supplied"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Venue</dt>
+                  <dd className="text-right text-fg-soft">{event.venue ?? "Not supplied"}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Category</dt>
+                  <dd className="text-right capitalize text-fg-soft">{event.category}</dd>
+                </div>
+                {event.requiresRegistration && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Registration</dt>
+                    <dd className="text-right text-fg-soft">
+                      Required{event.capacity ? ` · ${event.capacity} places` : ""}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              <ButtonLink href="/visit" variant="primary" className="mt-5 w-full">
+                Plan your visit
+              </ButtonLink>
+            </div>
+
+            {missing && (
+              <AwaitingConfirmation
+                subject="Programme details"
+                needs="Some details for this programme have not been supplied, so they are shown as not supplied rather than guessed."
+              />
+            )}
+
+            <ButtonLink href="/events" variant="outline" className="w-full">
+              All programmes
+            </ButtonLink>
+          </aside>
         </div>
       </section>
     </>

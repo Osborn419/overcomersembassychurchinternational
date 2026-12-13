@@ -3,6 +3,8 @@ import { getEvents } from "@/lib/content";
 import { Badge } from "@/components/ui";
 import { EventForm } from "@/components/admin/content-forms";
 import { formatInTimezone } from "@/lib/academy/periods";
+import { isSuperAdmin } from "@/lib/rbac";
+import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
 
 export const metadata = { title: "Events" };
 export const dynamic = "force-dynamic";
@@ -12,10 +14,18 @@ export default async function EventsAdminPage({
 }: {
   searchParams: Promise<{ edit?: string }>;
 }) {
-  await requireAdmin("events.manage");
+  const actor = await requireAdmin("events.manage");
   const params = await searchParams;
   const events = await getEvents(true);
   const editing = events.find((event) => event.id === params.edit);
+
+  /*
+   * One query for the media of every listed event: the poster thumbnail in the
+   * list and the editor both read from it, so opening an event cannot show a
+   * different set of media from the one that is published.
+   */
+  const mediaByEvent = await getEventMedia(events.map((event) => event.id));
+  const editingMedia = editing ? mediaByEvent.get(editing.id) ?? EMPTY_EVENT_MEDIA : null;
 
   return (
     <div className="space-y-6">
@@ -34,7 +44,14 @@ export default async function EventsAdminPage({
           <ul className="divide-y divide-line">
             {events.map((event) => (
               <li key={event.id} className="flex items-start justify-between gap-3 px-5 py-3.5">
-                <div>
+                {mediaByEvent.get(event.id)?.poster && (
+                  <img
+                    src={mediaByEvent.get(event.id)!.poster!.url}
+                    alt=""
+                    className="h-12 w-12 shrink-0 rounded-[8px] border border-rule object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-[12.5px] font-semibold text-fg">{event.title}</p>
                     <Badge tone={event.contentStatus === "verified" ? "success" : "pending"}>
@@ -81,6 +98,25 @@ export default async function EventsAdminPage({
                       requiresRegistration: editing.requiresRegistration,
                       capacity: editing.capacity,
                       isPublished: editing.contentStatus === "verified",
+                      media: editingMedia
+                        ? {
+                            poster: editingMedia.poster
+                              ? { assetId: editingMedia.poster.assetId, url: editingMedia.poster.url }
+                              : null,
+                            photos: editingMedia.photos.map((photo) => ({
+                              assetId: photo.assetId,
+                              url: photo.url,
+                            })),
+                            video: editingMedia.video
+                              ? {
+                                  assetId: editingMedia.video.assetId,
+                                  url: editingMedia.video.url,
+                                  external: editingMedia.video.external,
+                                }
+                              : null,
+                          }
+                        : undefined,
+                      canManageMedia: isSuperAdmin(actor),
                     }
                   : undefined
               }

@@ -62,6 +62,12 @@ function normaliseParams(params: readonly SqlValue[] = []): unknown[] {
     if (value === undefined) return null;
     if (Array.isArray(value)) return value;
     if (value instanceof Date) return value.toISOString();
+    /*
+     * Binary columns. A `Buffer` is an object, so the jsonb rule below would have
+     * turned a file into `{"type":"Buffer","data":[…]}`, which PostgreSQL rejects
+     * for `bytea`. Passing the bytes through untouched is what both drivers expect.
+     */
+    if (value instanceof Uint8Array) return value;
     // Plain objects are stored in jsonb columns; the query casts explicitly.
     if (value !== null && typeof value === "object") return JSON.stringify(value);
     return value;

@@ -205,3 +205,20 @@ test("the starter questions are real questions a visitor would ask", () => {
   }
   assert.equal(HUMAN_SUPPORT.whatsappUrl, CHURCH.contact.whatsappUrl);
 });
+
+/* ---------------------------------------------------------------- vision */
+
+test("the assistant knows the vision as the Head Pastor stated it", async () => {
+  const { VISION_AIMS, MINISTRY_MEDIUM } = await import("@/lib/vision");
+  for (const aim of VISION_AIMS) {
+    assert.ok(KNOWLEDGE_BASE.includes(aim.spoken), `vision aim missing: ${aim.spoken}`);
+  }
+  assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.name));
+  assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.repeatedExpression));
+});
+
+test("the assistant is told not to compose a mission statement", () => {
+  assert.match(KNOWLEDGE_BASE, /No separate mission statement has been given/);
+  assert.match(KNOWLEDGE_BASE, /do not compose one/i);
+  assert.match(KNOWLEDGE_BASE, /not a published statement of faith/i);
+});

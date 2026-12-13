@@ -17,6 +17,7 @@
 import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, DAY_NAMES } from "@/lib/church";
 import { CONFIRMED_PROGRAMMES, SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
+import { MINISTRY_MEDIUM, VISION_AIMS } from "@/lib/vision";
 
 export type AssistantLink = {
   /** Short label a visitor can tap. */
@@ -62,6 +63,7 @@ export const STARTER_QUESTIONS: readonly string[] = [
   "Where is the church located?",
   "How do I give with MTN Mobile Money?",
   "How do I register as a member?",
+  "What is the church's vision?",
 ];
 
 function serviceLine(key: string): string {
@@ -120,6 +122,14 @@ export function buildKnowledgeBase(): string {
     programmeLines(),
     "Only these dates are confirmed. Do not invent programmes, themes, speakers, ticket prices or times that are not written here.",
     "",
+    "=== VISION AND MISSION ===",
+    "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
+    ...VISION_AIMS.map((aim, index) =>
+      `${index + 1}. "${aim.spoken}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
+    ),
+    `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}", kept as spoken and awaiting confirmation of its exact wording. "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
+    "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
+    "",
     "=== SERMONS ===",
     "The sermon library is at /sermons. No recording has been uploaded and no live stream is running; the page says so instead of showing an empty player.",
     "Where the church supplies a recording or written notes, they appear on the sermon page. Do not describe a specific sermon, preacher or series, because none has been published.",
@@ -157,7 +167,7 @@ export function buildKnowledgeBase(): string {
     "The administrator area is reachable at /admin but is sign-in only. Never describe credentials, recovery codes, security settings or how to get around a sign-in.",
     "",
     "=== NOT SUPPLIED (say this rather than inventing) ===",
-    "The Head Pastor's biography; a street address; branch addresses and branch service times; the vision, mission and statement of faith wording; a full list of ministries; social media accounts; bank or card giving details; office hours; sermon recordings.",
+    "The Head Pastor's biography; a street address; branch addresses and branch service times; a separate mission statement and the final approved wording of the vision; the statement of faith; a full list of ministries; social media accounts; bank or card giving details; office hours; sermon recordings.",
     "",
     "=== IF YOU CANNOT HELP ===",
     `Point the visitor to the church office on ${CHURCH.contact.phone} (WhatsApp ${CHURCH.contact.whatsappUrl}) or ${CHURCH.contact.email}, and to the Help Centre at /help.`,
