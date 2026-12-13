@@ -142,3 +142,51 @@ test("service times are formatted without a timezone shift", () => {
   assert.equal(formatServiceRange("08:20:00", null), "8:20 AM");
   assert.equal(formatServiceRange(null, "10:30:00"), null);
 });
+
+/* --------------------------------------------- one representation of contact */
+
+test("the church's contact details agree with one another", () => {
+  const digits = (value: string) => value.replace(/[^\d]/g, "");
+  assert.equal(digits(CHURCH.contact.phone), "233534155343");
+  assert.equal(CHURCH.contact.phoneDial, "+233534155343");
+  assert.equal(digits(CHURCH.contact.whatsapp), "233534155343");
+  assert.equal(CHURCH.contact.whatsappDial, "233534155343");
+  assert.equal(CHURCH.contact.whatsappUrl, `https://wa.me/${CHURCH.contact.whatsappDial}`);
+  assert.equal(CHURCH.contact.email, "overcomersembassychurch@gmail.com");
+});
+
+test("no component hard-codes a contact value that could drift from church.ts", async () => {
+  /*
+   * The assistant widget used to carry its own copy of the WhatsApp URL, the
+   * telephone number and the email address. A copy is how a page ends up pointing
+   * at a number the church has changed — or at a plain typo, which is exactly what
+   * a report of "wa.me/233534153543" would have produced. Every contact value must
+   * now come from `CHURCH.contact`.
+   */
+  const { readdirSync, readFileSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith(".test.ts")) files.push(path);
+    }
+  };
+  walk("src");
+
+  const offenders: string[] = [];
+  for (const file of files) {
+    if (file.endsWith(join("lib", "church.ts"))) continue;
+    const source = readFileSync(file, "utf8");
+    if (/wa\.me\/\d{6,}/.test(source)) offenders.push(`${file}: a wa.me URL is written out`);
+    if (/tel:\+?\d{6,}/.test(source)) offenders.push(`${file}: a tel: number is written out`);
+    if (/233\s?53\s?415\s?5343/.test(source)) offenders.push(`${file}: the number is written out`);
+    if (/overcomersembassychurch@gmail\.com/.test(source) && !file.includes("help.ts")) {
+      offenders.push(`${file}: the email address is written out`);
+    }
+  }
+
+  assert.deepEqual(offenders, [], `contact details must come from CHURCH.contact:\n${offenders.join("\n")}`);
+});

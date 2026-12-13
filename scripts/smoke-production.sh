@@ -180,6 +180,10 @@ expect_page "/" \
   "WE ARE ON TOP"
 expect_page "/about" \
   "Prophet Robert Darko Frimpong" \
+  "Overcomers Embassy Church International is a church in" \
+  "JWPW+398" \
+  "wa.me/233534155343" \
+  "tel:+233534155343" \
   "To equip people into ministry" \
   "To raise global leaders" \
   "To make the hopeless hope" \
@@ -249,6 +253,18 @@ if [ "$media_code" = "404" ] && grep -qi 'x-content-type-options: nosniff' "$wor
   report_pass "/media/<unknown> 404s from the media handler (schema present, no 500)"
 else
   report_fail "/media/<unknown> answered ${media_code:-none}: expected the media handler's 404"
+fi
+
+# The chunked-upload endpoints are what production actually uses for a 6 MB
+# poster or a 40 MB video, because a Function cannot receive a body that large.
+session_code=$(curl -sS --max-time 45 -o "$workdir/session.json" -w '%{http_code}' \
+  -A 'OECI-production-smoke/1.0' -H 'Content-Type: application/json' \
+  -d '{"kind":"image","filename":"probe.jpg","size":1024}' \
+  "$BASE/api/admin/media/upload" 2>/dev/null || true)
+if [ "$session_code" = "401" ] && grep -q 'Sign in to upload media' "$workdir/session.json" 2>/dev/null; then
+  report_pass "/api/admin/media/upload refuses an anonymous session (401)"
+else
+  report_fail "/api/admin/media/upload answered ${session_code:-none} for an anonymous request: expected 401"
 fi
 
 echo

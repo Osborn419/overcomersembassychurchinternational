@@ -636,6 +636,51 @@ CREATE UNIQUE INDEX IF NOT EXISTS event_media_one_video
   ON event_media (event_id) WHERE kind = 'video';
 `;
 
+/**
+ * Resumable, session-bound uploads.
+ *
+ * Why this exists
+ * ---------------
+ * A Vercel Function cannot receive a large request body: the platform rejects
+ * requests above roughly 4.5 MB before the function runs. A 6 MB poster and a
+ * 40 MB video therefore cannot be sent in one request on the production host,
+ * however well they work against a local server. The browser now sends a file in
+ * chunks of at most 3 MB, each its own request, and the database assembles them.
+ *
+ * Each session is bound to one profile, one kind and one declared size, and
+ * expires after two hours. A chunk can only be written into a session its owner
+ * created, so one administrator cannot append to, complete or cancel another's
+ * upload — and an abandoned upload cannot leave a file behind, because nothing
+ * becomes a `media_assets` row until completion and the session rows are purged.
+ */
+const MEDIA_UPLOAD_SESSIONS = `
+CREATE TABLE IF NOT EXISTS media_upload_sessions (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id    uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind          text NOT NULL CHECK (kind IN ('image', 'video')),
+  filename      text NOT NULL,
+  declared_size integer NOT NULL CHECK (declared_size > 0),
+  chunk_size    integer NOT NULL CHECK (chunk_size > 0 AND chunk_size <= 4194304),
+  total_chunks  integer NOT NULL CHECK (total_chunks > 0 AND total_chunks <= 64),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  expires_at    timestamptz NOT NULL DEFAULT now() + interval '2 hours'
+);
+CREATE INDEX IF NOT EXISTS media_upload_sessions_owner_idx
+  ON media_upload_sessions (profile_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS media_upload_sessions_expiry_idx
+  ON media_upload_sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS media_upload_chunks (
+  session_id  uuid NOT NULL REFERENCES media_upload_sessions(id) ON DELETE CASCADE,
+  chunk_index integer NOT NULL CHECK (chunk_index >= 0),
+  byte_size   integer NOT NULL CHECK (byte_size > 0),
+  digest      text NOT NULL,
+  bytes       bytea NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (session_id, chunk_index)
+);
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -644,4 +689,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "006_prayer_privacy", sql: PRAYER_PRIVACY },
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
   { name: "008_event_media", sql: EVENT_MEDIA },
+  { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
 ];

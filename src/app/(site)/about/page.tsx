@@ -8,6 +8,7 @@ import { getPage } from "@/lib/content";
 import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
 import { PastorVisual } from "@/components/brand/pastor-visual";
 import { VisionStatement } from "@/components/site/vision-statement";
+import { AboutEssentials } from "@/components/site/about-essentials";
 
 export const metadata: Metadata = {
   title: "About the Church",
@@ -72,10 +73,16 @@ export default async function AboutPage() {
           <section id="about" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
             <SectionHeading eyebrow="The Church" title={about?.title ?? "About the Church"} />
             <div className="mt-6">
-              {about ? (
+              {/*
+                * The church's own supplied facts, not a "being prepared" notice.
+                * The notice was still on the production page because no About body
+                * had ever been loaded into the database; the component below is
+                * built only from values the church confirmed.
+                */}
+              {about && about.contentStatus !== "placeholder" ? (
                 <Blocks blocks={about.body} />
               ) : (
-                <p className="text-muted">This page is being prepared by the content team.</p>
+                <AboutEssentials />
               )}
             </div>
               {/* The congregation itself, not an illustration of it. The caption

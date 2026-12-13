@@ -17,6 +17,46 @@ export const MEDIA_LIMITS = {
   photosPerEvent: 12,
 } as const;
 
+/**
+ * Chunked transfer.
+ *
+ * Vercel refuses a Function request body above roughly 4.5 MB before the function
+ * is invoked, so a 6 MB poster or a 40 MB video cannot be sent in one request on
+ * the production host. Files are therefore split into chunks and posted one at a
+ * time; the database assembles them. 3 MB leaves room for headers and multipart
+ * overhead inside the platform's ceiling.
+ */
+export const UPLOAD_CHUNKS = {
+  chunkBytes: 3 * 1024 * 1024,
+  /** 40 MB / 3 MB = 14; 64 leaves headroom without allowing unbounded sessions. */
+  maxChunks: 64,
+} as const;
+
+export type ChunkPlan =
+  | { ok: true; totalChunks: number; chunkSize: number }
+  | { ok: false; message: string };
+
+/** Decide how a file will be transferred, or refuse it before anything moves. */
+export function planChunks(size: number, kind: MediaKind): ChunkPlan {
+  if (!Number.isFinite(size) || size <= 0) {
+    return { ok: false, message: "That file is empty." };
+  }
+  const limit = MEDIA_LIMITS[kind];
+  if (size > limit.bytes) {
+    return {
+      ok: false,
+      message: `That file is ${formatBytes(size)}. The limit for ${
+        kind === "image" ? "images" : "videos"
+      } is ${limit.label}.`,
+    };
+  }
+  const totalChunks = Math.ceil(size / UPLOAD_CHUNKS.chunkBytes);
+  if (totalChunks > UPLOAD_CHUNKS.maxChunks) {
+    return { ok: false, message: "That file needs more parts than this uploader allows." };
+  }
+  return { ok: true, totalChunks, chunkSize: UPLOAD_CHUNKS.chunkBytes };
+}
+
 export const MEDIA_ACCEPT: Record<MediaKind, string> = {
   image: "image/jpeg,image/png,image/webp",
   video: "video/mp4,video/webm",

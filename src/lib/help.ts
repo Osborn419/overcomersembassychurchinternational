@@ -1,3 +1,4 @@
+import { CHURCH } from "@/lib/church";
 /**
  * OECI Help & Tutorial Centre content.
  *
@@ -209,7 +210,7 @@ const VISITORS: HelpArea = {
       screenshot: { status: "not_supplied", subject: "The assistant answering a question about Sunday service" },
       video: NOT_RECORDED("Using the OECI AI Church Assistant"),
       ifStuck:
-        "If the assistant is unavailable, the church office answers the same questions on +233 53 415 5343 (WhatsApp) or overcomersembassychurch@gmail.com.",
+        `If the assistant is unavailable, the church office answers the same questions on ${CHURCH.contact.phone} (WhatsApp) or ${CHURCH.contact.email}.`,
     },
     {
       id: "contact-the-church",
@@ -217,7 +218,7 @@ const VISITORS: HelpArea = {
       summary: "Send a message, call, or send a private prayer request.",
       steps: [
         { text: "Open Contact from the menu.", href: "/contact" },
-        { text: "Email overcomersembassychurch@gmail.com or call +233 53 415 5343." },
+        { text: `Email ${CHURCH.contact.email} or call ${CHURCH.contact.phone}.` },
         {
           text: "Prefer typing? The same number is the church's WhatsApp line — use the WhatsApp button on the Contact page to open a chat.",
           href: "/contact",
@@ -254,7 +255,7 @@ const VISITORS: HelpArea = {
       ],
       screenshot: { status: "not_supplied", subject: "Giving page showing both accounts and the name check" },
       video: NOT_RECORDED("Giving safely with mobile money"),
-      ifStuck: "Call +233 53 415 5343 and speak to the church office before sending anything.",
+      ifStuck: `Call ${CHURCH.contact.phone} and speak to the church office before sending anything.`,
     },
   ],
 };
