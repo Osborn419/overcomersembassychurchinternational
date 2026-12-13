@@ -2,8 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { ButtonLink, Notice } from "@/components/ui";
+import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
-import { HELP_AREAS, type HelpTutorial } from "@/lib/help";
+import {
+  HELP_AREAS,
+  SITE_TOUR_VIDEO,
+  formatVideoDuration,
+  type HelpTutorial,
+} from "@/lib/help";
 
 export const metadata: Metadata = {
   title: "Help & Tutorials",
@@ -177,6 +183,93 @@ export default function HelpPage() {
           </div>
         </div>
 
+        {/* ------------------------------------------- official video tutorial */}
+        <section id="video-tutorial" aria-labelledby="video-tutorial-title" className="mt-14 scroll-mt-20">
+          <div className="rounded-[22px] border border-rule bg-surface p-5 sm:p-7">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="eyebrow text-[color:var(--t-accent)]">Official Website Video Tutorial</p>
+                <h2 id="video-tutorial-title" className="mt-2 font-display text-2xl text-fg">
+                  Watch the tour of this website
+                </h2>
+                <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
+                  {SITE_TOUR_VIDEO.summary}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11.5px] text-muted">
+                <span className="chip">{formatVideoDuration(SITE_TOUR_VIDEO.durationSeconds)}</span>
+                <span className="chip">1080p · 16:9</span>
+                <span className="chip">{SITE_TOUR_VIDEO.language}</span>
+                <span className="chip">English captions</span>
+              </div>
+            </div>
+
+            <div className="mt-5 overflow-hidden rounded-[16px] border border-rule bg-black">
+              {/*
+                A real file in this repository, with a real poster and real
+                captions. If the file is ever missing, the tests fail — the page
+                never ships a player with nothing behind it.
+              */}
+              <video
+                controls
+                preload="metadata"
+                playsInline
+                poster={SITE_TOUR_VIDEO.poster}
+                width={SITE_TOUR_VIDEO.width}
+                height={SITE_TOUR_VIDEO.height}
+                className="block h-auto w-full"
+                aria-label="Video tutorial: how to use the Overcomers Embassy Church International website, with English narration and captions."
+              >
+                <source src={SITE_TOUR_VIDEO.src} type="video/mp4" />
+                <track
+                  kind="captions"
+                  src={SITE_TOUR_VIDEO.captions}
+                  srcLang="en"
+                  label="English"
+                  default
+                />
+                Your browser cannot play this video.{" "}
+                <a href={SITE_TOUR_VIDEO.src}>Download it instead</a>.
+              </video>
+            </div>
+
+            <div className="mt-4 grid gap-5 sm:grid-cols-[1.1fr_1fr]">
+              <div>
+                <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
+                  Chapters
+                </p>
+                <ol className="mt-2 grid gap-1 sm:grid-cols-2">
+                  {SITE_TOUR_VIDEO.chapters.map((chapter) => (
+                    <li key={chapter.n}>
+                      <a
+                        href={`${SITE_TOUR_VIDEO.src}#t=${chapter.start}`}
+                        className="link-underline text-[12.5px] text-fg-soft"
+                      >
+                        {chapter.n}. {chapter.title}
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+              <div className="text-[12px] leading-relaxed text-muted">
+                <p>
+                  Recorded {SITE_TOUR_VIDEO.recordedOn} from the site itself — every screen in the
+                  video is a real page, and where a feature is not available the narration says so.
+                </p>
+                <p className="mt-2">
+                  <a href={SITE_TOUR_VIDEO.src} download className="link-underline text-fg-soft">
+                    Download the video (MP4)
+                  </a>{" "}
+                  ·{" "}
+                  <a href={SITE_TOUR_VIDEO.captionsSrt} download className="link-underline text-fg-soft">
+                    Captions (SRT)
+                  </a>
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {HELP_AREAS.map((area) => (
           <section key={area.audience} id={area.audience} className="mt-16 scroll-mt-20">
             <div className="max-w-2xl">
@@ -246,6 +339,7 @@ export default function HelpPage() {
             <ButtonLink href={`tel:${CHURCH.contact.phoneDial}`} variant="outline" size="sm">
               Call {CHURCH.contact.phone}
             </ButtonLink>
+            <WhatsAppButton size="sm" label="Message on WhatsApp" showNumber={false} />
           </div>
         </section>
       </div>

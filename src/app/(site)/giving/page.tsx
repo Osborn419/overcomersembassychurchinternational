@@ -54,7 +54,7 @@ export default async function GivingPage() {
                   "No payment card data is stored on this platform — ever.",
                   "Every approved channel is recorded with the name of the approving officer.",
                   "Giving records are handled by the Finance Administrator only.",
-                  "No giving channel is published until the church has supplied its own giving details.",
+                  "Both approved accounts are published in full, with their registered names, so a donor can verify the recipient before sending.",
                 ],
               },
             ]}

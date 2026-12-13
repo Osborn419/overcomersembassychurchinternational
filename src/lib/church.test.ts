@@ -37,8 +37,22 @@ test("email and telephone are the supplied ones, dialable", () => {
   assert.equal(CHURCH.contact.phoneDial.replace(/[^\d]/g, ""), "233534155343");
 });
 
+test("WhatsApp is the church's own line, in click-to-chat form", () => {
+  assert.equal(CHURCH.contact.whatsapp, "+233 53 415 5343");
+  assert.equal(CHURCH.contact.whatsapp, CHURCH.contact.phone);
+  assert.equal(CHURCH.contact.whatsappDial, "233534155343");
+  assert.equal(CHURCH.contact.whatsappUrl, "https://wa.me/233534155343");
+
+  // The link must carry exactly the dial form: no plus sign, no spaces, https only.
+  const url = new URL(CHURCH.contact.whatsappUrl);
+  assert.equal(url.protocol, "https:");
+  assert.equal(url.hostname, "wa.me");
+  assert.equal(url.pathname, "/233534155343");
+  assert.equal(CHURCH.contact.whatsappDial.includes("+"), false);
+  assert.equal(CHURCH.contact.phoneDial.replace(/[^\d]/g, ""), CHURCH.contact.whatsappDial);
+});
+
 test("nothing unsupplied has been invented for contact details", () => {
-  assert.equal(CHURCH.contact.whatsapp, "");
   assert.equal(CHURCH.contact.postalAddress, "");
   // No social account is referenced anywhere in the identity module.
   assert.doesNotMatch(JSON.stringify(CHURCH).toLowerCase(), /facebook|instagram|tiktok|twitter/);
@@ -111,7 +125,12 @@ test("the gaps inventory no longer claims supplied facts are missing", () => {
   assert.doesNotMatch(PENDING_VERIFICATION.serviceTimes!.needs, /not (yet )?supplied/i);
   assert.match(PENDING_VERIFICATION.serviceTimes!.needs, /headquarters schedule .* is confirmed/i);
   assert.match(PENDING_VERIFICATION.giving!.needs, /two approved MTN Mobile Money accounts are published/i);
-  assert.match(PENDING_VERIFICATION.contact!.needs, /email and telephone are published/i);
+  assert.match(
+    PENDING_VERIFICATION.contact!.needs,
+    /email, telephone and WhatsApp number are published/i,
+  );
+  assert.match(PENDING_VERIFICATION.contact!.subject, /postal address/i);
+  assert.doesNotMatch(PENDING_VERIFICATION.contact!.subject, /whatsapp/i);
 });
 
 test("service times are formatted without a timezone shift", () => {

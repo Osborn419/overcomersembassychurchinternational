@@ -28,13 +28,24 @@ export const CHURCH = {
    * future domain change needs no edit.
    */
   websiteStatus: "deployment_url_only" as const,
-  /** Supplied by the church. `whatsapp` and `postalAddress` are still outstanding. */
+  /**
+   * Supplied by the church. The telephone line and the WhatsApp line are the same
+   * number; `postalAddress` is still outstanding.
+   */
   contact: {
     email: "overcomersembassychurch@gmail.com",
     phone: "+233 53 415 5343",
     /** Dialable form: no spaces, so `tel:` works on every handset. */
     phoneDial: "+233534155343",
-    whatsapp: "",
+    /** The church's WhatsApp line, shown exactly as supplied. */
+    whatsapp: "+233 53 415 5343",
+    /** WhatsApp's click-to-chat format: international, no "+" and no spaces. */
+    whatsappDial: "233534155343",
+    /**
+     * Click-to-chat endpoint. Built here rather than typed into pages so the
+     * number has one representation, and so a page can never drift from it.
+     */
+    whatsappUrl: "https://wa.me/233534155343",
     postalAddress: "",
   },
   /** Africa/Accra is the church's timezone; all times below are local to it. */
@@ -200,10 +211,10 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
       "international giving methods have not been supplied.",
   },
   contact: {
-    subject: "WhatsApp number & postal address",
+    subject: "Postal address",
     needs:
-      "The official email and telephone are published. A WhatsApp number and a postal " +
-      "address have not been supplied.",
+      "The official email, telephone and WhatsApp number are published. A postal " +
+      "address has not been supplied.",
   },
   events: {
     subject: "Events & programmes",
@@ -265,6 +276,7 @@ export const NAVIGATION = {
         { href: "/branches", label: "Branches" },
         { href: "/contact", label: "Contact" },
         { href: "/help", label: "Help & Tutorials" },
+        { href: "/help#video-tutorial", label: "Website Video Guide" },
         { href: "/giving", label: "Giving" },
         { href: "/prayer", label: "Prayer Request" },
       ],

@@ -6,6 +6,7 @@ import { ChurchLocation } from "@/components/site/church-location";
 import { AwaitingConfirmation } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { PENDING_VERIFICATION, CHURCH } from "@/lib/church";
+import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export const metadata: Metadata = {
   title: "Plan Your Visit",
@@ -75,6 +76,7 @@ export default async function VisitPage() {
               </a>
               .
             </p>
+            <WhatsAppButton className="mt-4 w-full" size="sm" label="Ask on WhatsApp" />
           </div>
 
           <AwaitingConfirmation

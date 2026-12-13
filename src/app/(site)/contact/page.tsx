@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { ContactForm } from "@/components/forms/contact-form";
+import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { AwaitingConfirmation, ButtonLink } from "@/components/ui";
 import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
 
@@ -38,6 +39,29 @@ export default function ContactPage() {
         </div>
 
         <aside className="space-y-5">
+          <div className="rounded-2xl border border-[#25D366]/45 bg-[#25D366]/[0.07] p-6">
+            <div className="flex items-center gap-2">
+              <span aria-hidden className="flex h-2 w-2 rounded-full bg-[#25D366]" />
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
+                Fastest reply
+              </p>
+            </div>
+            <h2 className="mt-2 font-display text-lg text-fg">WhatsApp the church office</h2>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+              Message <span className="font-semibold text-fg">{CHURCH.contact.whatsapp}</span> on
+              WhatsApp. It is the church&apos;s own line, answered by the office — not a call
+              centre, and not a second number.
+            </p>
+            <WhatsAppButton className="mt-4 w-full" showNumber={false} label="Open WhatsApp chat" />
+            <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
+              Opening WhatsApp is optional. The same line answers a normal call on{" "}
+              <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline text-fg-soft">
+                {CHURCH.contact.phone}
+              </a>
+              .
+            </p>
+          </div>
+
           <div className="card p-6">
             <h2 className="font-display text-lg text-fg">Church office</h2>
             <dl className="mt-4 space-y-4 text-[13px]">
@@ -69,6 +93,21 @@ export default function ContactPage() {
               </div>
               <div>
                 <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  WhatsApp
+                </dt>
+                <dd className="mt-0.5">
+                  <a
+                    className="link-underline text-fg"
+                    href={CHURCH.contact.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {CHURCH.contact.whatsapp}
+                  </a>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
                   Location
                 </dt>
                 <dd className="mt-0.5 text-fg">JWPW+398, Sakumono, Greater Accra Region, Ghana</dd>
@@ -81,9 +120,9 @@ export default function ContactPage() {
             needs={PENDING_VERIFICATION.contact.needs}
           />
           <p className="text-[12.5px] leading-relaxed text-muted">
-            Email and telephone above are the church&apos;s official contact details. No WhatsApp
-            number has been published. Step-by-step instructions for the site, the portal and the
-            giving page are in the{" "}
+            The email, telephone and WhatsApp number above are the church&apos;s official contact
+            details. Step-by-step instructions for the site, the portal and the giving page are in
+            the{" "}
             <Link href="/help" className="link-underline text-gold-deep">
               Help &amp; Tutorial Centre
             </Link>

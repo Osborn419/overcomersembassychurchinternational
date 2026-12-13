@@ -190,6 +190,10 @@ const VISITORS: HelpArea = {
         { text: "Open Contact from the menu.", href: "/contact" },
         { text: "Email overcomersembassychurch@gmail.com or call +233 53 415 5343." },
         {
+          text: "Prefer typing? The same number is the church's WhatsApp line — use the WhatsApp button on the Contact page to open a chat.",
+          href: "/contact",
+        },
+        {
           text: "Use the contact form for general enquiries. It reaches the church office only and is never published.",
         },
         {
@@ -508,4 +512,61 @@ export function allTutorials(): readonly HelpTutorial[] {
  */
 export function tutorialHasVideo(tutorial: HelpTutorial): boolean {
   return tutorial.video.status === "recorded";
+}
+
+/**
+ * The recorded website tour.
+ *
+ * This is the one recording that exists: real screenshots of the running site,
+ * English narration, English captions, produced on 2026-12-13. Everything about
+ * it is stated as fact — duration, resolution, language, file size — because a
+ * Help Centre that overstates a video it cannot play is worse than one that has
+ * no video at all.
+ *
+ * `src/lib/site-video.test.ts` closes the gap between this description and the
+ * bytes on disk: if `public/media` ever loses the file, the build fails its tests
+ * rather than shipping an empty player.
+ */
+export type SiteTourChapter = {
+  n: number;
+  title: string;
+  /** Seconds from the start of the video; used for `#t=` deep links. */
+  start: number;
+};
+
+export const SITE_TOUR_VIDEO = {
+  title: "Official Website Video Tutorial",
+  /** One sentence, used as the description under the player and in metadata. */
+  summary:
+    "A guided tour of the live OECI website: the address, the menu, service times, sermons, giving, WhatsApp contact, the Help Centre, member sign-in and the administrator entry point.",
+  src: "/media/ocei-website-tutorial.mp4",
+  poster: "/media/ocei-website-tutorial-poster.jpg",
+  captions: "/media/ocei-website-tutorial.vtt",
+  captionsSrt: "/media/ocei-website-tutorial.srt",
+  /** 16:9 landscape, 1080p, H.264 with AAC narration. */
+  width: 1920,
+  height: 1080,
+  durationSeconds: 228,
+  language: "English",
+  captionsLanguage: "English",
+  recordedOn: "2026-12-13",
+  chapters: [
+    { n: 1, title: "Introduction and the address", start: 3.6 },
+    { n: 2, title: "The home page", start: 24.6 },
+    { n: 3, title: "About and services", start: 48.4 },
+    { n: 4, title: "Sermons", start: 70.4 },
+    { n: 5, title: "Giving", start: 92.6 },
+    { n: 6, title: "Contact and WhatsApp", start: 115.3 },
+    { n: 7, title: "Help and Tutorial Centre", start: 135.4 },
+    { n: 8, title: "Member access", start: 158.7 },
+    { n: 9, title: "Administration, entry only", start: 181.1 },
+    { n: 10, title: "Closing", start: 202.0 },
+  ] satisfies SiteTourChapter[],
+} as const;
+
+/** "3 min 48 s" — the duration as a reader would say it. */
+export function formatVideoDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  return `${mins} min ${String(secs).padStart(2, "0")} s`;
 }
