@@ -31,13 +31,13 @@ test("the video is landscape 16:9 and states a plausible length", () => {
   assert.equal(SITE_TOUR_VIDEO.width / SITE_TOUR_VIDEO.height, 16 / 9);
   assert.ok(SITE_TOUR_VIDEO.durationSeconds > 120, "a tutorial this short is not a tour");
   assert.ok(SITE_TOUR_VIDEO.durationSeconds < 900, "unexpectedly long for one file");
-  assert.equal(formatVideoDuration(228), "3 min 48 s");
+  assert.equal(formatVideoDuration(318), "5 min 18 s");
   assert.equal(formatVideoDuration(60), "1 min 00 s");
 });
 
 test("every chapter starts inside the video and in order", () => {
   const chapters = SITE_TOUR_VIDEO.chapters;
-  assert.equal(chapters.length, 10);
+  assert.equal(chapters.length, 12);
   assert.equal(chapters[0]!.n, 1);
   let previous = -1;
   for (const [index, chapter] of chapters.entries()) {

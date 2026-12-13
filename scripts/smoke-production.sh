@@ -38,10 +38,10 @@ BASE="${BASE%/}"
 # The exact file committed in this repository. Both numbers are asserted
 # because a wrong-but-plausible video (an older cut, a truncated upload) would
 # otherwise pass a "the player works" test.
-VIDEO_BYTES=27816729
-VIDEO_SHA256="721d82c2190f2304d44bd8f4f17cdabd1b753a893dd6ba1ee027987bb0a1bce9"
-POSTER_BYTES=122417
-THUMBNAIL_BYTES=78447
+VIDEO_BYTES=39979349
+VIDEO_SHA256="bd123eb76f2bf2158b03ed412585b6ee93d433f000a9d8bf6d93d1f2ebec4d33"
+POSTER_BYTES=149028
+THUMBNAIL_BYTES=98426
 
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
@@ -207,8 +207,8 @@ expect_page "/help" \
   'poster="/media/ocei-website-tutorial-poster.jpg"' \
   'kind="captions"' \
   "/media/ocei-website-tutorial.vtt" \
-  "3 min 48 s" \
-  "#t=115.3" \
+  "5 min 18 s" \
+  "#t=156.0" \
   "Download the video (MP4)"
 expect_page "/legal/privacy" "Privacy"
 expect_page "/robots.txt" "Sitemap"
@@ -252,10 +252,10 @@ if command -v sha256sum >/dev/null 2>&1; then
       seconds="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$served" | head -1)"
       streams="$(ffprobe -v error -select_streams v:0 \
         -show_entries stream=codec_name,height -of csv=p=0:s=x "$served" | head -1)"
-      if [ -n "${seconds:-}" ] && awk -v s="$seconds" 'BEGIN { exit !(s > 225 && s < 231) }'; then
-        report_pass "ffprobe reads a H.264 ${streams} stream, ${seconds}s long (page advertises 228 s)"
+      if [ -n "${seconds:-}" ] && awk -v s="$seconds" 'BEGIN { exit !(s > 315 && s < 321) }'; then
+        report_pass "ffprobe reads a H.264 ${streams} stream, ${seconds}s long (page advertises 318 s)"
       else
-        report_fail "ffprobe could not read a ~228 s video from the served file (got: ${seconds:-nothing})"
+        report_fail "ffprobe could not read a ~318 s video from the served file (got: ${seconds:-nothing})"
       fi
     else
       echo "  ffprobe not installed here: skipping the decode check"

@@ -546,25 +546,28 @@ export const SITE_TOUR_VIDEO = {
   /** 16:9 landscape, 1080p, H.264 with AAC narration. */
   width: 1920,
   height: 1080,
-  durationSeconds: 228,
+  /** 5 min 18 s at 30 fps; measured from the rendered master, not estimated. */
+  durationSeconds: 318,
   language: "English",
   captionsLanguage: "English",
   recordedOn: "2026-12-13",
   chapters: [
-    { n: 1, title: "Introduction and the address", start: 3.6 },
-    { n: 2, title: "The home page", start: 24.6 },
-    { n: 3, title: "About and services", start: 48.4 },
-    { n: 4, title: "Sermons", start: 70.4 },
-    { n: 5, title: "Giving", start: 92.6 },
-    { n: 6, title: "Contact and WhatsApp", start: 115.3 },
-    { n: 7, title: "Help and Tutorial Centre", start: 135.4 },
-    { n: 8, title: "Member access", start: 158.7 },
-    { n: 9, title: "Administration, entry only", start: 181.1 },
-    { n: 10, title: "Closing", start: 202.0 },
+    { n: 1, title: "Introduction and the address", start: 1.4 },
+    { n: 2, title: "The home page", start: 25.0 },
+    { n: 3, title: "The family, in the frame", start: 57.3 },
+    { n: 4, title: "About the church", start: 83.5 },
+    { n: 5, title: "Services and directions", start: 109.6 },
+    { n: 6, title: "Sermons and the media library", start: 135.8 },
+    { n: 7, title: "Giving, with integrity", start: 156.0 },
+    { n: 8, title: "Contact and WhatsApp", start: 191.7 },
+    { n: 9, title: "The Help and Tutorial Centre", start: 219.4 },
+    { n: 10, title: "Member access", start: 243.1 },
+    { n: 11, title: "Administration, entry only", start: 266.3 },
+    { n: 12, title: "Closing", start: 289.6 },
   ] satisfies SiteTourChapter[],
 } as const;
 
-/** "3 min 48 s" — the duration as a reader would say it. */
+/** "5 min 18 s" — the duration as a reader would say it. */
 export function formatVideoDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.round(seconds % 60);
