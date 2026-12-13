@@ -29,7 +29,12 @@ FAILURES=0
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
-pass() { printf 'PASS %s\n' "$1"; }
+# Every result is also a notice, because a workflow log is not always readable
+# from where the church checks its own site — the run's annotations are.
+pass() {
+  printf 'PASS %s\n' "$1"
+  printf '::notice::PASS %s\n' "$1"
+}
 fail() {
   printf 'FAIL %s\n' "$1"
   printf '::error::%s\n' "$1" >&2
