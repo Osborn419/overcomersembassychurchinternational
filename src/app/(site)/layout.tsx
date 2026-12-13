@@ -1,5 +1,6 @@
 import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
+import { AssistantWidget } from "@/components/site/assistant/assistant-widget";
 import { PwaRegister } from "@/components/site/pwa-register";
 import { PreviewNotice } from "@/components/site/preview-notice";
 import { PreviewBarMetrics } from "@/components/site/preview-bar-metrics";
@@ -33,6 +34,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
       />
       <main id="main">{children}</main>
       <SiteFooter />
+      <AssistantWidget />
       <PwaRegister />
     </div>
   );

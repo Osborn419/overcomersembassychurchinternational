@@ -183,6 +183,35 @@ const VISITORS: HelpArea = {
       ifStuck: "If a player shows an error, the recording is unavailable at that moment; the notes remain readable.",
     },
     {
+      id: "use-the-assistant",
+      title: "How to use the OECI AI Church Assistant",
+      summary: "Ask the church's assistant a question in plain English and get an answer from what the church has published.",
+      steps: [
+        {
+          text: "Look for the gold “Ask the Church Assistant” button in the bottom-right corner of any public page, and tap it.",
+        },
+        {
+          text: "Type your question in the box at the bottom of the panel — for example “What time is Sunday service?” — and press Enter.",
+        },
+        {
+          text: "The assistant answers only from the church's published information: service times, the Plus Code location, confirmed programmes, the two giving accounts, the Academy, member sign-in and these guides. It links to the page that has the detail.",
+        },
+        {
+          text: "Tap a link in the answer to open that page, or the “×” to close the panel. The button stays in the corner so you can open it again.",
+        },
+        {
+          text: "If the assistant cannot answer, or the information has not been supplied, it says so and points you to the church office. It never guesses.",
+        },
+        {
+          text: "The assistant will never ask for your password, a mobile-money PIN, a one-time code or a card number, and it cannot take a payment or complete a registration for you.",
+        },
+      ],
+      screenshot: { status: "not_supplied", subject: "The assistant answering a question about Sunday service" },
+      video: NOT_RECORDED("Using the OECI AI Church Assistant"),
+      ifStuck:
+        "If the assistant is unavailable, the church office answers the same questions on +233 53 415 5343 (WhatsApp) or overcomersembassychurch@gmail.com.",
+    },
+    {
       id: "contact-the-church",
       title: "How to contact the church",
       summary: "Send a message, call, or send a private prayer request.",

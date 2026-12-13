@@ -311,17 +311,39 @@ export default function HelpPage() {
           </section>
         ))}
 
-        <section aria-labelledby="assistant" className="mt-16 rounded-2xl border border-rule bg-surface p-6 sm:p-8">
+        <section id="assistant" aria-labelledby="assistant-heading" className="mt-16 rounded-2xl border border-rule bg-surface p-6 sm:p-8">
           <p className="eyebrow text-[color:var(--t-accent)]">Automated assistant</p>
-          <h2 id="assistant" className="mt-2 font-display text-xl text-fg">
-            No assistant is available — talk to a person
+          <h2 id="assistant-heading" className="mt-2 font-display text-xl text-fg">
+            The OECI AI Church Assistant
           </h2>
           <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
-            This site does not run an AI assistant. If one is added later it will be limited to the
-            information already published on these pages — the service times, the location, the two
-            giving accounts and the guides above — and it will say plainly when it cannot answer
-            rather than guess. Until then, the church office is the channel: it can answer questions
-            about doctrine, pastoral matters and giving that no automated answer should attempt.
+            The gold button in the bottom-right corner of every public page opens the OECI AI Church Assistant.
+            It answers questions about the church&rsquo;s service times, the location, confirmed programmes, the two
+            giving accounts, the Teaching Academy, member sign-in and these guides — and it answers only from what
+            the church has published on this site. It links to the page that carries the detail.
+          </p>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="rounded-xl border border-rule bg-subtle p-4">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">It will</p>
+              <ul className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-muted">
+                <li>Quote the published service times, Plus Code and giving accounts exactly.</li>
+                <li>Say when the church has not supplied something — a written biography, a branch address — instead of guessing.</li>
+                <li>Point you to the church office whenever a person should answer.</li>
+              </ul>
+            </div>
+            <div className="rounded-xl border border-rule bg-subtle p-4">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">It will not</p>
+              <ul className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-muted">
+                <li>Ask for a password, a mobile-money PIN, a one-time code or a card number.</li>
+                <li>Show member records, prayer requests, administrator details or database information.</li>
+                <li>Take a payment, register anyone, or claim an action it did not perform.</li>
+              </ul>
+            </div>
+          </div>
+          <p className="mt-4 max-w-2xl text-[12.5px] leading-relaxed text-muted">
+            The assistant is a helper, never the authority. If it cannot answer, or its service is unavailable, it
+            says so and hands you the church office rather than inventing a reply. The step-by-step guide is above
+            under <a href="#use-the-assistant" className="link-underline">How to use the OECI AI Church Assistant</a>.
           </p>
         </section>
 
