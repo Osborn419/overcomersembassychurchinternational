@@ -51,7 +51,7 @@ test("the centre has exactly the three audiences, in order", () => {
 test("every audience has tutorials, and no tutorial has fewer than three steps", () => {
   assert.equal(HELP_AREAS.length, 3);
   const tutorials = allTutorials();
-  assert.equal(tutorials.length, 20);
+  assert.equal(tutorials.length, 21);
 
   for (const tutorial of tutorials) {
     assert.ok(tutorial.steps.length >= 3, `${tutorial.id} has too few steps`);
