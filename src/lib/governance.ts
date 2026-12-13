@@ -73,7 +73,14 @@ export async function designateOwner(profileId: string): Promise<void> {
   await writeSetting(OWNER_SETUP_KEY, "false");
 }
 
-/** Mark owner setup complete — requires MFA enrolled and recovery codes issued. */
+/**
+ * Mark owner setup complete — requires MFA enrolled AND recovery codes issued.
+ *
+ * The recovery-code half of this gate was previously documented but not
+ * enforced: only `mfa_enabled` was checked. That left the protected owner — who
+ * cannot be reset by anyone else — one lost authenticator away from permanent
+ * lockout. The check below is the documented one.
+ */
 export async function markOwnerSetupComplete(profileId: string): Promise<void> {
   const owner = await getOwner();
   if (!owner || owner.profileId !== profileId) {
@@ -86,6 +93,21 @@ export async function markOwnerSetupComplete(profileId: string): Promise<void> {
   if (!row?.mfa_enabled) {
     throw new Error("Owner setup cannot complete before multi-factor authentication is enrolled.");
   }
+
+  /*
+   * Recovery codes must exist and at least one must still be unused. Imported
+   * lazily so this module keeps no hard dependency on the recovery subsystem
+   * for callers that only read ownership.
+   */
+  const { hasUsableRecoveryCodes } = await import("@/lib/security/recovery-codes");
+  if (!(await hasUsableRecoveryCodes(profileId))) {
+    throw new Error(
+      "Owner setup cannot complete before recovery codes are issued. " +
+        "Issue them from the owner security page; without them a lost authenticator " +
+        "would lock the protected owner out permanently.",
+    );
+  }
+
   await writeSetting(OWNER_SETUP_KEY, "true");
 }
 
@@ -180,4 +202,59 @@ export function isMfaSetupPath(pathname: string): boolean {
   return MFA_SETUP_PATHS.some(
     (allowed) => pathname === allowed || pathname.startsWith(`${allowed}/`),
   );
+}
+
+/**
+ * Owner security posture, for display and for the setup gate.
+ *
+ * Deliberately a *status*, not an access control decision. Standing between an
+ * owner and the security page when their codes run out would create the very
+ * lockout recovery codes exist to prevent: they would be unable to reach the
+ * page that issues new ones. So the owner keeps full access and is shown a
+ * warning; what changes is whether the platform can be called "fully secure".
+ */
+export interface OwnerSecurityStatus {
+  isOwner: boolean;
+  mfaEnabled: boolean;
+  setupComplete: boolean;
+  remainingRecoveryCodes: number;
+  /** True only when MFA is on, setup is complete and a usable code remains. */
+  fullySecured: boolean;
+  /** Human-readable reasons the account is not fully secured. */
+  warnings: string[];
+}
+
+export async function ownerSecurityStatus(profileId: string): Promise<OwnerSecurityStatus> {
+  const owner = await getOwner();
+  const isOwner = owner?.profileId === profileId;
+  const mfaRow = await queryOne<{ mfa_enabled: boolean }>(
+    "SELECT mfa_enabled FROM profiles WHERE id = $1",
+    [profileId],
+  );
+  const mfaEnabled = Boolean(mfaRow?.mfa_enabled);
+  const setupComplete = Boolean(owner?.setupComplete);
+
+  let remainingRecoveryCodes = 0;
+  if (isOwner) {
+    const { remainingRecoveryCodes: remaining } = await import("@/lib/security/recovery-codes");
+    remainingRecoveryCodes = await remaining(profileId);
+  }
+
+  const warnings: string[] = [];
+  if (!mfaEnabled) warnings.push("Two-step verification is not enabled.");
+  if (isOwner && remainingRecoveryCodes === 0) {
+    warnings.push(
+      "No unused recovery codes remain. If you lose your authenticator you will be locked out.",
+    );
+  }
+  if (isOwner && !setupComplete) warnings.push("Owner setup is not marked complete.");
+
+  return {
+    isOwner,
+    mfaEnabled,
+    setupComplete,
+    remainingRecoveryCodes,
+    fullySecured: mfaEnabled && setupComplete && (!isOwner || remainingRecoveryCodes > 0),
+    warnings,
+  };
 }

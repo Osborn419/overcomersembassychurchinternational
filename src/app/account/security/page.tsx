@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getActor } from "@/lib/auth/session";
 import { requiresMfaEnrolment } from "@/lib/governance";
 import { MfaPanel } from "@/components/portal/mfa-panel";
+import { RecoveryPanel } from "@/components/portal/recovery-panel";
 import { LogoMark } from "@/components/brand/logo";
 import { Notice } from "@/components/ui";
 import { LogoutButton } from "@/components/portal/logout-button";
@@ -22,14 +23,19 @@ export const dynamic = "force-dynamic";
  * the few an unenrolled super admin may reach, and it must stay reachable —
  * otherwise the gate would be a lockout.
  *
- * Recovery codes are NOT part of this flow yet. They are Phase 2, and the
- * platform must not be treated as production-ready until they exist.
+ * Recovery codes ARE part of this flow. They are shown to the protected owner
+ * only, and losing the last one degrades this page's status banner rather than
+ * blocking access — an owner who could not reach this page could not issue
+ * replacements, which would be exactly the lockout recovery codes prevent.
  */
 export default async function SecurityPage() {
   const actor = await getActor();
   if (!actor) redirect("/login?next=%2Faccount%2Fsecurity");
 
   const needsMfa = requiresMfaEnrolment(actor);
+
+  const { ownerSecurityStatus } = await import("@/lib/governance");
+  const status = await ownerSecurityStatus(actor.id);
 
   return (
     <div className="min-h-svh bg-canvas px-5 py-12">
@@ -60,13 +66,34 @@ export default async function SecurityPage() {
           </div>
         </div>
 
-        <div className="mt-5 rounded-xl border border-dashed border-rule bg-surface p-4">
-          <p className="text-[11.5px] leading-relaxed text-muted">
-            <strong className="text-fg">Recovery codes are not available yet.</strong> They belong
-            to the next phase of work. Until they exist, this account is not considered
-            production-ready — a lost authenticator would mean a locked account.
-          </p>
-        </div>
+        {status.isOwner && (
+          <>
+            {status.warnings.length > 0 && (
+              <div className="mt-5">
+                <Notice tone="warning" title="This account is not fully secured">
+                  <ul className="mt-1 list-disc space-y-1 pl-4">
+                    {status.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              </div>
+            )}
+            {status.warnings.length === 0 && (
+              <div className="mt-5">
+                <Notice tone="success" title="This account is fully secured">
+                  Two-step verification is on and unused recovery codes remain.
+                </Notice>
+              </div>
+            )}
+
+            <RecoveryPanel
+              remaining={status.remainingRecoveryCodes}
+              total={10}
+              isOwner={status.isOwner}
+            />
+          </>
+        )}
 
         <div className="mt-6 text-center">
           <LogoutButton />

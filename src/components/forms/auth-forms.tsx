@@ -55,6 +55,12 @@ export function LoginForm({ next }: { next: string }) {
           autoComplete="one-time-code"
           maxLength={6}
         />
+        <Field
+          label="Recovery code"
+          name="recoveryCode"
+          hint="Lost your authenticator? Enter one of your saved recovery codes instead. Each code works once."
+          autoComplete="one-time-code"
+        />
         <div className="flex items-center justify-between">
           <Check name="remember" label="Keep me signed in" defaultChecked />
           <Link href="/contact" className="text-[12px] font-medium text-gold-deep hover:underline">
