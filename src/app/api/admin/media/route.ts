@@ -1,14 +1,19 @@
 /**
- * Super Administrator media upload endpoint.
+ * Super Administrator media endpoints: small single-request upload, and delete.
  *
  * Why a route handler rather than a server action
- * ----------------------------------------------
+ * -----------------------------------------------
  * • Server actions have a configured body-size ceiling and give the browser no
- *   progress events. A route handler accepts the multipart body directly, and the
- *   client posts it with `XMLHttpRequest` so a large video shows real progress
- *   instead of an indeterminate spinner.
+ *   progress events. A route handler accepts the body directly.
  * • It keeps file handling in one place, separate from the event-saving action,
  *   so an upload that fails never leaves a half-saved event behind.
+ *
+ * Size, honestly
+ * --------------
+ * The platform, not this code, caps a Function request at roughly 4.5 MB. That is
+ * why the browser transfers posters and videos as parts to
+ * `/api/admin/media/upload/...` and never relies on this route for a large file.
+ * This route still serves small files and the single-request path the tests use.
  *
  * Authorisation
  * -------------
@@ -17,7 +22,7 @@
  * enrolled. Nothing here trusts a hidden form field, a header or the client's
  * claim about the file's type.
  */
-import { getActor } from "@/lib/auth/session";
+import { authoriseMediaActor } from "@/lib/media/guard";
 import {
   deleteAssetIfUnused,
   formatBytes,
@@ -37,39 +42,14 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function authorised() {
-  const actor = await getActor();
-  if (!actor) return { error: json({ ok: false, message: "Sign in to upload media." }, 401) };
-  if (actor.role !== "super_admin") {
-    return {
-      error: json(
-        { ok: false, message: "Only a Super Administrator can upload or remove event media." },
-        403,
-      ),
-    };
-  }
-  if (!actor.mfaEnabled) {
-    return {
-      error: json(
-        {
-          ok: false,
-          message: "Two-step verification must be enabled before media can be uploaded.",
-        },
-        403,
-      ),
-    };
-  }
-  if (actor.mustChangePassword) {
-    return {
-      error: json({ ok: false, message: "Set your own password before uploading media." }, 403),
-    };
-  }
-  return { actor };
-}
+/* Large files do not come through this route: a Vercel Function cannot accept a
+   body above roughly 4.5 MB. The browser sends those as parts to
+   /api/admin/media/upload/... instead. This route stays for small files and for
+   the direct, single-request upload that the tests exercise. */
 
 export async function POST(request: Request) {
-  const gate = await authorised();
-  if (gate.error) return gate.error;
+  const gate = await authoriseMediaActor();
+  if (!gate.ok) return json({ ok: false, message: gate.message }, gate.status);
 
   let form: FormData;
   try {
@@ -126,8 +106,8 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const gate = await authorised();
-  if (gate.error) return gate.error;
+  const gate = await authoriseMediaActor();
+  if (!gate.ok) return json({ ok: false, message: gate.message }, gate.status);
 
   const id = new URL(request.url).searchParams.get("id") ?? "";
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

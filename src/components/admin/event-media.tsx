@@ -11,7 +11,8 @@
  * will see.
  */
 import { useMemo, useRef, useState } from "react";
-import { MEDIA_ACCEPT, MEDIA_LIMITS, formatBytes } from "@/lib/media/limits";
+import { MEDIA_ACCEPT, MEDIA_LIMITS } from "@/lib/media/limits";
+import { uploadInParts } from "@/components/admin/chunked-upload";
 
 export type MediaDraft = {
   poster: { assetId: string; url: string } | null;
@@ -44,64 +45,31 @@ export function EventMediaManager({
 
   /* ------------------------------------------------------------ uploading */
 
-  function upload(file: File, kind: "image" | "video", label: string): Promise<{ id: string; url: string } | null> {
-    return new Promise((resolve) => {
-      const limit = MEDIA_LIMITS[kind];
-      if (file.size > limit.bytes) {
-        setError(
-          `“${file.name}” is ${formatBytes(file.size)}. The limit for ${
-            kind === "image" ? "images" : "videos"
-          } is ${limit.label}.`,
-        );
-        resolve(null);
-        return;
-      }
-      if (kind === "image" && !MEDIA_ACCEPT.image.split(",").includes(file.type)) {
-        setError("Use a JPEG, PNG or WebP image.");
-        resolve(null);
-        return;
-      }
-      if (kind === "video" && !MEDIA_ACCEPT.video.split(",").includes(file.type)) {
-        setError("Use an MP4 or WebM video.");
-        resolve(null);
-        return;
-      }
+  /*
+   * Files are sent in parts: production runs on Vercel, whose Functions refuse a
+   * request body above roughly 4.5 MB. Sending a 40 MB video in one request would
+   * fail there however well it works locally, so this uses the chunked path for
+   * every file and shows real progress.
+   */
+  async function upload(
+    file: File,
+    kind: "image" | "video",
+    label: string,
+  ): Promise<{ id: string; url: string } | null> {
+    setError(null);
+    setNotice(null);
+    setUploading({ label, percent: 0 });
 
-      const form = new FormData();
-      form.append("file", file);
-      form.append("kind", kind);
+    const result = await uploadInParts(file, kind, (percent) =>
+      setUploading({ label, percent }),
+    );
+    setUploading(null);
 
-      const request = new XMLHttpRequest();
-      request.open("POST", "/api/admin/media");
-      request.responseType = "json";
-
-      setError(null);
-      setNotice(null);
-      setUploading({ label, percent: 0 });
-
-      request.upload.onprogress = (event) => {
-        if (!event.lengthComputable) return;
-        setUploading({ label, percent: Math.round((event.loaded / event.total) * 100) });
-      };
-      request.onload = () => {
-        setUploading(null);
-        const body = request.response as
-          | { ok: boolean; asset?: { id: string; url: string }; message?: string }
-          | null;
-        if (request.status >= 200 && request.status < 300 && body?.ok && body.asset) {
-          resolve({ id: body.asset.id, url: body.asset.url });
-          return;
-        }
-        setError(body?.message ?? "The upload failed. Nothing was saved — please try again.");
-        resolve(null);
-      };
-      request.onerror = () => {
-        setUploading(null);
-        setError("The upload was interrupted. Check your connection and try again.");
-        resolve(null);
-      };
-      request.send(form);
-    });
+    if (!result.ok) {
+      setError(result.message);
+      return null;
+    }
+    return { id: result.asset.id, url: result.asset.url };
   }
 
   async function onPosterChosen(file: File | undefined) {

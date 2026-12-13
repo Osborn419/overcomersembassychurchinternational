@@ -23,7 +23,9 @@ import {
   MEDIA_LIMITS,
   extensionForMime,
   mediaUrl,
+  planChunks,
   safeFilename,
+  validateUpload,
   type MediaKind,
 } from "@/lib/media/limits";
 
@@ -296,4 +298,226 @@ export async function replaceEventMedia(
     await db.exec("ROLLBACK");
     throw error;
   }
+}
+
+/* ---------------------------------------------------- resumable uploads */
+
+export type UploadSession = {
+  id: string;
+  kind: MediaKind;
+  filename: string;
+  declaredSize: number;
+  chunkSize: number;
+  totalChunks: number;
+};
+
+type SessionRow = {
+  id: string;
+  profile_id: string;
+  kind: MediaKind;
+  filename: string;
+  declared_size: number;
+  chunk_size: number;
+  total_chunks: number;
+  expired: boolean;
+};
+
+/**
+ * Remove sessions that were never completed.
+ *
+ * Nothing a half-finished upload wrote is visible anywhere: chunks only become a
+ * file at completion, and this sweep is what stops abandoned sessions from
+ * accumulating. It runs opportunistically on the next upload, which is enough for
+ * a church office and needs no cron job.
+ */
+export async function purgeExpiredUploads(): Promise<number> {
+  const removed = await q<{ id: string }>(
+    `DELETE FROM media_upload_sessions WHERE expires_at < now() RETURNING id`,
+  );
+  return removed.length;
+}
+
+export async function createUploadSession(input: {
+  actorId: string;
+  kind: MediaKind;
+  filename: string;
+  declaredSize: number;
+}): Promise<{ ok: true; session: UploadSession } | { ok: false; message: string }> {
+  await purgeExpiredUploads().catch(() => undefined);
+
+  const plan = planChunks(input.declaredSize, input.kind);
+  if (!plan.ok) return plan;
+
+  const row = await queryOne<SessionRow>(
+    `INSERT INTO media_upload_sessions (profile_id, kind, filename, declared_size, chunk_size, total_chunks)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, profile_id, kind, filename, declared_size, chunk_size, total_chunks, false AS expired`,
+    [
+      input.actorId,
+      input.kind,
+      input.filename.slice(0, 200) || "file",
+      input.declaredSize,
+      plan.chunkSize,
+      plan.totalChunks,
+    ],
+  );
+  if (!row) return { ok: false, message: "The upload could not be started." };
+
+  return {
+    ok: true,
+    session: {
+      id: row.id,
+      kind: row.kind,
+      filename: row.filename,
+      declaredSize: Number(row.declared_size),
+      chunkSize: Number(row.chunk_size),
+      totalChunks: Number(row.total_chunks),
+    },
+  };
+}
+
+/** Load a session only if it belongs to this administrator and is still live. */
+async function ownedSession(sessionId: string, actorId: string): Promise<SessionRow | null> {
+  return queryOne<SessionRow>(
+    `SELECT id, profile_id, kind, filename, declared_size, chunk_size, total_chunks,
+            (expires_at < now()) AS expired
+       FROM media_upload_sessions
+      WHERE id = $1 AND profile_id = $2`,
+    [sessionId, actorId],
+  );
+}
+
+export async function putChunk(input: {
+  sessionId: string;
+  actorId: string;
+  index: number;
+  bytes: Uint8Array;
+}): Promise<{ ok: true; received: number } | { ok: false; status: number; message: string }> {
+  const session = await ownedSession(input.sessionId, input.actorId);
+  if (!session) {
+    return { ok: false, status: 404, message: "That upload was not found, or it belongs to someone else." };
+  }
+  if (session.expired) {
+    return { ok: false, status: 410, message: "That upload expired. Please start it again." };
+  }
+
+  const total = Number(session.total_chunks);
+  const chunkSize = Number(session.chunk_size);
+  const declared = Number(session.declared_size);
+
+  if (!Number.isInteger(input.index) || input.index < 0 || input.index >= total) {
+    return { ok: false, status: 400, message: "That part number is not part of this upload." };
+  }
+  if (input.bytes.length === 0) {
+    return { ok: false, status: 400, message: "That part was empty." };
+  }
+  if (input.bytes.length > chunkSize) {
+    return { ok: false, status: 413, message: "That part is larger than this uploader allows." };
+  }
+
+  const expected =
+    input.index === total - 1 ? declared - chunkSize * (total - 1) : chunkSize;
+  if (input.bytes.length !== expected) {
+    return {
+      ok: false,
+      status: 400,
+      message: "That part is not the size this upload expects, so it has not been stored.",
+    };
+  }
+
+  const digest = createHash("sha256").update(input.bytes).digest("hex");
+  await q(
+    `INSERT INTO media_upload_chunks (session_id, chunk_index, byte_size, digest, bytes)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (session_id, chunk_index)
+     DO UPDATE SET bytes = EXCLUDED.bytes, byte_size = EXCLUDED.byte_size,
+                   digest = EXCLUDED.digest, received_at = now()`,
+    [input.sessionId, input.index, input.bytes.length, digest, toBytes(input.bytes)],
+  );
+
+  const received = await queryOne<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM media_upload_chunks WHERE session_id = $1`,
+    [input.sessionId],
+  );
+  return { ok: true, received: Number(received?.n ?? 0) };
+}
+
+/**
+ * Assemble the parts into one stored asset.
+ *
+ * The bytes are joined inside PostgreSQL, so a 40 MB video never has to travel to
+ * the function and back to be concatenated. Everything is re-checked here: the
+ * session owner, that every part is present, that the total equals what was
+ * declared, and that the assembled bytes really are the file type claimed.
+ */
+export async function completeUpload(input: {
+  sessionId: string;
+  actorId: string;
+}): Promise<{ ok: true; asset: StoredAsset } | { ok: false; status: number; message: string }> {
+  const session = await ownedSession(input.sessionId, input.actorId);
+  if (!session) {
+    return { ok: false, status: 404, message: "That upload was not found, or it belongs to someone else." };
+  }
+  if (session.expired) {
+    return { ok: false, status: 410, message: "That upload expired. Please start it again." };
+  }
+
+  const stats = await queryOne<{ n: number; total: number }>(
+    `SELECT COUNT(*)::int AS n, COALESCE(SUM(byte_size), 0)::int AS total
+       FROM media_upload_chunks WHERE session_id = $1`,
+    [input.sessionId],
+  );
+  if (Number(stats?.n ?? 0) !== Number(session.total_chunks)) {
+    return {
+      ok: false,
+      status: 409,
+      message: `Only ${Number(stats?.n ?? 0)} of ${Number(session.total_chunks)} parts arrived. Nothing was saved.`,
+    };
+  }
+  if (Number(stats?.total ?? 0) !== Number(session.declared_size)) {
+    return {
+      ok: false,
+      status: 409,
+      message: "The parts do not add up to the file size that was declared. Nothing was saved.",
+    };
+  }
+
+  const assembled = await queryOne<{ bytes: Uint8Array | Buffer }>(
+    `SELECT string_agg(bytes, ''::bytea ORDER BY chunk_index) AS bytes
+       FROM media_upload_chunks WHERE session_id = $1`,
+    [input.sessionId],
+  );
+  if (!assembled?.bytes) {
+    return { ok: false, status: 409, message: "The parts could not be assembled. Nothing was saved." };
+  }
+  const bytes = Buffer.isBuffer(assembled.bytes) ? assembled.bytes : Buffer.from(assembled.bytes);
+
+  const check = validateUpload({ bytes, declaredKind: session.kind, filename: session.filename });
+  if (!check.ok) {
+    await abortUpload(input.sessionId, input.actorId).catch(() => undefined);
+    return { ok: false, status: 415, message: check.message };
+  }
+
+  const asset = await saveAsset({
+    bytes,
+    filename: session.filename,
+    mimeType: check.mime,
+    kind: check.kind,
+    uploadedBy: input.actorId,
+  });
+
+  await q(`DELETE FROM media_upload_sessions WHERE id = $1 AND profile_id = $2`, [
+    input.sessionId,
+    input.actorId,
+  ]);
+
+  return { ok: true, asset };
+}
+
+export async function abortUpload(sessionId: string, actorId: string): Promise<boolean> {
+  const removed = await q<{ id: string }>(
+    `DELETE FROM media_upload_sessions WHERE id = $1 AND profile_id = $2 RETURNING id`,
+    [sessionId, actorId],
+  );
+  return removed.length > 0;
 }

@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { LogoMark } from "@/components/brand/logo";
+import { CHURCH } from "@/lib/church";
 
 type AssistantLink = { label: string; href: string; note?: string };
 
@@ -189,7 +190,7 @@ export function AssistantWidget() {
             role: "assistant",
             tone: "notice",
             text:
-              "I could not reach the assistant — your connection or the service may be down. Please contact the church office on +233 53 415 5343 and a person will answer.",
+              `I could not reach the assistant — your connection or the service may be down. Please contact the church office on ${CHURCH.contact.phone} and a person will answer.`,
           },
         ]);
         setStatus("unavailable");
@@ -399,15 +400,15 @@ export function AssistantWidget() {
 
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[color:var(--t-muted)]">
               <a
-                href="https://wa.me/233534155343"
+                href={CHURCH.contact.whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-semibold text-[color:var(--t-fg-soft)] underline decoration-[color:var(--t-accent)] underline-offset-2"
               >
                 <span aria-hidden>●</span> Talk to a person on WhatsApp
               </a>
-              <a href="tel:+233534155343" className="underline underline-offset-2 hover:text-[color:var(--t-fg)]">
-                +233 53 415 5343
+              <a href={`tel:${CHURCH.contact.phoneDial}`} className="underline underline-offset-2 hover:text-[color:var(--t-fg)]">
+                {CHURCH.contact.phone}
               </a>
               <Link href="/help#assistant" className="underline underline-offset-2 hover:text-[color:var(--t-fg)]">
                 How this assistant works
@@ -433,7 +434,7 @@ function SupportBlock() {
         Talk to the church office
       </p>
       <a
-        href="https://wa.me/233534155343"
+        href={CHURCH.contact.whatsappUrl}
         target="_blank"
         rel="noopener noreferrer"
         className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-semibold text-[#06281A] transition-colors hover:bg-[#1FBE5B]"
@@ -444,14 +445,14 @@ function SupportBlock() {
         WhatsApp the office
       </a>
       <div className="mt-2.5 flex flex-col gap-1 text-[12.5px]">
-        <a href="tel:+233534155343" className="font-semibold text-[color:var(--t-fg)] underline underline-offset-2">
-          +233 53 415 5343
+        <a href={`tel:${CHURCH.contact.phoneDial}`} className="font-semibold text-[color:var(--t-fg)] underline underline-offset-2">
+          {CHURCH.contact.phone}
         </a>
         <a
-          href="mailto:overcomersembassychurch@gmail.com"
+          href={`mailto:${CHURCH.contact.email}`}
           className="break-all text-[color:var(--t-fg-soft)] underline underline-offset-2"
         >
-          overcomersembassychurch@gmail.com
+          {CHURCH.contact.email}
         </a>
         <Link href="/help#assistant" className="text-[color:var(--t-muted)] underline underline-offset-2">
           Read the written guides in the Help Centre
