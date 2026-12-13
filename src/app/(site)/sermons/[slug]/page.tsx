@@ -7,6 +7,7 @@ import { getSermonNoteBySlug, getSermons } from "@/lib/content";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { PENDING_VERIFICATION } from "@/lib/church";
+import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
 
 export const revalidate = 300;
 
@@ -25,6 +26,10 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug);
   if (!sermon) notFound();
+
+  /* The stored URL is administrator input; it is framed only if it passed the allow-list. */
+  const embed = resolveVideoEmbed(sermon.videoUrl);
+  const watchLink = embed ? null : safeExternalUrl(sermon.videoUrl);
 
   const related = (await getSermons())
     .filter((item) => item.id !== sermon.id)
@@ -74,15 +79,31 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
             </div>
           )}
 
-            {sermon.videoUrl ? (
+            {embed ? (
               <div className="aspect-video overflow-hidden rounded-[16px] bg-band">
                 <iframe
-                  src={sermon.videoUrl}
+                  src={embed.embedUrl}
                   title={sermon.title}
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
                   className="h-full w-full"
                 />
+              </div>
+            ) : watchLink ? (
+              <div className="rounded-[16px] border border-rule bg-surface p-5">
+                <p className="text-[13px] leading-relaxed text-muted">
+                  This recording is hosted on the church&apos;s own channel rather than embedded
+                  here.
+                </p>
+                <a
+                  href={watchLink}
+                  className="btn btn-primary btn-sm mt-3 inline-flex"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  Watch the recording
+                </a>
               </div>
             ) : sermon.audioUrl ? (
               <div className="rounded-[16px] border border-rule bg-surface p-5">

@@ -3,12 +3,12 @@ import { PageHero } from "@/components/site/page-hero";
 import { AwaitingConfirmation, Badge } from "@/components/ui";
 import { Blocks } from "@/components/content/blocks";
 import { getGivingChannels } from "@/lib/content";
-import { PENDING_VERIFICATION } from "@/lib/church";
+import { GIVING_ACCOUNTS, GIVING_SAFETY, PENDING_VERIFICATION } from "@/lib/church";
 
 export const metadata: Metadata = {
   title: "Giving",
   description:
-    "Giving to Overcomers Embassy Church International. Official giving channels are published once the church supplies them.",
+    "Giving to Overcomers Embassy Church International through the church's two approved MTN Mobile Money accounts.",
 };
 
 export const revalidate = 300;
@@ -60,20 +60,45 @@ export default async function GivingPage() {
             ]}
           />
 
-          <div className="mt-10">
-            {approved.length === 0 ? (
-              <div id="channels">
-                <AwaitingConfirmation
-                  subject={PENDING_VERIFICATION.giving.subject}
-                  needs={PENDING_VERIFICATION.giving.needs}
-                />
-              </div>
-            ) : (
-              <div id="channels" className="space-y-3">
+          <div className="mt-10" id="channels">
+            <h2 className="font-display text-xl text-fg">The two approved accounts</h2>
+            <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-muted">
+              Both are MTN Mobile Money accounts held by the church. Give to either; they are
+              published together so nobody has to ask which one is real.
+            </p>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              {GIVING_ACCOUNTS.map((account) => (
+                <div key={account.number} className="card p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">
+                      {account.network}
+                    </p>
+                    <Badge tone="success">Approved</Badge>
+                  </div>
+                  <p className="mt-3 font-display text-2xl tracking-wide text-fg">{account.number}</p>
+                  <p className="mt-1 text-[13px] font-semibold text-fg-soft">{account.registeredName}</p>
+                  <p className="mt-0.5 text-[12px] text-muted">Held for: {account.heldBy}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 rounded-2xl border border-[color:var(--t-accent)]/40 bg-[color:var(--t-accent)]/[0.06] p-5">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">
+                {GIVING_SAFETY.headline}
+              </p>
+              <p className="mt-2 text-[13px] leading-relaxed text-fg-soft">{GIVING_SAFETY.body}</p>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-muted">{GIVING_SAFETY.neverAsk}</p>
+              <p className="mt-2 text-[12.5px] leading-relaxed text-muted">{GIVING_SAFETY.reference}</p>
+            </div>
+
+            {approved.length > 0 && (
+              <div className="mt-8 space-y-3">
+                <h3 className="font-display text-lg text-fg">Other approved channels</h3>
                 {approved.map((channel) => (
                   <div key={channel.id} className="card p-5">
                     <div className="flex items-center justify-between gap-3">
-                      <h3 className="font-display text-lg text-fg">{channel.label}</h3>
+                      <h4 className="font-display text-base text-fg">{channel.label}</h4>
                       <Badge tone="success">Approved</Badge>
                     </div>
                     {channel.instructions && (
@@ -85,16 +110,23 @@ export default async function GivingPage() {
                 ))}
               </div>
             )}
+
+            <div className="mt-6">
+              <AwaitingConfirmation
+                subject={PENDING_VERIFICATION.giving.subject}
+                needs={PENDING_VERIFICATION.giving.needs}
+              />
+            </div>
           </div>
         </div>
 
         <aside className="space-y-5">
           <div className="card p-6">
-            <p className="eyebrow">Current status</p>
+            <p className="eyebrow">Where these came from</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              Giving is <span className="font-semibold text-fg">not yet live</span> on this
-              platform. Once the church supplies its giving channels, they will appear on this
-              page and nowhere else.
+              Both accounts were supplied by the church and are published on this page and
+              nowhere else. No card, bank or international channel is offered, because none has
+              been supplied.
             </p>
           </div>
           <div className="rounded-2xl border border-rule bg-subtle p-6">

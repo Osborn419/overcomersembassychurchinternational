@@ -22,20 +22,128 @@ export const CHURCH = {
     /** PLACEHOLDER — no biography has been supplied. Nothing is invented in its place. */
     biographyStatus: "pending_verification" as const,
   },
-  /** PLACEHOLDER — the official domain has not been supplied. */
-  website: "https://overcomersembassy.org",
-  /** PLACEHOLDER — no contact details have been supplied. */
+  /**
+   * The public site is deployed on Vercel and has no custom domain yet. Nothing
+   * here hard-codes it: pages resolve their own origin with `siteUrl()` so a
+   * future domain change needs no edit.
+   */
+  websiteStatus: "deployment_url_only" as const,
+  /** Supplied by the church. `whatsapp` and `postalAddress` are still outstanding. */
   contact: {
-    email: "",
-    phone: "",
+    email: "overcomersembassychurch@gmail.com",
+    phone: "+233 53 415 5343",
+    /** Dialable form: no spaces, so `tel:` works on every handset. */
+    phoneDial: "+233534155343",
     whatsapp: "",
     postalAddress: "",
   },
-  /** Africa/Accra is the initial reporting timezone (configurable in Settings). */
+  /** Africa/Accra is the church's timezone; all times below are local to it. */
   defaultTimezone: "Africa/Accra",
   defaultLocale: "en-GH",
   defaultCurrency: "GHS",
   country: "Ghana",
+} as const;
+
+/** Sunday-first day names, indexed to match `WeeklyService.dayOfWeek`. */
+export const DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+export type WeeklyService = {
+  /** Stable key, used for anchors and tests. */
+  key: string;
+  name: string;
+  /** 1 = Sunday ... 7 = Saturday. */
+  dayOfWeek: number;
+  /** Postgres-style `HH:MM` in the church's own timezone. */
+  start: string;
+  end: string;
+  timezone: string;
+  note: string;
+};
+
+/**
+ * The church's confirmed weekly gatherings.
+ *
+ * Supplied in full (days, start and end times, timezone), so these are published
+ * as fact rather than as an empty state. Times are strings on purpose: parsing
+ * them into `Date` objects would let a server timezone shift a confirmed hour.
+ */
+export const WEEKLY_SERVICES: readonly WeeklyService[] = [
+  {
+    key: "sunday-morning",
+    name: "Sunday Morning Service",
+    dayOfWeek: 1,
+    start: "08:20",
+    end: "10:30",
+    timezone: "Africa/Accra",
+    note: "Our main weekly gathering: worship, the Word and prayer.",
+  },
+  {
+    key: "wednesday-midweek",
+    name: "Wednesday Midweek Service",
+    dayOfWeek: 4,
+    start: "19:20",
+    end: "21:00",
+    timezone: "Africa/Accra",
+    note: "Midweek teaching and prayer in the middle of the working week.",
+  },
+] as const;
+
+export type GivingAccount = {
+  /** Mobile-money network, as the church named it. */
+  network: string;
+  /** Account number exactly as supplied. */
+  number: string;
+  /** Registered recipient name exactly as supplied — this is what donors verify. */
+  registeredName: string;
+  /** What the account belongs to, so the difference between the two is obvious. */
+  heldBy: string;
+};
+
+/**
+ * The church's two approved mobile-money accounts.
+ *
+ * Both are published together and in full. `registeredName` is not decoration:
+ * the page tells donors to check that name in their own wallet before confirming
+ * a transfer, because a wrong number with a matching name is the only mistake
+ * that cannot be undone.
+ */
+export const GIVING_ACCOUNTS: readonly GivingAccount[] = [
+  {
+    network: "MTN Mobile Money",
+    number: "0244882105",
+    registeredName: "ROBERT DARKO FRIMPONG",
+    heldBy: "Head Pastor",
+  },
+  {
+    network: "MTN Mobile Money",
+    number: "0241062862",
+    registeredName: "OVERCOMERS EMBASSY CHURCH INTERNATIONAL",
+    heldBy: "Church account",
+  },
+] as const;
+
+/** The warning shown wherever the accounts are published. */
+export const GIVING_SAFETY = {
+  headline: "Check the name before you send",
+  body:
+    "Both numbers above are MTN Mobile Money. Before approving a transfer, confirm the " +
+    "recipient name your wallet displays matches the name beside the number — " +
+    "ROBERT DARKO FRIMPONG or OVERCOMERS EMBASSY CHURCH INTERNATIONAL. If the name does not " +
+    "match, stop and call the church office on +233 53 415 5343.",
+  neverAsk:
+    "The church will never ask for your mobile-money PIN, an OTP, a card number or a " +
+    "screenshot of your wallet. Anyone who does is not acting for the church.",
+  reference:
+    "Add a reference such as your name, or the purpose (Tithe, Offering, Building, Missions), " +
+    "so the finance team can receipt it correctly.",
 } as const;
 
 export type PlaceholderNotice = {
@@ -69,8 +177,9 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
       "Verified street addresses and GPS coordinates for the headquarters and every branch.",
   },
   serviceTimes: {
-    subject: "Service schedules",
-    needs: "Confirmed service days, times and timezone for each branch.",
+    subject: "Branch-level service schedules",
+    needs:
+      "The headquarters schedule on this site is confirmed. Times for each branch are still needed.",
   },
   beliefs: {
     subject: "Vision, mission & beliefs",
@@ -85,13 +194,16 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
     needs: "Verified YouTube, Facebook, Instagram, TikTok, X and podcast links.",
   },
   giving: {
-    subject: "Giving channels",
+    subject: "Other giving methods",
     needs:
-      "Church-approved giving methods. No payment details are published until approval is recorded.",
+      "The two approved MTN Mobile Money accounts are published. Bank transfer, card and " +
+      "international giving methods have not been supplied.",
   },
   contact: {
-    subject: "Contact details",
-    needs: "Official telephone, email, WhatsApp and postal address.",
+    subject: "WhatsApp number & postal address",
+    needs:
+      "The official email and telephone are published. A WhatsApp number and a postal " +
+      "address have not been supplied.",
   },
   events: {
     subject: "Events & programmes",
@@ -152,6 +264,7 @@ export const NAVIGATION = {
         { href: "/visit", label: "Plan a Visit" },
         { href: "/branches", label: "Branches" },
         { href: "/contact", label: "Contact" },
+        { href: "/help", label: "Help & Tutorials" },
         { href: "/giving", label: "Giving" },
         { href: "/prayer", label: "Prayer Request" },
       ],
@@ -162,6 +275,7 @@ export const NAVIGATION = {
         { href: "/register", label: "Create Account" },
         { href: "/login", label: "Member Login" },
         { href: "/portal", label: "Member Portal" },
+        { href: "/help#administrators", label: "Administrator Guide" },
         { href: "/admin", label: "Administration" },
         { href: "/legal/privacy", label: "Privacy & Consent" },
       ],

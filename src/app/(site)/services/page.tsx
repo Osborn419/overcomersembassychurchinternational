@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
+import { DAY_NAMES, PENDING_VERIFICATION, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
 export const metadata: Metadata = {
   title: "Services & Schedules",
@@ -11,8 +12,6 @@ export const metadata: Metadata = {
 };
 
 export const revalidate = 300;
-
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default async function ServicesPage() {
   const branches = await getBranches();
@@ -33,6 +32,29 @@ export default async function ServicesPage() {
       />
 
       <div className="container-page py-16">
+        <section aria-labelledby="weekly-gatherings" className="rounded-2xl border border-rule bg-surface p-6 sm:p-8">
+          <p className="eyebrow">Confirmed schedule</p>
+          <h2 id="weekly-gatherings" className="mt-2 font-display text-2xl text-fg">
+            Our weekly gatherings
+          </h2>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {WEEKLY_SERVICES.map((service) => (
+              <div key={service.key} className="rounded-xl border border-rule bg-subtle p-5">
+                <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
+                  {DAY_NAMES[service.dayOfWeek - 1]}
+                </p>
+                <h3 className="mt-1 font-display text-lg text-fg">{service.name}</h3>
+                <p className="mt-2 font-display text-2xl text-gold-deep">
+                  {formatServiceRange(service.start, service.end)}
+                </p>
+                <p className="mt-1 text-[12px] text-muted">
+                  {service.timezone.replace("_", " ")} — the church's own time
+                </p>
+                <p className="mt-3 text-[12.5px] leading-relaxed text-muted">{service.note}</p>
+              </div>
+            ))}
+          </div>
+        </section>
         {pending.length > 0 && (
           <div className="mb-10">
             <AwaitingConfirmation
@@ -112,11 +134,14 @@ export default async function ServicesPage() {
         )}
 
         {rows.length === 0 && (
-          <EmptyState
-            title="No service times published yet"
-            body="The schedule will appear here as soon as the church confirms it. In the meantime, you are warmly invited to plan a visit."
-            action={<ButtonLink href="/visit">Plan your visit</ButtonLink>}
-          />
+          <p className="mt-8 text-[13px] leading-relaxed text-muted">
+            Branch-level times have not been supplied yet, so only the headquarters schedule above
+            is published.{" "}
+            <Link href="/visit" className="link-underline text-gold-deep">
+              Plan your visit
+            </Link>
+            .
+          </p>
         )}
 
         <div className="mt-14 grid gap-5 md:grid-cols-3">

@@ -12,6 +12,7 @@ import {
   sermonNotesArePreviewOnly,
 } from "@/lib/content";
 import { PENDING_VERIFICATION } from "@/lib/church";
+import { safeExternalUrl } from "@/lib/video";
 
 export const metadata: Metadata = {
   title: "Sermons & Message Notes",
@@ -62,6 +63,38 @@ export default async function SermonsPage() {
         }
       />
 
+      {/* --------------------------------------------------------- live state */}
+      {/*
+        There is no live stream today. Rather than a "Live now" player with
+        nothing behind it — or a promise that a service will be streamed when the
+        church has never given an address — the page states the position and
+        offers the office as the human channel.
+      */}
+      <section aria-labelledby="live-broadcast" className="bg-canvas pt-14">
+        <div className="container-page">
+          <div className="flex flex-col gap-4 rounded-2xl border border-rule bg-surface p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div>
+              <p className="eyebrow flex items-center gap-2 text-[color:var(--t-accent)]">
+                <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[color:var(--t-accent)]" />
+                Live broadcast
+              </p>
+              <h2 id="live-broadcast" className="mt-2 font-display text-xl text-fg">
+                No live stream is running
+              </h2>
+              <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted">
+                The church has not supplied a permanent live-stream address. When a service is
+                streamed, the link is published here and the recording joins the library below —
+                this page will never show a player that has nothing behind it. For the link to a
+                particular service, contact the church office.
+              </p>
+            </div>
+            <ButtonLink href="/contact" variant="outline" className="shrink-0">
+              Contact the office
+            </ButtonLink>
+          </div>
+        </div>
+      </section>
+
       {/* ------------------------------------------------------- recordings */}
       <section className="bg-canvas py-16 sm:py-20">
         <div className="container-page">
@@ -97,9 +130,9 @@ export default async function SermonsPage() {
                   <li key={sermon.id} className="card card-hover group overflow-hidden">
                     <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-band">
                       <div className="absolute inset-0 bg-[radial-gradient(80%_80%_at_50%_20%,var(--t-band-soft),var(--t-band))]" />
-                      {sermon.videoUrl ? (
+                      {safeExternalUrl(sermon.videoUrl) ? (
                         <a
-                          href={sermon.videoUrl}
+                          href={safeExternalUrl(sermon.videoUrl) as string}
                           className="btn btn-primary btn-sm relative"
                           target="_blank"
                           rel="noreferrer noopener"

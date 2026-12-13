@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { ContactForm } from "@/components/forms/contact-form";
 import { AwaitingConfirmation, ButtonLink } from "@/components/ui";
@@ -39,30 +40,55 @@ export default function ContactPage() {
         <aside className="space-y-5">
           <div className="card p-6">
             <h2 className="font-display text-lg text-fg">Church office</h2>
-            <ul className="mt-4 space-y-4 text-[13px]">
-              {[
-                ["Head Pastor", CHURCH.headPastor.name],
-                ["Email", CHURCH.contact.email || null],
-                ["Phone", CHURCH.contact.phone || null],
-                ["WhatsApp", CHURCH.contact.whatsapp || null],
-                ["Postal address", CHURCH.contact.postalAddress || null],
-              ].map(([label, value]) => (
-                <li key={label as string}>
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
-                    {label}
-                  </p>
-                  <p className={`mt-0.5 ${value ? "text-fg" : "text-muted"}`}>
-                    {value ?? "Not supplied"}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <dl className="mt-4 space-y-4 text-[13px]">
+              <div>
+                <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  Head Pastor
+                </dt>
+                <dd className="mt-0.5 text-fg">{CHURCH.headPastor.name}</dd>
+              </div>
+              <div>
+                <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  Email
+                </dt>
+                <dd className="mt-0.5">
+                  <a className="link-underline break-all text-fg" href={`mailto:${CHURCH.contact.email}`}>
+                    {CHURCH.contact.email}
+                  </a>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  Telephone
+                </dt>
+                <dd className="mt-0.5">
+                  <a className="link-underline text-fg" href={`tel:${CHURCH.contact.phoneDial}`}>
+                    {CHURCH.contact.phone}
+                  </a>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted">
+                  Location
+                </dt>
+                <dd className="mt-0.5 text-fg">JWPW+398, Sakumono, Greater Accra Region, Ghana</dd>
+              </div>
+            </dl>
           </div>
 
           <AwaitingConfirmation
             subject={PENDING_VERIFICATION.contact.subject}
             needs={PENDING_VERIFICATION.contact.needs}
           />
+          <p className="text-[12.5px] leading-relaxed text-muted">
+            Email and telephone above are the church&apos;s official contact details. No WhatsApp
+            number has been published. Step-by-step instructions for the site, the portal and the
+            giving page are in the{" "}
+            <Link href="/help" className="link-underline text-gold-deep">
+              Help &amp; Tutorial Centre
+            </Link>
+            .
+          </p>
 
           <div className="rounded-2xl border border-rule bg-surface p-6">
             <h2 className="font-display text-lg text-fg">Prayer</h2>
