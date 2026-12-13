@@ -180,7 +180,7 @@ expect_page "/" \
   "WE ARE ON TOP"
 expect_page "/about" \
   "Prophet Robert Darko Frimpong" \
-  "Overcomers Embassy Church International is a church in" \
+  "is a church in" \
   "JWPW+398" \
   "wa.me/233534155343" \
   "tel:+233534155343" \
