@@ -192,19 +192,24 @@ for part in "$WORK"/video-part-*; do
 done
 complete=$(api -X POST "$BASE/api/admin/media/upload/${vid}")
 vpath=$(printf '%s' "$complete" | json '.asset.url' | sed 's|^http[s]*://[^/]*||')
+
+# The range request goes first, because that is what a <video> element sends.
+# Asking for the whole file first would let the CDN cache a 200 for the URL, and
+# a cached 200 cannot be answered as a partial response.
+range=$(curl -sS --max-time 300 -o /dev/null -D "$WORK/range.headers" -w '%{http_code}' \
+  -H 'Range: bytes=0-1023' "$BASE${vpath}")
+if [ "$range" = "206" ] && grep -qi '^content-range: bytes 0-1023/' "$WORK/range.headers"; then
+  pass "the stored video serves byte ranges on a first request, so seeking works (${vpath})"
+else
+  fail "a range request answered ${range} without a Content-Range"
+fi
+
 curl -sS --max-time 300 -o "$WORK/video-back.mp4" "$BASE${vpath}"
 back_md5=$(openssl md5 -r "$WORK/video-back.mp4" | cut -d' ' -f1)
 if [ "$back_md5" = "$video_md5" ]; then
   pass "the ${video_size}-byte video survives ${n} parts intact (${video_md5})"
 else
   fail "the video came back as ${back_md5}, expected ${video_md5}"
-fi
-range=$(curl -sS --max-time 300 -o /dev/null -D "$WORK/range.headers" -w '%{http_code}' \
-  -H 'Range: bytes=0-1023' "$BASE${vpath}")
-if [ "$range" = "206" ] && grep -qi '^content-range: bytes 0-1023/' "$WORK/range.headers"; then
-  pass "the stored video serves byte ranges, so seeking works (${vpath})"
-else
-  fail "a range request answered ${range} without a Content-Range"
 fi
 echo
 
