@@ -1,0 +1,68 @@
+name: Production upload proof
+
+# Proves by hand that media larger than a Function request can be uploaded to the
+# live site. It is dispatch-only because it needs a real Super Administrator
+# session, which only the church can mint, and because it writes real media to the
+# real database — not something to run on every push.
+#
+# The session token is passed as an input, masked immediately, and never stored.
+# Revoke it (Admin → Security → sign out everywhere) once the run finishes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Deployment to test
+        required: true
+        default: https://overcomers-embassy-church.vercel.app
+      session_token:
+        description: Super Administrator session cookie value (oeci_session)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    name: Upload media larger than a request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the proof
+        uses: actions/checkout@v4
+
+      - name: Mask the session token
+        env:
+          TOKEN: ${{ inputs.session_token }}
+        run: echo "::add-mask::${TOKEN}"
+
+      - name: Ensure the tools the proof needs
+        run: |
+          if ! command -v convert >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          convert -version | head -1
+          ffmpeg -version | head -1
+
+      - name: Prove the chunked upload path
+        env:
+          BASE: ${{ inputs.base }}
+          OECI_SESSION_TOKEN: ${{ inputs.session_token }}
+        run: |
+          chmod +x scripts/production-upload-proof.sh
+          bash scripts/production-upload-proof.sh
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### Production upload proof"
+            echo
+            echo "- Deployment: \`${{ inputs.base }}\`"
+            echo "- Result: \`${{ job.status }}\`"
+            echo
+            echo "The check-by-check output is in the step log above."
+          } >> "$GITHUB_STEP_SUMMARY"
