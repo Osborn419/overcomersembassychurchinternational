@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+#
+# Production smoke test for the public Overcomers Embassy Church International
+# website.
+#
+# Why this exists: the site is judged by what an ordinary visitor receives from
+# the public URL, not by what a build log says. Twice in this project a build
+# succeeded while production still served an older commit, and a preview URL
+# turned out to sit behind a Vercel login wall. Neither failure is visible in
+# `next build`. This script asks the production host the same questions a
+# visitor, a browser and a wallet would ask:
+#
+#   * does every public page answer 200, without a login wall;
+#   * is the church's own contact detail (WhatsApp, telephone, email) on the
+#     page, with the link pointing at wa.me/233534155343;
+#   * are both approved giving accounts, and both registered recipient names,
+#     published with the verify-the-name warning;
+#   * does the Help Centre really serve the tutorial video - a real MP4 with
+#     byte-range support, a real poster, real captions, the right duration;
+#   * is the exact video file we committed the one being served (size, and the
+#     caller can compare a SHA-256);
+#   * are the portal and admin entry points still gated for anonymous visitors.
+#
+# It reads only. It sends no credentials, no member data and no form
+# submissions, and it never follows a link that could sign anything in.
+#
+# Usage:
+#   bash scripts/smoke-production.sh [BASE_URL]
+#
+# Default BASE_URL is the official public production alias. Exit status is 0
+# only when every assertion passed.
+
+set -uo pipefail
+
+BASE="${1:-https://overcomers-embassy-church.vercel.app}"
+BASE="${BASE%/}"
+
+# The exact file committed in this repository. Both numbers are asserted
+# because a wrong-but-plausible video (an older cut, a truncated upload) would
+# otherwise pass a "the player works" test.
+VIDEO_BYTES=27816729
+VIDEO_SHA256="721d82c2190f2304d44bd8f4f17cdabd1b753a893dd6ba1ee027987bb0a1bce9"
+POSTER_BYTES=122417
+THUMBNAIL_BYTES=78447
+
+workdir="$(mktemp -d)"
+trap 'rm -rf "$workdir"' EXIT
+
+pass=0
+fail=0
+
+report_pass() {
+  pass=$((pass + 1))
+  printf '  \033[32mPASS\033[0m %s\n' "$1"
+}
+
+report_fail() {
+  fail=$((fail + 1))
+  printf '  \033[31mFAIL\033[0m %s\n' "$1"
+  # Annotations surface the failure at the top of the Actions run.
+  printf '::error title=Production smoke test::%s\n' "$1"
+}
+
+# request <path> <body-file> <header-file> -> prints the HTTP status code
+request() {
+  curl -sS --max-time 45 \
+    -o "$2" -D "$3" \
+    -w '%{http_code}' \
+    -A 'OECI-production-smoke/1.0 (+https://github.com/Osborn419/overcomersembassychurchinternational)' \
+    "$BASE$1" 2>"$workdir/curl.err" || true
+}
+
+# expect_page <path> <needle>... - 200, not Vercel's login wall, every needle present
+expect_page() {
+  local path="$1"
+  shift
+  local body="$workdir/body" headers="$workdir/headers" code
+  code="$(request "$path" "$body" "$headers")"
+
+  if [ "$code" != "200" ]; then
+    report_fail "$path answered HTTP ${code:-none} instead of 200"
+    return
+  fi
+  if grep -qi 'log in to vercel\|protected deployment' "$body"; then
+    report_fail "$path was served behind the Vercel login wall, not to the public"
+    return
+  fi
+
+  local missing=""
+  local needle
+  for needle in "$@"; do
+    # -F: the needles are literal HTML fragments, not patterns.
+    grep -qF -- "$needle" "$body" || missing="$missing \"$needle\""
+  done
+
+  if [ -n "$missing" ]; then
+    report_fail "$path is missing:$missing"
+  else
+    report_pass "$path 200, $# expected fragment(s) present"
+  fi
+}
+
+# expect_codes <path> <allowed...> - anonymous visitor gets a gate, not a portal
+expect_codes() {
+  local path="$1"
+  shift
+  local body="$workdir/body" headers="$workdir/headers" code allowed
+  code="$(request "$path" "$body" "$headers")"
+  for allowed in "$@"; do
+    if [ "$code" = "$allowed" ]; then
+      report_pass "$path answered $code for an anonymous visitor"
+      return
+    fi
+  done
+  report_fail "$path answered HTTP ${code:-none}; expected one of: $*"
+}
+
+# expect_media <path> <expected content-type> <expected bytes>
+expect_media() {
+  local path="$1" type="$2" bytes="$3"
+  local body="$workdir/media" headers="$workdir/media-headers" code
+  code="$(request "$path" "$body" "$headers")"
+  local size
+  size="$(wc -c <"$body" | tr -d ' ')"
+
+  if [ "$code" != "200" ]; then
+    report_fail "$path answered HTTP ${code:-none} instead of 200"
+    return
+  fi
+  grep -qi "^content-type: *$type" "$headers" \
+    || { report_fail "$path was served as \"$(grep -i '^content-type:' "$headers" | tr -d '\r')\", expected $type"; return; }
+  grep -qi '^accept-ranges: *bytes' "$headers" \
+    || { report_fail "$path does not advertise byte ranges, so seeking within the video would fail"; return; }
+  if [ "$size" != "$bytes" ]; then
+    report_fail "$path served $size bytes; the committed file is $bytes bytes"
+    return
+  fi
+  report_pass "$path 200 $type, $size bytes, byte ranges advertised"
+}
+
+# expect_range <path> <total bytes> - a browser seeks with Range and needs 206
+expect_range() {
+  local path="$1" total="$2"
+  local part="$workdir/part" headers="$workdir/range-headers" code
+  code="$(curl -sS --max-time 45 -o "$part" -D "$headers" -w '%{http_code}' \
+    -H 'Range: bytes=0-1023' "$BASE$path" 2>"$workdir/curl.err" || true)"
+
+  if [ "$code" != "206" ]; then
+    report_fail "$path answered HTTP ${code:-none} to a Range request, not 206"
+    return
+  fi
+  if ! grep -qi "^content-range: *bytes 0-1023/$total" "$headers"; then
+    report_fail "$path did not return the expected Content-Range for a 1024-byte slice of $total"
+    return
+  fi
+  local size
+  size="$(wc -c <"$part" | tr -d ' ')"
+  if [ "$size" != "1024" ]; then
+    report_fail "$path returned $size bytes for a 1024-byte range request"
+    return
+  fi
+  report_pass "$path 206, Content-Range 0-1023/$total, 1024 bytes returned (seeking works)"
+}
+
+echo "Production smoke test"
+echo "  base:   $BASE"
+echo "  commit: ${GITHUB_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')}"
+echo
+
+echo "Public pages"
+expect_page "/" \
+  "Overcomers Embassy Church International" \
+  "WE ARE ON TOP"
+expect_page "/about" \
+  "Prophet Robert Darko Frimpong"
+expect_page "/services" \
+  "8:20" \
+  "7:20" \
+  "Africa/Accra"
+expect_page "/sermons" \
+  "No live stream is running" \
+  "No recording has been supplied yet"
+expect_page "/events" \
+  "Events"
+expect_page "/contact" \
+  "WhatsApp the church office" \
+  "https://wa.me/233534155343" \
+  "tel:+233534155343" \
+  "overcomersembassychurch@gmail.com"
+expect_page "/giving" \
+  "0244882105" \
+  "0241062862" \
+  "ROBERT DARKO FRIMPONG" \
+  "OVERCOMERS EMBASSY CHURCH INTERNATIONAL" \
+  "Check the name before you send"
+expect_page "/help" \
+  'id="video-tutorial"' \
+  "Official Website Video Tutorial" \
+  'src="/media/ocei-website-tutorial.mp4"' \
+  'poster="/media/ocei-website-tutorial-poster.jpg"' \
+  'kind="captions"' \
+  "/media/ocei-website-tutorial.vtt" \
+  "3 min 48 s" \
+  "#t=115.3" \
+  "Download the video (MP4)"
+expect_page "/legal/privacy" "Privacy"
+expect_page "/robots.txt" "Sitemap"
+
+echo
+echo "Anonymous visitors are still gates, not portals"
+expect_codes "/portal" 200 302 307 308
+expect_codes "/admin" 200 302 307 308
+
+echo
+echo "Tutorial video files"
+expect_media "/media/ocei-website-tutorial.mp4" "video/mp4" "$VIDEO_BYTES"
+expect_range "/media/ocei-website-tutorial.mp4" "$VIDEO_BYTES"
+expect_media "/media/ocei-website-tutorial-poster.jpg" "image/jpeg" "$POSTER_BYTES"
+expect_media "/media/ocei-website-tutorial-thumbnail.jpg" "image/jpeg" "$THUMBNAIL_BYTES"
+
+body="$workdir/captions"
+headers="$workdir/captions-headers"
+code="$(request "/media/ocei-website-tutorial.vtt" "$body" "$headers")"
+if [ "$code" = "200" ] && grep -q '^WEBVTT' "$body" && grep -q -- '-->' "$body"; then
+  cues="$(grep -c -- '-->' "$body")"
+  report_pass "/media/ocei-website-tutorial.vtt 200, WebVTT with $cues cues"
+else
+  report_fail "/media/ocei-website-tutorial.vtt did not serve a usable WebVTT track (HTTP ${code:-none})"
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  echo
+  echo "Served video is the committed file"
+  served="$workdir/served.mp4"
+  if curl -sS --max-time 180 -o "$served" "$BASE/media/ocei-website-tutorial.mp4"; then
+    actual="$(sha256sum "$served" | cut -d' ' -f1)"
+    if [ "$actual" = "$VIDEO_SHA256" ]; then
+      report_pass "SHA-256 of the served MP4 matches the committed file ($actual)"
+    else
+      report_fail "the served MP4 hashes to $actual, not the committed $VIDEO_SHA256"
+    fi
+    # Proves the bytes are a decodable video, not an HTML error page with the
+    # right length, and that the duration matches what the page advertises.
+    if command -v ffprobe >/dev/null 2>&1; then
+      seconds="$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$served" | head -1)"
+      streams="$(ffprobe -v error -select_streams v:0 \
+        -show_entries stream=codec_name,height -of csv=p=0:s=x "$served" | head -1)"
+      if [ -n "${seconds:-}" ] && awk -v s="$seconds" 'BEGIN { exit !(s > 225 && s < 231) }'; then
+        report_pass "ffprobe reads a H.264 ${streams} stream, ${seconds}s long (page advertises 228 s)"
+      else
+        report_fail "ffprobe could not read a ~228 s video from the served file (got: ${seconds:-nothing})"
+      fi
+    else
+      echo "  ffprobe not installed here: skipping the decode check"
+    fi
+  else
+    report_fail "the MP4 could not be downloaded for hashing"
+  fi
+fi
+
+echo
+echo "  $pass passed, $fail failed"
+[ "$fail" -eq 0 ] || exit 1

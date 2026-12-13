@@ -1,0 +1,86 @@
+name: Production smoke test
+
+# The public site is verified from the outside, over the real network, against
+# the real production alias. That is deliberate.
+#
+# In this project a green build has twice meant nothing on its own: production
+# served an older commit for days while every deployment reported READY, and
+# preview URLs sat behind a Vercel login wall, so "it works on the preview"
+# never actually meant a visitor could see it. A hosted runner is the closest
+# thing to an ordinary visitor that can run unattended: fresh IP, no cookies,
+# no Vercel session, no cache.
+#
+# What it checks, in `scripts/smoke-production.sh`:
+#   * every public page answers 200 and is not the Vercel login wall;
+#   * the church's official contact details are published, and the WhatsApp
+#     button points at wa.me/233534155343;
+#   * both approved giving accounts, both registered recipient names and the
+#     verify-the-name warning are present;
+#   * the Help Centre serves the real tutorial video: MP4 with byte ranges and
+#     the exact committed byte count, poster, thumbnail, WebVTT captions, and a
+#     SHA-256 that must equal the file in the repository;
+#   * ffprobe can decode that file and reports the advertised ~228 seconds;
+#   * the portal and admin entry points stay gated for anonymous visitors.
+#
+# It is read-only. No credentials, no member data, no form submissions.
+#
+# If this job fails, production is broken for visitors right now - treat it as
+# a page-down alert, not a lint warning.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Base URL to test (defaults to the official production alias)"
+        required: false
+        default: "https://overcomers-embassy-church.vercel.app"
+  schedule:
+    # Monday 06:00 UTC: 06:00 in Accra (GMT), before the working week.
+    - cron: "0 6 * * 1"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/smoke-production.sh"
+      - ".github/workflows/production-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Verify the public site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_URL: ${{ inputs.base_url || 'https://overcomers-embassy-church.vercel.app' }}
+
+    steps:
+      - name: Check out the smoke test
+        uses: actions/checkout@v4
+
+      - name: Ensure ffprobe is available
+        run: |
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffprobe -version | head -1
+
+      - name: Run the production smoke test
+        run: bash scripts/smoke-production.sh "$BASE_URL"
+
+      - name: Summarise
+        if: always()
+        run: |
+          {
+            echo "### Production smoke test"
+            echo
+            echo "- Base URL: \`$BASE_URL\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Result: \`${{ job.status }}\`"
+          } >>"$GITHUB_STEP_SUMMARY"
