@@ -580,6 +580,62 @@ CREATE INDEX IF NOT EXISTS owner_recovery_codes_profile_idx
   ON owner_recovery_codes (profile_id) WHERE used_at IS NULL;
 `;
 
+/**
+ * Event and programme media.
+ *
+ * Why the bytes live here rather than in a bucket
+ * -----------------------------------------------
+ * This project's only approved, already-provisioned storage is the managed
+ * PostgreSQL database it already runs on. There is no Vercel Blob token and no
+ * Supabase Storage service key in the deployment environment, and inventing a
+ * dependency on either would mean shipping an upload button that fails in
+ * production. Storing the file in the database makes uploads work with the
+ * configuration the church actually has, keeps the media inside the same backup
+ * and access-control boundary as the record it belongs to, and needs no new
+ * secret. `src/lib/media/store.ts` is the only module that reads these tables,
+ * so moving to object storage later is a one-file change.
+ *
+ * Sizes are enforced server-side before a single byte is written (see
+ * MEDIA_LIMITS); `byte_size` is stored so a future export can audit usage.
+ */
+const EVENT_MEDIA = `
+CREATE TABLE IF NOT EXISTS media_assets (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  filename      text NOT NULL,
+  mime_type     text NOT NULL,
+  kind          text NOT NULL CHECK (kind IN ('image', 'video')),
+  byte_size     integer NOT NULL CHECK (byte_size > 0),
+  checksum      text NOT NULL,
+  bytes         bytea NOT NULL,
+  uploaded_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS event_media (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id     uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  asset_id     uuid REFERENCES media_assets(id) ON DELETE CASCADE,
+  kind         text NOT NULL CHECK (kind IN ('poster', 'photo', 'video')),
+  external_url text,
+  caption      text,
+  is_primary   boolean NOT NULL DEFAULT false,
+  sort_order   integer NOT NULL DEFAULT 0,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT event_media_source CHECK (
+    (kind = 'video' AND (asset_id IS NOT NULL OR external_url IS NOT NULL))
+    OR (kind <> 'video' AND asset_id IS NOT NULL)
+  )
+);
+CREATE INDEX IF NOT EXISTS event_media_event_idx ON event_media (event_id, kind, sort_order);
+
+-- One poster and one video per event: the poster is the primary image, and two
+-- competing videos would make the public page ambiguous.
+CREATE UNIQUE INDEX IF NOT EXISTS event_media_one_poster
+  ON event_media (event_id) WHERE kind = 'poster';
+CREATE UNIQUE INDEX IF NOT EXISTS event_media_one_video
+  ON event_media (event_id) WHERE kind = 'video';
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -587,4 +643,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "005_content_integrity", sql: CONTENT_INTEGRITY },
   { name: "006_prayer_privacy", sql: PRAYER_PRIVACY },
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
+  { name: "008_event_media", sql: EVENT_MEDIA },
 ];

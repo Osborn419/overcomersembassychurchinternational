@@ -7,6 +7,7 @@ import { CongregationPhoto } from "@/components/site/gallery-grid";
 import { getPage } from "@/lib/content";
 import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
 import { PastorVisual } from "@/components/brand/pastor-visual";
+import { VisionStatement } from "@/components/site/vision-statement";
 
 export const metadata: Metadata = {
   title: "About the Church",
@@ -100,19 +101,42 @@ export default async function AboutPage() {
 
           <section id="vision" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
             <div className="flex flex-wrap items-center gap-3">
-              <SectionHeading eyebrow="Direction" title={vision?.title ?? "Vision & Mission"} />
+              <SectionHeading eyebrow="Direction" title="Vision & Mission" />
             </div>
+
+            {/*
+              * The Head Pastor's own words replace the earlier working
+              * expression. That text described a vision the church had not
+              * supplied; it is not the church's vision and it is not repeated
+              * here. His recording is the source, and the one phrase whose sense
+              * is unsettled is shown as spoken rather than tidied up.
+              */}
+            <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">
+              The vision of {CHURCH.name}, in the Head Pastor&rsquo;s own words.
+            </p>
+            <div className="mt-7">
+              <VisionStatement />
+            </div>
+
+            {vision && vision.contentStatus !== "placeholder" && (
+              <div className="mt-10">
+                <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-muted">
+                  From the church&rsquo;s published statement
+                </p>
+                <div className="mt-4">
+                  <Blocks blocks={vision.body} />
+                </div>
+              </div>
+            )}
+
             {vision && vision.contentStatus === "placeholder" && (
-              <div className="mt-5">
+              <div className="mt-8">
                 <AwaitingConfirmation
-                  subject={PENDING_VERIFICATION.beliefs.subject}
-                  needs={PENDING_VERIFICATION.beliefs.needs}
+                  subject="Final approved wording"
+                  needs="The vision aims above are quoted from his recording. A separate mission statement, and his confirmation of the third aim and of “where the empowerment will take over by the Word of Faith”, are still awaited — so they are not published as settled wording."
                 />
               </div>
             )}
-            <div className="mt-6">
-              {vision && <Blocks blocks={vision.body} />}
-            </div>
           </section>
 
           <section id="beliefs" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">

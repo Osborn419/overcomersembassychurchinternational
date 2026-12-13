@@ -5,7 +5,13 @@ import { q, queryOne } from "@/lib/db";
 import { getActor } from "@/lib/auth/session";
 import { actionErrorMessage } from "@/lib/auth/guards";
 import { recordActivity } from "@/lib/audit";
-import { type PermissionKey, requirePermission } from "@/lib/rbac";
+import { type PermissionKey, isSuperAdmin, requirePermission } from "@/lib/rbac";
+import {
+  MEDIA_LIMITS,
+  getAsset,
+  replaceEventMedia,
+  type EventMediaInput,
+} from "@/lib/media/store";
 import { canReadPrivatePrayer, normaliseVisibility } from "@/lib/prayer";
 
 export interface AdminState {
@@ -255,6 +261,86 @@ export async function saveEvent(
       return { ok: false, message: "Publish only once the date/time and venue are confirmed." };
     }
 
+    /*
+     * Media is read from the same form, so creating and editing behave alike.
+     * Only a Super Administrator may change it, and the check is repeated here
+     * rather than trusted from the disabled state of the controls: a hidden field
+     * can be re-enabled by anyone with a console.
+     */
+    const posterAssetId = String(formData.get("posterAssetId") ?? "").trim() || null;
+    const videoAssetId = String(formData.get("videoAssetId") ?? "").trim() || null;
+    const rawPhotoIds = String(formData.get("photoAssetIds") ?? "").trim();
+    const rawVideoUrl = String(formData.get("videoUrl") ?? "").trim() || null;
+
+    let photoAssetIds: string[] = [];
+    if (rawPhotoIds) {
+      try {
+        const parsed: unknown = JSON.parse(rawPhotoIds);
+        if (!Array.isArray(parsed) || parsed.some((value) => typeof value !== "string")) {
+          return { ok: false, message: "The photograph list could not be read. Please re-add them." };
+        }
+        photoAssetIds = parsed as string[];
+      } catch {
+        return { ok: false, message: "The photograph list could not be read. Please re-add them." };
+      }
+    }
+    if (photoAssetIds.length > MEDIA_LIMITS.photosPerEvent) {
+      return {
+        ok: false,
+        message: `An event can hold ${MEDIA_LIMITS.photosPerEvent} photographs.`,
+      };
+    }
+
+    let videoUrl: string | null = null;
+    if (rawVideoUrl) {
+      let parsed: URL;
+      try {
+        parsed = new URL(rawVideoUrl);
+      } catch {
+        return { ok: false, fieldErrors: { videoUrl: "Enter a full video link, starting with https://" } };
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        return { ok: false, message: "Video links must start with https:// or http://." };
+      }
+      videoUrl = parsed.toString();
+    }
+
+    const wantsMedia =
+      Boolean(posterAssetId) || Boolean(videoAssetId) || photoAssetIds.length > 0 || Boolean(videoUrl);
+    if (wantsMedia && !isSuperAdmin(actor)) {
+      return {
+        ok: false,
+        message: "Only a Super Administrator can add, replace or remove event media.",
+      };
+    }
+
+    /* Every referenced asset must exist and be the right kind. */
+    for (const [assetId, kind, label] of [
+      [posterAssetId, "image", "poster"],
+      [videoAssetId, "video", "video"],
+    ] as const) {
+      if (!assetId) continue;
+      const asset = await getAsset(assetId);
+      if (!asset) return { ok: false, message: `The ${label} file is no longer stored. Please upload it again.` };
+      if (asset.kind !== kind) {
+        return { ok: false, message: `That file cannot be used as the event ${label}.` };
+      }
+    }
+    for (const photoId of photoAssetIds) {
+      const asset = await getAsset(photoId);
+      if (!asset) return { ok: false, message: "A photograph is no longer stored. Please add it again." };
+      if (asset.kind !== "image") return { ok: false, message: "Only images can be event photographs." };
+    }
+
+    const media: EventMediaInput = {
+      posterAssetId,
+      photoAssetIds,
+      videoAssetId,
+      videoUrl: videoAssetId ? null : videoUrl,
+    };
+    const actorIsSuperAdmin = isSuperAdmin(actor);
+
+    let eventId = id;
     if (id) {
       await q(
         `UPDATE events SET title = $2, summary = $3, description = $4, category = $5, starts_at = $6,
@@ -281,11 +367,27 @@ export async function saveEvent(
           requiresRegistration, capacity, publish, publish ? "verified" : "placeholder", actor.id,
         ],
       );
+      eventId = rows[0]?.id ?? null;
       await recordActivity(actor, {
         action: "event.create",
         entityType: "event",
         entityId: rows[0]?.id,
         summary: `Created event “${title}”`,
+      });
+    }
+
+    /*
+     * Media is linked after the event exists. A non-Super-Admin save leaves the
+     * media exactly as it was rather than clearing it, so an events administrator
+     * editing the venue cannot accidentally delete the poster.
+     */
+    if (eventId && actorIsSuperAdmin) {
+      await replaceEventMedia(eventId, media);
+      await recordActivity(actor, {
+        action: "event.media",
+        entityType: "event",
+        entityId: eventId,
+        summary: `Event media updated for “${title}”`,
       });
     }
     revalidatePath("/admin/events");

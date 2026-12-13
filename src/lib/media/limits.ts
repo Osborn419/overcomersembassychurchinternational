@@ -1,0 +1,149 @@
+/**
+ * Media rules shared by the browser and the server.
+ *
+ * Nothing in this file imports a database or a Node built-in, because the admin
+ * uploader uses exactly the same limits and sniffing code as the server. That is
+ * what stops the two drifting apart: the browser refuses an oversized or
+ * mistyped file before sending it, and the server repeats the identical check on
+ * the bytes it actually received.
+ */
+export type MediaKind = "image" | "video";
+
+/** Applied identically on the client (`event-media.tsx`) and on the server. */
+export const MEDIA_LIMITS = {
+  image: { bytes: 6 * 1024 * 1024, label: "6 MB" },
+  video: { bytes: 40 * 1024 * 1024, label: "40 MB" },
+  /** A poster/flyer, plus the photographs on the event page. */
+  photosPerEvent: 12,
+} as const;
+
+export const MEDIA_ACCEPT: Record<MediaKind, string> = {
+  image: "image/jpeg,image/png,image/webp",
+  video: "video/mp4,video/webm",
+};
+
+export const EXTENSION_BY_MIME: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+};
+
+export const SUPPORTED_MIME = Object.keys(EXTENSION_BY_MIME);
+
+/**
+ * Identify a file from its own bytes.
+ *
+ * Only the four formats the site can actually display are recognised. Everything
+ * else returns `null` and is refused with a message naming the accepted formats.
+ */
+export function sniffMediaType(bytes: Uint8Array): { kind: MediaKind; mime: string } | null {
+  if (bytes.length < 12) return null;
+
+  // JPEG: SOI marker followed by any segment marker.
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { kind: "image", mime: "image/jpeg" };
+  }
+  // PNG: the 8-byte signature.
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.every((byte, index) => bytes[index] === byte)) {
+    return { kind: "image", mime: "image/png" };
+  }
+  // WebP: RIFF container with a WEBP brand.
+  const ascii = (start: number, end: number) =>
+    String.fromCharCode(...Array.from(bytes.slice(start, end)));
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") {
+    return { kind: "image", mime: "image/webp" };
+  }
+  // MP4 / M4V: ISO base media file format — size then 'ftyp'.
+  if (ascii(4, 8) === "ftyp") {
+    return { kind: "video", mime: "video/mp4" };
+  }
+  // WebM: EBML header.
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return { kind: "video", mime: "video/webm" };
+  }
+  return null;
+}
+
+export type UploadCheck =
+  | { ok: true; kind: MediaKind; mime: string; extension: string }
+  | { ok: false; message: string };
+
+/**
+ * Full server-side gate for one uploaded file: non-empty, recognised by magic
+ * bytes, matching the kind the form said it was, and within the size limit for
+ * that kind.
+ */
+export function validateUpload(input: {
+  bytes: Uint8Array;
+  declaredKind: MediaKind;
+  filename: string;
+}): UploadCheck {
+  const { bytes, declaredKind, filename } = input;
+
+  if (!filename.trim()) return { ok: false, message: "The file has no name." };
+  if (bytes.length === 0) return { ok: false, message: "That file is empty." };
+
+  const sniffed = sniffMediaType(bytes);
+  if (!sniffed) {
+    return {
+      ok: false,
+      message:
+        "That file type is not accepted. Use a JPEG, PNG or WebP image, or an MP4 or WebM video.",
+    };
+  }
+  if (sniffed.kind !== declaredKind) {
+    return {
+      ok: false,
+      message:
+        sniffed.kind === "image"
+          ? "That is an image, not a video. Choose it as a poster or photograph instead."
+          : "That is a video, not an image. Add it as the event video instead.",
+    };
+  }
+
+  const limit = MEDIA_LIMITS[sniffed.kind];
+  if (bytes.length > limit.bytes) {
+    return {
+      ok: false,
+      message: `That file is ${formatBytes(bytes.length)}. The limit for ${sniffed.kind === "image" ? "images" : "videos"} is ${limit.label}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    kind: sniffed.kind,
+    mime: sniffed.mime,
+    extension: EXTENSION_BY_MIME[sniffed.mime] ?? "bin",
+  };
+}
+
+/** The file extension used in the stored filename for a sniffed MIME type. */
+export function extensionForMime(mime: string): string {
+  return EXTENSION_BY_MIME[mime] ?? "bin";
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** A filename safe for a URL path and for a database row. */
+export function safeFilename(filename: string, extension: string): string {
+  const base = filename
+    .replace(/\.[^.]+$/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return `${base || "file"}.${extension}`;
+}
+
+/** The public URL for a stored asset. Stable: the id decides the bytes. */
+export function mediaUrl(asset: { id: string; filename: string }): string {
+  return `/media/${asset.id}/${encodeURIComponent(asset.filename)}`;
+}
+
