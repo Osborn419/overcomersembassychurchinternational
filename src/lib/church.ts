@@ -193,8 +193,11 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
       "The headquarters schedule on this site is confirmed. Times for each branch are still needed.",
   },
   beliefs: {
-    subject: "Vision, mission & beliefs",
-    needs: "Official wording of the vision, mission, core values and statement of faith.",
+    subject: "Approved vision, mission & beliefs statement",
+    needs:
+      "The three vision aims are quoted on this page exactly as the Head Pastor spoke them. " +
+      "A formal written statement of the vision and mission, the core values, and the church's " +
+      "own statement of faith have not been supplied, so none is published.",
   },
   ministries: {
     subject: "Ministries & departments",

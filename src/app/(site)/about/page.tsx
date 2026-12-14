@@ -149,9 +149,9 @@ export default async function AboutPage() {
           <section id="beliefs" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
             <SectionHeading eyebrow="Doctrine" title={beliefs?.title ?? "What We Believe"} />
             <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">
-              We hold the historic Christian faith. Where the church has not yet supplied its own
-              statement of faith, we teach from a published, public Christian document rather than
-              inventing doctrine.
+              The church has not yet supplied its own statement of faith. Rather than write one for
+              it, this section stays empty until the doctrine the church approves can be published
+              in its own words.
             </p>
             <div className="mt-6">{beliefs && <Blocks blocks={beliefs.body} />}</div>
           </section>

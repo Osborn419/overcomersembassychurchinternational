@@ -1,0 +1,76 @@
+name: Mobile layout check
+
+# A real Chromium at 390 px, because the layout decisions that matter to a phone
+# reader — a corner launcher instead of a pill across the text, 44 px footer rows,
+# no sideways scroll — cannot be judged from an HTML string.
+#
+# Runs on every pull request that touches the interface, and by hand.
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/check-mobile-layout.mjs"
+      - "package.json"
+      - ".github/workflows/ui-layout.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    name: 390 px layout and touch targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare a local database
+        run: npm run db:migrate
+
+      - name: Install the browser
+        run: |
+          npm install --no-save puppeteer
+          npx puppeteer browsers install chrome
+
+      - name: Start the site
+        run: |
+          npm run dev > /tmp/dev.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+              echo "server is up after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the dev server did not start"
+          tail -40 /tmp/dev.log
+          exit 1
+
+      - name: Check the phone layout
+        env:
+          BASE: http://127.0.0.1:3000
+          SHOT_DIR: artifacts/layout
+        run: node scripts/check-mobile-layout.mjs
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-screenshots
+          path: artifacts/layout
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show the server log on failure
+        if: failure()
+        run: tail -60 /tmp/dev.log || true

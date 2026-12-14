@@ -8,7 +8,10 @@ export function SiteFooter() {
   return (
     <footer className="relative overflow-hidden border-t border-rule bg-subtle text-fg">
       <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gold/[0.07] blur-3xl" />
-      <div className="container-page relative py-16">
+      {/* The phone's assistant launcher floats over the bottom-right corner. The
+          extra padding below the small breakpoint ends the footer's text above it,
+          so nothing is ever read through a button. */}
+      <div className="container-page relative py-16 pb-24 sm:pb-16">
         <div className="grid gap-12 lg:grid-cols-[1.3fr_2.7fr]">
           <div>
             <div className="flex items-center gap-3">
@@ -25,7 +28,15 @@ export function SiteFooter() {
               Word, raising disciples and celebrating every victory in Christ.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <WhatsAppButton size="sm" showNumber={false} label="WhatsApp the office" />
+              {/* The pill is 35 px at its natural size. On a phone it takes the same
+                  44 px row as the footer links; above the small breakpoint it keeps
+                  the exact height it always had. */}
+              <WhatsAppButton
+                size="sm"
+                showNumber={false}
+                label="WhatsApp the office"
+                className="min-h-11 sm:min-h-0"
+              />
             </div>
             <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
               <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline hover:text-fg">
@@ -50,12 +61,16 @@ export function SiteFooter() {
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
                   {group.heading}
                 </h3>
-                <ul className="mt-4 space-y-2.5">
+                {/* On a phone each link is a full 44 px row, which is what a thumb
+                    needs; the spacing comes from the row itself so the columns do
+                    not drift apart. From the small breakpoint up the compact text
+                    rhythm is restored exactly as it was. */}
+                <ul className="mt-4 space-y-0 sm:space-y-2.5">
                   {group.links.map((link) => (
                     <li key={link.href}>
                       <Link
                         href={link.href}
-                        className="text-[13px] text-muted transition-colors hover:text-fg"
+                        className="flex min-h-11 w-fit items-center text-[13px] text-muted transition-colors hover:text-fg sm:min-h-0"
                       >
                         {link.label}
                       </Link>
@@ -73,13 +88,13 @@ export function SiteFooter() {
               &copy; {year} {CHURCH.name}. All rights reserved.
             </p>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <Link href="/legal/privacy" className="hover:text-fg">
+              <Link href="/legal/privacy" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Privacy &amp; consent
               </Link>
-              <Link href="/legal/terms" className="hover:text-fg">
+              <Link href="/legal/terms" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Terms of use
               </Link>
-              <Link href="/contact" className="hover:text-fg">
+              <Link href="/contact" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Contact
               </Link>
               <span className="text-muted">
