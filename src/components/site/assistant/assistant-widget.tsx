@@ -54,6 +54,10 @@ export function AssistantWidget() {
   const [starters, setStarters] = useState<string[]>(FALLBACK_STARTERS);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  /* The launcher steps aside while the page is moving, then comes back when the
+     reading stops — which is when it is useful. Without this, a fixed button on a
+     phone sits permanently on top of a line of text. */
+  const [pageMoving, setPageMoving] = useState(false);
 
   const panelId = useId();
   const titleId = useId();
@@ -62,6 +66,20 @@ export function AssistantWidget() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const openPanel = useCallback(() => setOpen(true), []);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      setPageMoving(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setPageMoving(false), 650);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   // Load the feature status once, so the panel can be honest before the visitor
   // types: configured, or not.
@@ -213,12 +231,17 @@ export function AssistantWidget() {
         aria-controls={panelId}
         aria-label={open ? "Close the OECI AI Church Assistant" : "Open the OECI AI Church Assistant"}
         className={[
-          "fixed bottom-5 right-4 z-40 flex items-center gap-2 rounded-full px-4 py-3 text-[13px] font-semibold",
-          "sm:bottom-6 sm:right-6 sm:px-5",
+          /* A 48 px circle on a phone — the smallest thing that still covers only a
+             corner — and the labelled pill from the small breakpoint up. */
+          "fixed right-4 z-40 flex items-center justify-center rounded-full text-[13px] font-semibold",
+          "bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] h-12 w-12",
+          "sm:bottom-6 sm:right-6 sm:h-auto sm:w-auto sm:gap-2 sm:px-5 sm:py-3",
           "bg-[color:var(--color-gold)] text-[color:var(--color-ink)]",
           "shadow-[0_14px_36px_-14px_rgba(9,16,32,0.65)] ring-1 ring-black/10",
-          "transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[color:var(--t-accent)]",
+          "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none",
+          "hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[color:var(--t-accent)]",
           open ? "opacity-0 pointer-events-none" : "opacity-100",
+          !open && pageMoving ? "max-sm:pointer-events-none max-sm:translate-y-3 max-sm:opacity-0" : "",
         ].join(" ")}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden focusable="false">
@@ -231,7 +254,6 @@ export function AssistantWidget() {
           <circle cx="16" cy="9.6" r="1.15" fill="var(--color-gold)" />
         </svg>
         <span className="hidden sm:inline">Ask the Church Assistant</span>
-        <span className="sm:hidden">Ask</span>
       </button>
 
       {/* Panel */}

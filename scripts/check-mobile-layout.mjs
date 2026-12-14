@@ -1,0 +1,180 @@
+/**
+ * A real browser, a real phone width, and the two things a thumb cares about.
+ *
+ * The site is read on a phone far more than on a desk. This check holds the two
+ * decisions made after the December review to their promise:
+ *
+ *   1. the assistant launcher is a small corner control on a phone — not a pill
+ *      lying across a line of text — and it steps aside while the page moves;
+ *   2. every footer link is a full 44 px row on a phone, while the desktop footer
+ *      keeps its compact rhythm.
+ *
+ * It also fails on a horizontal scrollbar or a broken photograph, which are the
+ * two layout faults a reader notices first.
+ *
+ * Run against a server that is already listening:
+ *     BASE=http://127.0.0.1:3000 node scripts/check-mobile-layout.mjs
+ * Needs `puppeteer` (CI installs it with --no-save; it is not a runtime dependency).
+ */
+import puppeteer from "puppeteer";
+
+const BASE = process.env.BASE || "http://127.0.0.1:3000";
+const PAGES = ["/", "/about", "/events", "/giving", "/contact", "/services", "/help"];
+const failures = [];
+
+const pass = (message) => {
+  console.log(`PASS ${message}`);
+  console.log(`::notice::PASS ${message}`);
+};
+const fail = (message) => {
+  console.log(`FAIL ${message}`);
+  console.log(`::error::${message}`);
+  failures.push(message);
+};
+
+const browser = await puppeteer.launch({
+  headless: true,
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+
+try {
+  const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(120000);
+  const consoleErrors = [];
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    // Development-only hydration chatter is not a layout fault.
+    if (/hydrat/i.test(text)) return;
+    consoleErrors.push(text.slice(0, 160));
+  });
+
+  /* ------------------------------------------------------------ phone width */
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+
+  for (const path of PAGES) {
+    const response = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
+    const metrics = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      brokenImages: [...document.images].filter((image) => image.currentSrc && image.naturalWidth === 0).length,
+    }));
+    if (!response || response.status() !== 200) {
+      fail(`${path} answered ${response ? response.status() : "nothing"} at 390 px`);
+      continue;
+    }
+    if (metrics.overflow) fail(`${path} scrolls sideways at 390 px`);
+    if (metrics.brokenImages > 0) fail(`${path} shows ${metrics.brokenImages} broken image(s) at 390 px`);
+    if (!metrics.overflow && metrics.brokenImages === 0) pass(`${path} fits 390 px with every image loaded`);
+  }
+
+  /* --------------------------------------------------------- footer targets */
+  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  const footer = await page.evaluate(() => {
+    const links = [...document.querySelectorAll("footer a")].filter((link) => !link.closest("p"));
+    const heights = links.map((link) => Math.round(link.getBoundingClientRect().height));
+    return { count: links.length, smallest: heights.length ? Math.min(...heights) : 0, heights };
+  });
+  if (footer.count === 0) {
+    fail("no footer links found — the footer changed shape and this check is blind");
+  } else if (footer.smallest < 44) {
+    fail(`smallest footer link is ${footer.smallest} px tall at 390 px; 44 px is the target`);
+  } else {
+    pass(`all ${footer.count} footer links are at least 44 px tall at 390 px (smallest ${footer.smallest} px)`);
+  }
+
+  /* ------------------------------------------------------------- launcher */
+  const launcher = async () =>
+    page.evaluate(() => {
+      const button = [...document.querySelectorAll("button")].find((candidate) =>
+        /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+      );
+      if (!button) return null;
+      const rect = button.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      return {
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        opacity: Number(style.opacity),
+        pointerEvents: style.pointerEvents,
+        visibleText: (button.textContent || "").trim(),
+      };
+    });
+
+  const atRest = await launcher();
+  if (!atRest) {
+    fail("the assistant launcher is missing at 390 px");
+  } else {
+    if (atRest.width < 44 || atRest.height < 44) {
+      fail(`the launcher is ${atRest.width}×${atRest.height} px at 390 px; a thumb needs 44×44`);
+    } else if (atRest.width > 56 || atRest.height > 56) {
+      fail(`the launcher is ${atRest.width}×${atRest.height} px at 390 px; a phone control should stay small`);
+    } else {
+      pass(`the launcher is ${atRest.width}×${atRest.height} px at 390 px`);
+    }
+    if (atRest.visibleText !== "") {
+      fail(`the launcher still shows "${atRest.visibleText}" as text at 390 px; it should be icon-only there`);
+    } else {
+      pass("the launcher is icon-only at 390 px and carries its label for screen readers");
+    }
+
+    await page.evaluate(() => window.scrollTo({ top: 600, behavior: "instant" }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const moving = await launcher();
+    if (!moving || (moving.opacity > 0.2 && moving.pointerEvents !== "none")) {
+      fail("the launcher stays in front of the page while it is scrolling at 390 px");
+    } else {
+      pass("the launcher steps aside while the page is scrolling at 390 px");
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const settled = await launcher();
+    if (!settled || settled.opacity < 0.8) {
+      fail("the launcher did not come back after scrolling stopped");
+    } else {
+      pass("the launcher returns once the reading stops");
+    }
+  }
+
+  /* ---------------------------------------------------- desktop unchanged */
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  const desktop = await page.evaluate(() => {
+    const links = [...document.querySelectorAll("footer a")].filter((link) => !link.closest("p"));
+    const heights = links.map((link) => Math.round(link.getBoundingClientRect().height));
+    const button = [...document.querySelectorAll("button")].find((candidate) =>
+      /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+    );
+    const rect = button ? button.getBoundingClientRect() : null;
+    return {
+      smallestLink: heights.length ? Math.min(...heights) : 0,
+      launcherWidth: rect ? Math.round(rect.width) : 0,
+      launcherText: button ? (button.textContent || "").trim() : "",
+      launcherOpacity: button ? Number(getComputedStyle(button).opacity) : 0,
+    };
+  });
+  if (desktop.smallestLink > 30) {
+    fail(`desktop footer links are ${desktop.smallestLink} px tall; the compact footer was changed`);
+  } else {
+    pass(`the desktop footer keeps its compact ${desktop.smallestLink} px rhythm`);
+  }
+  if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
+    fail("the desktop launcher lost its label");
+  } else {
+    pass("the desktop launcher keeps its label");
+  }
+
+  /* ------------------------------------------------------------- console */
+  if (consoleErrors.length) {
+    fail(`the browser reported ${consoleErrors.length} console error(s): ${consoleErrors[0]}`);
+  } else {
+    pass("no console errors on any checked page");
+  }
+} finally {
+  await browser.close();
+}
+
+if (failures.length) {
+  console.log(`\n${failures.length} layout check(s) failed`);
+  process.exit(1);
+}
+console.log("\nall mobile layout checks passed");

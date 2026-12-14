@@ -50,12 +50,16 @@ export function SiteFooter() {
                 <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
                   {group.heading}
                 </h3>
-                <ul className="mt-4 space-y-2.5">
+                {/* On a phone each link is a full 44 px row, which is what a thumb
+                    needs; the spacing comes from the row itself so the columns do
+                    not drift apart. From the small breakpoint up the compact text
+                    rhythm is restored exactly as it was. */}
+                <ul className="mt-4 space-y-0 sm:space-y-2.5">
                   {group.links.map((link) => (
                     <li key={link.href}>
                       <Link
                         href={link.href}
-                        className="text-[13px] text-muted transition-colors hover:text-fg"
+                        className="flex min-h-11 w-fit items-center text-[13px] text-muted transition-colors hover:text-fg sm:min-h-0"
                       >
                         {link.label}
                       </Link>
@@ -73,13 +77,13 @@ export function SiteFooter() {
               &copy; {year} {CHURCH.name}. All rights reserved.
             </p>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <Link href="/legal/privacy" className="hover:text-fg">
+              <Link href="/legal/privacy" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Privacy &amp; consent
               </Link>
-              <Link href="/legal/terms" className="hover:text-fg">
+              <Link href="/legal/terms" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Terms of use
               </Link>
-              <Link href="/contact" className="hover:text-fg">
+              <Link href="/contact" className="flex min-h-11 items-center hover:text-fg sm:inline sm:min-h-0">
                 Contact
               </Link>
               <span className="text-muted">
