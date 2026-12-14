@@ -8,7 +8,10 @@ export function SiteFooter() {
   return (
     <footer className="relative overflow-hidden border-t border-rule bg-subtle text-fg">
       <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gold/[0.07] blur-3xl" />
-      <div className="container-page relative py-16">
+      {/* The phone's assistant launcher floats over the bottom-right corner. The
+          extra padding below the small breakpoint ends the footer's text above it,
+          so nothing is ever read through a button. */}
+      <div className="container-page relative py-16 pb-24 sm:pb-16">
         <div className="grid gap-12 lg:grid-cols-[1.3fr_2.7fr]">
           <div>
             <div className="flex items-center gap-3">

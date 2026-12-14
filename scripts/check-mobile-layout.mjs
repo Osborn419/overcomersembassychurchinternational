@@ -166,6 +166,39 @@ try {
     }
   }
 
+  /* --------------------------------------- nothing readable under the corner */
+  // The original fault was a button lying across a line of text. Whatever else
+  // moves, the foot of every page must end above the corner control.
+  for (const path of PAGES) {
+    await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const covered = await page.evaluate(() => {
+      const button = [...document.querySelectorAll("button")].find((candidate) =>
+        /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+      );
+      if (!button) return ["(launcher missing)"];
+      const box = button.getBoundingClientRect();
+      const hits = [];
+      for (const element of document.querySelectorAll("footer p, footer li, footer span, footer h3")) {
+        if (button.contains(element) || element === button) continue;
+        const text = (element.textContent || "").trim();
+        if (!text) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const overlaps =
+          rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
+        if (overlaps) hits.push(text.slice(0, 40));
+      }
+      return hits;
+    });
+    if (covered.length) {
+      fail(`${path} still has "${covered[0]}" underneath the launcher at the foot of the page`);
+    } else {
+      pass(`${path} ends its text above the launcher at 390 px`);
+    }
+  }
+
   /* ---------------------------------------------------- desktop unchanged */
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
