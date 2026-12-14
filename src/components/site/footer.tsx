@@ -25,7 +25,15 @@ export function SiteFooter() {
               Word, raising disciples and celebrating every victory in Christ.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <WhatsAppButton size="sm" showNumber={false} label="WhatsApp the office" />
+              {/* The pill is 35 px at its natural size. On a phone it takes the same
+                  44 px row as the footer links; above the small breakpoint it keeps
+                  the exact height it always had. */}
+              <WhatsAppButton
+                size="sm"
+                showNumber={false}
+                label="WhatsApp the office"
+                className="min-h-11 sm:min-h-0"
+              />
             </div>
             <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
               <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline hover:text-fg">

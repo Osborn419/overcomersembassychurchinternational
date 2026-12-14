@@ -70,21 +70,39 @@ try {
   /* --------------------------------------------------------- footer targets */
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
   const footer = await page.evaluate(() => {
+    // Links set inside a sentence are exempt: a 44 px row would break the line.
     const links = [...document.querySelectorAll("footer a")].filter((link) => !link.closest("p"));
-    const heights = links.map((link) => Math.round(link.getBoundingClientRect().height));
-    return { count: links.length, smallest: heights.length ? Math.min(...heights) : 0, heights };
+    const measured = links.map((link) => ({
+      label: (link.getAttribute("aria-label") || link.textContent || "").trim().slice(0, 40),
+      height: Math.round(link.getBoundingClientRect().height),
+    }));
+    const shortest = measured.reduce((worst, link) => (link.height < worst.height ? link : worst), measured[0]);
+    return { count: measured.length, shortest: shortest ?? null };
   });
   if (footer.count === 0) {
     fail("no footer links found — the footer changed shape and this check is blind");
-  } else if (footer.smallest < 44) {
-    fail(`smallest footer link is ${footer.smallest} px tall at 390 px; 44 px is the target`);
+  } else if (!footer.shortest || footer.shortest.height < 44) {
+    fail(
+      `footer link "${footer.shortest?.label}" is ${footer.shortest?.height} px tall at 390 px; 44 px is the target`,
+    );
   } else {
-    pass(`all ${footer.count} footer links are at least 44 px tall at 390 px (smallest ${footer.smallest} px)`);
+    pass(`all ${footer.count} footer links are at least 44 px tall at 390 px (smallest ${footer.shortest.height} px)`);
   }
 
   /* ------------------------------------------------------------- launcher */
   const launcher = async () =>
     page.evaluate(() => {
+      const paintedText = (element) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let text = "";
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          if (range.getClientRects().length > 0) text += node.textContent;
+        }
+        return text.trim();
+      };
       const button = [...document.querySelectorAll("button")].find((candidate) =>
         /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
       );
@@ -96,7 +114,9 @@ try {
         height: Math.round(rect.height),
         opacity: Number(style.opacity),
         pointerEvents: style.pointerEvents,
-        visibleText: (button.textContent || "").trim(),
+        // Only text that is actually painted: the full label is in the markup for
+        // screen readers and hidden with `sm:inline`, which is the point.
+        visibleText: paintedText(button),
       };
     });
 
@@ -139,8 +159,12 @@ try {
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
   const desktop = await page.evaluate(() => {
-    const links = [...document.querySelectorAll("footer a")].filter((link) => !link.closest("p"));
+    const links = [...document.querySelectorAll("footer a")].filter(
+      (link) => !link.closest("p") && !link.matches("[data-whatsapp-link]"),
+    );
     const heights = links.map((link) => Math.round(link.getBoundingClientRect().height));
+    const whatsapp = document.querySelector("footer [data-whatsapp-link]");
+    const whatsappHeight = whatsapp ? Math.round(whatsapp.getBoundingClientRect().height) : 0;
     const button = [...document.querySelectorAll("button")].find((candidate) =>
       /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
     );
@@ -150,12 +174,18 @@ try {
       launcherWidth: rect ? Math.round(rect.width) : 0,
       launcherText: button ? (button.textContent || "").trim() : "",
       launcherOpacity: button ? Number(getComputedStyle(button).opacity) : 0,
+      whatsappHeight,
     };
   });
   if (desktop.smallestLink > 30) {
     fail(`desktop footer links are ${desktop.smallestLink} px tall; the compact footer was changed`);
   } else {
     pass(`the desktop footer keeps its compact ${desktop.smallestLink} px rhythm`);
+  }
+  if (desktop.whatsappHeight > 40) {
+    fail(`the desktop WhatsApp pill grew to ${desktop.whatsappHeight} px; it should stay at its compact height`);
+  } else {
+    pass(`the desktop WhatsApp pill keeps its ${desktop.whatsappHeight} px height`);
   }
   if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
     fail("the desktop launcher lost its label");
