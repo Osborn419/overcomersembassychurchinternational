@@ -16,9 +16,11 @@
  *     BASE=http://127.0.0.1:3000 node scripts/check-mobile-layout.mjs
  * Needs `puppeteer` (CI installs it with --no-save; it is not a runtime dependency).
  */
+import { mkdir } from "node:fs/promises";
 import puppeteer from "puppeteer";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
+const SHOT_DIR = process.env.SHOT_DIR || "";
 const PAGES = ["/", "/about", "/events", "/giving", "/contact", "/services", "/help"];
 const failures = [];
 
@@ -30,6 +32,15 @@ const fail = (message) => {
   console.log(`FAIL ${message}`);
   console.log(`::error::${message}`);
   failures.push(message);
+};
+
+// A picture of the two things this check is about, for a human to look at.
+const shoot = async (page, name, element) => {
+  if (!SHOT_DIR) return;
+  await mkdir(SHOT_DIR, { recursive: true });
+  const target = element ? await page.$(element) : page;
+  await target.screenshot({ path: `${SHOT_DIR}/${name}.png` });
+  console.log(`::notice::wrote ${SHOT_DIR}/${name}.png`);
 };
 
 const browser = await puppeteer.launch({
@@ -187,6 +198,8 @@ try {
   } else {
     pass(`the desktop WhatsApp pill keeps its ${desktop.whatsappHeight} px height`);
   }
+  await shoot(page, "1440-home");
+  await shoot(page, "1440-footer", "footer");
   if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
     fail("the desktop launcher lost its label");
   } else {

@@ -170,6 +170,9 @@ what stops an unconfirmed programme being announced as final.
 * Capacity counts guests, so a member bringing three guests uses four seats.
 * Unpublished or unconfirmed events appear to the public as "awaiting confirmation" rather
   than as real diary entries.
+* **Posters, photographs and video** have their own step-by-step guide:
+  [`PUBLISHING-AN-EVENT.md`](PUBLISHING-AN-EVENT.md). It covers file limits, what the
+  congregation sees, and what to do when an upload is refused.
 
 ---
 

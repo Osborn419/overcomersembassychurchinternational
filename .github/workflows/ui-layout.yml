@@ -59,7 +59,17 @@ jobs:
       - name: Check the phone layout
         env:
           BASE: http://127.0.0.1:3000
+          SHOT_DIR: artifacts/layout
         run: node scripts/check-mobile-layout.mjs
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-screenshots
+          path: artifacts/layout
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Show the server log on failure
         if: failure()
