@@ -215,8 +215,8 @@ so ordinary contact messages cannot become a weaker path to private pastoral dat
 | `npm test` | **387 tests, 387 pass, 0 fail** (343 before this branch; 44 added) |
 | `npx tsc --noEmit` | clean |
 | `npm run build` | succeeds; `/admin/messages` and `/admin/messages/[id]` present as dynamic routes |
-| Migration re-run | passes (existing `migrate.test.ts`, updated for 40 tables) |
-| CI inbox job (run `50857949208`) | **PASS** — synthetic message saved with reference `A77FA48DEEF2`, listed in the inbox, inbox fits 390 px with no sideways scroll, page states email is not configured, message opens at its own address, delivery panel reports **Pending**; **0 console errors, 0 page errors, 0 failed requests**; six screenshots uploaded as the `inbox-screenshots` artifact (2.5 MB) |
+| Migration re-run | passes (`migrate.test.ts`, updated for 41 tables); the second pass over a populated schema is clean |
+| CI inbox job (run `50865517033`) | **PASS** — synthetic message saved with reference `8265C4BC5EF16F5C5409`, listed in the inbox, inbox fits 390 px with no sideways scroll, page states email is not configured, message opens at its own address, delivery panel reports **Pending**; **0 console errors, 0 page errors, 0 failed requests**; six screenshots uploaded as the `inbox-screenshots` artifact (2.5 MB) |
 
 Coverage of the required list, in `src/lib/messages/store.test.ts`:
 
@@ -236,7 +236,23 @@ Coverage of the required list, in `src/lib/messages/store.test.ts`:
 * notification text contents, and that it carries no secret;
 * permission matrix;
 * preservation of an old-shape row across read → in progress → responded → archived;
-* idempotent migration with backfill that leaves content untouched.
+* idempotent migration with backfill that leaves content untouched;
+* an 80-bit reference, with 8-, 12- and 20-character forms accepted and nothing else;
+* a blocked timeline write: the message is saved, the failure is recorded as `timeline`, and the
+  notification is still queued;
+* a blocked queue write: the failure is recorded as `queue`, distinctly, and the timeline was
+  written;
+* an activity-log failure recorded with the error's class and code only, asserted against a hostile
+  error whose message quotes the sender's name, email and wording;
+* reviewing a failure sets `resolved_at`, clears the warning, keeps the row, and cannot be done
+  twice;
+* a failure that cannot itself be recorded: the message is still saved, nothing throws, and the one
+  log line carries the reference and the kind but no personal data.
+
+`src/lib/messages/failure-visibility.test.ts` is a second **static guardrail**: it checks that the
+inbox reads the failure table, names the kind, links to the message, offers the review control, and
+that the submission action's log line interpolates the reference and the failing writes but none of
+the sender's details.
 
 `src/lib/messages/layout.test.ts` is a **static guardrail**, not visual proof: it asserts the
 screens reflow (no `<table>`, no fixed width wider than a phone, responsive grid classes on inbox,
@@ -245,9 +261,9 @@ detail and form). Visual verification is listed as outstanding below.
 ## 7. Rendered evidence
 
 **Screenshots, from a real browser, in CI.** `inbox-screenshots` (workflow
-`.github/workflows/inbox-screenshots.yml`, run `50857949208`) does the whole journey in Chromium:
+`.github/workflows/inbox-screenshots.yml`, run `50865517033`) does the whole journey in Chromium:
 it submits a synthetic message through the public form — the reference shown to the visitor was
-`A77FA48DEEF2`, twelve characters — signs in as a seeded content administrator, and captures:
+`8265C4BC5EF16F5C5409`, twenty characters — signs in as a seeded content administrator, and captures:
 
 * `01-contact-form-390.png` — the public form on a phone;
 * `02-contact-confirmation-390.png` — the honest confirmation with its reference;
