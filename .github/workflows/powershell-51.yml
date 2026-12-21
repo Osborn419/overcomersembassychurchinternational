@@ -210,3 +210,32 @@ jobs:
           # assertion above passed. That was the real cause of the earlier
           # "Process completed with exit code 1" failures.
           exit 0
+
+  # Behavioural proof of the migration runner's contract, executed on the real
+  # Windows PowerShell 5.1 interpreter. Every npm and node call inside the runner
+  # is replaced by a shim on the child's PATH, so no package script runs, no
+  # database is contacted and no credential exists anywhere in the job.
+  migrate-runner-tests:
+    name: migrate-supabase.ps1 regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the isolated regression suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Interpreter: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+              throw 'This job must run Windows PowerShell 5.1.'
+          }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\migrate-supabase.tests.ps1
+          $code = $LASTEXITCODE
+
+          Write-Host ''
+          Write-Host "Regression suite exit code: $code"
+          if ($code -ne 0) { throw "migrate-supabase.ps1 regression suite failed with exit $code" }
+          Write-Host 'Every exit-code and environment-restoration test passed.'
+          exit 0

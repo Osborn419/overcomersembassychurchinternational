@@ -1,4 +1,4 @@
-<#
+﻿<#
     Regression tests for scripts/migrate-supabase.ps1.
 
     Target platform: Windows PowerShell 5.1 (the shell the production runbook
@@ -24,6 +24,8 @@
 
     The script is never pointed at a database: the identity check and both
     preflights are shims that only return the exit code a case asks for.
+    Each run passes -PasswordFromStandardInput, the runner's documented
+    test-only hook, so the password arrives on a pipe instead of a console.
 
     Exit codes and stdout/stderr are asserted from the real process. Environment
     restoration is asserted from the runner's own post-cleanup comparison, which
@@ -139,7 +141,7 @@ function Invoke-Runner {
 
     $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' +
                (Join-Path $Root 'scripts\migrate-supabase.ps1') + '" -CaPath "' +
-               (Join-Path $Root 'ca\test-ca.crt') + '"'
+               (Join-Path $Root 'ca\test-ca.crt') + '"' + ' -PasswordFromStandardInput'
     if ($ExtraArguments.Count -gt 0) { $argLine = $argLine + ' ' + ($ExtraArguments -join ' ') }
 
     $si = New-Object System.Diagnostics.ProcessStartInfo
