@@ -44,12 +44,13 @@ const pass = (message) => {
  * three escapes below are the documented ones.
  */
 const annotate = (level, message) => {
-  const escaped = String(message)
-    .slice(0, 4000)
-    .replace(/%/g, "%25")
-    .replace(/\r/g, "%0D")
-    .replace(/\n/g, "%0A");
-  console.log(`::${level}::${escaped}`);
+  /*
+   * One line, one annotation. Workflow commands are line-based, and a message
+   * carrying newlines (React's hydration warning does) is otherwise dropped
+   * silently — which is how a real failure went unreported for several runs.
+   */
+  const single = String(message).replace(/\s+/g, " ").trim().slice(0, 900);
+  console.log(`::${level} title=Inbox screenshots::${single}`);
 };
 
 const fail = (message) => {
