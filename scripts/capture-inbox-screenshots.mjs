@@ -174,10 +174,18 @@ try {
       const portal = document.querySelector("nextjs-portal");
       const root = portal && portal.shadowRoot;
       if (!root) return "";
-      // Stylesheets in the shadow root dominate textContent; strip them first.
-      const clone = root.cloneNode(true);
-      clone.querySelectorAll("style,script").forEach((node) => node.remove());
-      return (clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 2000);
+      /*
+       * Stylesheets in the shadow root dominate textContent, and a ShadowRoot
+       * cannot be cloned, so the text nodes are walked and the styles skipped.
+       */
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let text = "";
+      while (walker.nextNode()) {
+        const parent = walker.currentNode.parentElement;
+        if (parent && (parent.tagName === "STYLE" || parent.tagName === "SCRIPT")) continue;
+        text += `${walker.currentNode.nodeValue} `;
+      }
+      return text.replace(/\s+/g, " ").trim().slice(0, 2000);
     });
 
   /* ------------------------------------------- 1. a visitor sends a message */
