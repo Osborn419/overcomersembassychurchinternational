@@ -374,6 +374,14 @@ else {
     Write-Host ('Sandboxes kept: ' + ($script:roots -join '; '))
 }
 
+# Surface the observed values as annotations: the job log is not always readable,
+# but annotations are, and they are the evidence for the exit codes.
+$exitLine = ($script:results | Where-Object { $_.Test -match 'exit code' } | ForEach-Object { $_.Test.Split(' ')[0] + '=' + ($_.Detail -replace 'exit ', '') }) -join ', '
+Write-Host ('::notice title=observed exit codes::{0}' -f $exitLine)
+$envLine = ($script:results | Where-Object { $_.Test -match '^[78]' } | ForEach-Object { $_.Test.Split(' ')[0] + '=' + $_.Result }) -join ', '
+Write-Host ('::notice title=environment restoration::{0}' -f $envLine)
+Write-Host ('::notice title=assertions::{0} run, {1} failed' -f $script:results.Count, $script:failures)
+
 if ($script:failures -gt 0) {
     Write-Host ("RESULT: {0} test(s) failed" -f $script:failures) -ForegroundColor Red
     exit 1
