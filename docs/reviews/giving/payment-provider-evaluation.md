@@ -8,13 +8,13 @@ best known.
 Requirement: **GIV1**. Decisions: **X12** (provider), **X13** (merchant account and
 settlement destination).
 
-**Recorded direction, 3 December 2026:** Paystack is the **preferred first candidate**,
-subject to written confirmation of church eligibility, fees, settlement, refunds and
-disputes. General Giving is the only category at launch (X14), Ghanaian payments in GHS only
-(X18), receipts in the proposed OECI wording with no tax claim (X17), and settlement to a
-church-controlled account in the registered name awaiting the church's confirmation (X13).
-**No account is to be created at this stage**, and no figure in this paper is relied on until
-it is confirmed in writing.
+**Proposed direction, 21 December 2026 — awaiting confirmation:** Paystack is the
+**preferred candidate for evaluation**, not an approved or activated provider, and nothing in
+this paper is relied on until church eligibility, fees, settlement, refunds and disputes are
+confirmed in writing. General Giving only at launch (X14), Ghanaian payments in GHS only (X18),
+the receipt wording proposed with no tax claim and retention still open (X17), and settlement
+to a church-controlled account in the registered name awaiting the church's written
+confirmation (X13). **No account is to be created at this stage.**
 
 ---
 

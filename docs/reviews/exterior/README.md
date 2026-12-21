@@ -102,9 +102,9 @@ The original stays exactly where it is, untouched, at
 
 ## 5. Approval and how it would be applied
 
-**Status, 3 December 2026:** the reviewer's visual assessment is **positive** (V4). The
-Prophet's **formal written approval is still required** before anything is swapped, so the
-site still serves the original. The original is now archived in this folder as
+**Status, review of 21 December 2026:** the reviewer's visual assessment is **positive** (V4).
+This is a reviewer's assessment, not the Prophet's approval: his **formal written approval is
+still required** before anything is swapped, so the site still serves the original. The original is now archived in this folder as
 `church-premises-original.webp` (74 186 bytes, SHA-256 `88397eeb…`) — the swap must re-verify
 that hash before overwriting the public path.
 

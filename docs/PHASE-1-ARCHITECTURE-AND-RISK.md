@@ -268,10 +268,11 @@ reads that row or sends anything. The database confirms it — one message, unre
 * `messages.manage` joins the permission catalogue; routing maps a category to recipients
   and never copies pastoral detail to a general list.
 
-**Recorded decisions:** general enquiries go to the official church office, finance notices to
-authorised finance staff, and confidential pastoral information keeps a restricted route (X16);
-the email provider and a church-controlled sending domain are still open and await the church's
-approval (X15), so until then a fixed message is saved and visible in the inbox rather than lost.
+**Proposed directions (21 December 2026, awaiting confirmation):** general enquiries to the
+official church office, finance notices to authorised finance staff, and confidential pastoral
+information under a restricted route (X16). The email provider and a church-controlled sending
+domain remain **open** (X15), so until the church approves both, a message is saved and visible in
+the inbox rather than lost.
 
 **Sender identity:** the church's Gmail address is a fine *recipient*, but it is a poor
 *sender* — mail sent as `gmail.com` from a server fails SPF and lands in spam. A
@@ -308,12 +309,12 @@ finance role holds it.
 church account the church approves; receipts carry no tax language without written
 confirmation; giving is private by default and no public donor list exists.
 
-**Decisions recorded on 3 December 2026:** Paystack is the first candidate, subject to written
-answers to the nine open questions before any account exists (X12); settlement goes to a
-church-controlled account in the registered name, awaiting the church's confirmation (X13);
-General Giving is the only category at launch (X14); receipts use the proposed OECI wording and
-numbering with no tax claim, retention still open (X17); and launch is Ghanaian payments in GHS
-only (X18).
+**Proposed directions (21 December 2026, awaiting confirmation):** Paystack is the preferred
+candidate for **evaluation**, subject to written answers to the nine open questions before any
+account exists (X12); settlement to a church-controlled account in the registered name still
+needs written confirmation (X13); General Giving only at launch (X14); receipt wording proposed,
+with retention still open (X17); Ghanaian payments in GHS only (X18). None of these is an
+approval, and none is attributed to the Head Pastor.
 
 ## 4. Risk register
 
@@ -396,7 +397,7 @@ Cross-phase rules:
 | A11 | The biography facts supplied for drafting are his own account, and he will confirm or correct each before publication | Nothing can rise above S0; no biography is published |
 | A12 | Any contested material is out of scope unless he approves it in writing and legal review is arranged | The biography stays to the uncontested account |
 | A13 | The proposed vision and mission wording is his to approve, and the recorded aims already quoted remain until he decides | Both statements stay labelled PROPOSED and unreferenced |
-| A14 | The church will open and control a merchant account in its own registered name (directed, X13; confirmation pending) | No online giving; the published MoMo accounts remain the only method |
+| A14 | The church will open and control a merchant account in its own registered name (proposed, X13; written confirmation pending) | No online giving; the published MoMo accounts remain the only method |
 | A15 | Paystack supports MTN MoMo, Telecel Cash, AT Money and cards for a Ghanaian church, at rates confirmed in writing (first candidate, X12) | Re-evaluate the shortlist before any integration |
 | A16 | The church can control a sending domain for email (or accept a provider's verified sending domain) — open, X15 | Notifications would be sent from a shared domain, with worse deliverability |
 | A17 | Authorised finance staff will reconcile direct transfers and hold `finance.view` | Giving records stay incomplete and unreconciled |
@@ -417,7 +418,11 @@ tracker.
 ## 8. What you are being asked to approve
 
 1. The register in the tracker as the definition of the work, including the phase order.
-2. The eight decisions in tracker §5 — provider, streaming host, media storage, FAQ and
-   testimony content, notification channels, mobile accounts and search ownership.
+2. The eighteen open decisions in tracker §5 — AI provider, streaming source, media storage,
+   FAQ and testimony content, testimony policy, notification channels, store accounts, search
+   ownership, biography verification, publication limits, legal review, payment provider,
+   merchant account, giving categories, email provider and domain, message routing, receipt
+   wording and retention, and international giving. Fourteen carry a proposed direction that
+   still needs confirmation; X15 has no proposal at all. None of them is an approval yet.
 3. That Phase 2 may begin with the events and announcements changes only, promotions
    following in a separate pull request once the first is reviewed.
