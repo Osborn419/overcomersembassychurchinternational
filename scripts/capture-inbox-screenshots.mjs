@@ -324,11 +324,19 @@ try {
       detail = ` | diff unavailable: ${String(error).slice(0, 200)}`;
     }
     fail(`the browser console reported ${genuineConsole.length} error(s): ${first}${detail}`);
-    console.log(`first console error, in full: ${first}`);
+    /*
+     * A stable marker. Annotations from this step are not reliable, so the CI
+     * workflow greps the log for this line and reports it in the job name.
+     */
+    writeSync(
+      1,
+      `DIAGNOSTIC console ${genuineConsole.length} error(s); first: ${String(first).replace(/\s+/g, " ").slice(0, 320)}${detail.replace(/\s+/g, " ").slice(0, 600)}\n`,
+    );
   } else {
     pass("the browser console reported no errors");
   }
   if (pageErrors.length) {
+    writeSync(1, `DIAGNOSTIC pageerror: ${pageErrors[0].text.replace(/\s+/g, " ").slice(0, 320)}\n`);
     fail(`the page threw ${pageErrors.length} uncaught error(s): ${pageErrors[0].text}`);
   } else {
     pass("no uncaught page errors");

@@ -88,7 +88,12 @@ jobs:
         run: |
           {
             echo "reason<<__EOF__"
-            grep -m1 -E "FAIL |Error|error:" /tmp/capture.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-420 || true
+            {
+              grep -m1 "^DIAGNOSTIC" /tmp/capture.log \
+                || grep -m1 "^FAIL " /tmp/capture.log \
+                || grep -m1 -E "Error" /tmp/capture.log \
+                || echo "no diagnostic line"
+            } | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-420
             echo
             echo "__EOF__"
           } >> "$GITHUB_OUTPUT"
