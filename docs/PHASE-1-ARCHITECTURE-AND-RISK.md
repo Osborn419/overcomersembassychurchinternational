@@ -237,6 +237,7 @@ that is already reflected in the tracker.
 | R12 | The tutorial drifts from the product | M | M | Tutorial last (Phase 8), script reviewed against the live UI, every instruction executed before release | Engineering + narrator |
 | R13 | The production smoke test is mistaken for full coverage | M | M | Smoke proves reachability, gating and media integrity; workflow evidence is stated separately per phase | Platform engineering |
 | R14 | Credentials or member data leak through logs, screenshots or documentation | L | H | No secrets in the repo or docs, redaction in audit entries, screenshots taken from non-sensitive screens only | Platform engineering |
+| R15 | Enhancing the church's own photographs drifts into invention — a brighter wall becomes a different building, a colour shift misrepresents the premises, or a stock/AI image replaces the real one | M | H | Enhance only the genuine file, never add, remove or move an element, keep the original byte-identical, publish only after the Head Pastor approves the before/after sheet, and state measurements rather than adjectives | Platform engineering + Head Pastor |
 
 ---
 

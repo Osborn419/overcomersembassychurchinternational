@@ -91,6 +91,37 @@ Status never rises on the strength of a build or a screenshot alone.
 | P4 | Responsive variants, compression, preview | **1** | Platform engineering | Aspect-ratio presets, generated sizes, video posters, lazy loading, desktop/mobile preview | P1 | image pipeline, admin preview | Lighthouse; byte-size checks; 390 px | Before/after bundle and LCP figures |
 | P5 | Guardrails against an advertising look | **2** | Platform engineering | One hero promotion maximum, restrained type, church imagery only, no third-party ad slots | P2 | design tokens, placements | Visual review at 390/768/1440 | Design review sign-off, screenshot set |
 
+### Visual quality — V-series (runs beside Phase 2, gated on the Head Pastor's approval)
+
+Raised by the Prophet: the church exterior photograph, which shows the building with a car
+parked in front, reads too dark. This is a genuine OECI photograph, not a stock or generated
+image, and it must stay that way — the work is exposure, colour and clarity on the original,
+never a replacement scene.
+
+**Affected asset (verified):** `public/images/people/church-premises.webp` — 74 186 bytes,
+719 × 1055 px, WebP, registered as gallery slot `premises` in `src/lib/gallery.ts` and
+rendered by `src/components/site/gallery-grid.tsx` in the homepage church-life grid
+(4:3 cell, `object-cover`, two columns below 640 px, about 169 px wide on a 390 px phone).
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| V1 | Confirm the photograph in question is the right one | **5** | Platform engineering | Trail the asset from the gallery slot to the rendered page and check the content against the Prophet's description | — | `src/lib/gallery.ts`, `gallery-grid.tsx`, `public/images/people/church-premises.webp` | File is the only `church-premises` asset; slot points at it; content shows the building, forecourt and car | Recorded in `docs/reviews/exterior/README.md` §1 |
+| V2 | Professional enhancement of the exterior photograph | **3** | Platform engineering | Shadow and black-point lift, gentle exposure, colour-noise damping, midtone chroma, local contrast and edge-masked sharpening — applied to the genuine file only | V1 | candidate in `docs/reviews/exterior/` | Aspect ratio and dimensions unchanged; no new highlight clipping; scene elements identical | Before/after sheet plus luminance measurements: mean 0.217 → 0.368, median 0.192 → 0.350, shadow share 36.3% → 0.3% |
+| V3 | Preserve the real scene and the original file | **4** | Platform engineering | No generative fill, no crop, no upscaling, no element added, moved or removed; original kept byte-identical at its current path | V2 | `public/images/people/church-premises.webp` (unchanged) | Visual comparison of every element — building, car, bin, people, sign, neighbour's house, light beam; byte-for-byte check that the original is untouched | `git status` shows no change to the asset; the sheet shows the same scene |
+| V4 | Approval before anything is published | **2** | Head Pastor (Prophet) | Review the sheet and the candidate; approve, ask for a further pass, or decline | V2, V3 | this folder | — | Written approval recorded on the implementation PR |
+| V5 | Replace the live asset, with the original retained | **1** | Platform engineering | After approval, copy the candidate over the same path and file name — no code change, because dimensions and the gallery registration do not change | V4 | `public/images/people/church-premises.webp` | 390 px layout job and production smoke test; alt text still accurate | Production screenshot of the homepage gallery on a phone |
+| V6 | Mobile, desktop and loading performance | **3** | Platform engineering | Verify the rendered cell at 169 px and 320 px; confirm `next/image` serves the right variant; keep the file small | V2 | `gallery-grid.tsx`, `next.config.ts` | Measured bytes per variant; no layout shift; LCP unchanged or better | Variant byte sizes and a Lighthouse/field comparison after V5 |
+| V7 | Remove or archive the candidate if declined | **1** | Platform engineering | If the church prefers the original, keep this folder as the record and leave the site untouched | V4 | this folder | — | Decision noted; no asset change |
+
+**Why V2 sits at "3 — implemented in source" and not higher:** a candidate exists and has
+been measured, but it is not the website asset, so there is nothing in production to
+verify. It cannot reach 4 or 5 until V4 approves it and V5 applies it.
+
+**Approval path.** Prophet/Head Pastor reviews `docs/reviews/exterior/before-after-church-premises.jpg`
+and `church-premises-enhanced-candidate.webp` → written yes on the PR → V5 swaps the file at
+the same path → layout job and smoke test run → real phone screenshot attached. If declined,
+the original stays and nothing else happens.
+
 ### Phase 3 — live video
 
 | ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
@@ -178,7 +209,7 @@ Status never rises on the strength of a build or a screenshot alone.
 | Phase | Requirement IDs |
 |---|---|
 | 1 (this PR) | Documentation, register, architecture and risk assessment |
-| 2 | E1, E3, E4, E5, A1, A2, A3, A4, P1–P5, G1 (partial) |
+| 2 | E1, E3, E4, E5, A1, A2, A3, A4, P1–P5, G1 (partial); V-series runs beside it, gated on V4 |
 | 3 | L1–L5 |
 | 4 | AI1–AI6 |
 | 5 | S1–S5 |
