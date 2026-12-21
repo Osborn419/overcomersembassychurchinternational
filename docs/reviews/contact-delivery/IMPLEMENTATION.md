@@ -292,6 +292,10 @@ as HTML with a text extract:
   reason.
 * `evidence-contact-form.html` / `evidence-contact-form.txt` — the public form with the category
   select.
+* `evidence-write-failures.html` / `evidence-write-failures.txt` — the inbox **with two synthetic
+  write-failure rows present**, showing the warning, both references, which write failed for each,
+  and the **Mark as reviewed** control. Captured from the running application while signed in as a
+  content administrator; the rows were removed afterwards. Synthetic data only.
 
 These contain synthetic data only. They are evidence that the pages render and what they say; the
 CI screenshots above are the visual evidence. **Still outstanding:** the same screenshots taken
