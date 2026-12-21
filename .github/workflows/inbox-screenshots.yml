@@ -32,6 +32,8 @@ jobs:
     name: Inbox screenshots (390 px and desktop)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      summary: ${{ steps.capture.outputs.summary }}
     env:
       DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Inbox"
     steps:
@@ -68,6 +70,7 @@ jobs:
           exit 1
 
       - name: Capture the inbox
+        id: capture
         env:
           BASE: http://127.0.0.1:3000
           SHOT_DIR: artifacts/inbox
@@ -87,3 +90,13 @@ jobs:
       - name: Show the server log on failure
         if: failure()
         run: tail -60 /tmp/dev.log || true
+
+  # The reason travels in a job name. Annotation delivery from the step above is
+  # unreliable, and a name is always visible in the checks list.
+  diagnosis:
+    name: "Inbox diagnosis: ${{ needs.screenshots.outputs.summary }}"
+    needs: screenshots
+    if: failure()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "see the job name"

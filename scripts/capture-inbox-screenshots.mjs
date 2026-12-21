@@ -22,7 +22,7 @@
  * Run: node scripts/capture-inbox-screenshots.mjs
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { writeSync } from "node:fs";
+import { openSync, writeSync } from "node:fs";
 import puppeteer from "puppeteer";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
@@ -55,7 +55,7 @@ const annotate = (level, message) => {
    * Written synchronously: `process.exit()` below discards whatever is still
    * buffered on a piped stdout, which is precisely the failure annotation.
    */
-  writeSync(1, `::${level} title=Inbox screenshots::${single}\n`);
+  writeSync(1, `::${level}::${single}\n`);
 };
 
 const fail = (message) => {
@@ -354,6 +354,18 @@ try {
 
 if (failures.length) {
   writeSync(2, `\n${failures.length} failure(s):\n`);
+  /*
+   * The failure summary also leaves through GITHUB_OUTPUT: annotations from this
+   * step have repeatedly failed to reach the check run, and a job name built
+   * from this value is readable even when they are dropped.
+   */
+  const summary = failures.join(" | ").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (process.env.GITHUB_OUTPUT) {
+    writeSync(
+      openSync(process.env.GITHUB_OUTPUT, "a"),
+      `summary=${summary}\n`,
+    );
+  }
   for (const failure of failures) console.error(` - ${failure}`);
   /*
    * `process.exit()` would truncate the annotations above; the non-zero exit
