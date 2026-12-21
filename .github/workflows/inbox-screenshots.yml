@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
-      summary: ${{ steps.capture.outputs.summary }}
+      reason: ${{ steps.reason.outputs.reason }}
     env:
       DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Inbox"
     steps:
@@ -76,7 +76,22 @@ jobs:
           SHOT_DIR: artifacts/inbox
           ADMIN_EMAIL: content@overcomersembassy.org
           ADMIN_PASSWORD: ${{ env.DEMO_PASSWORD }}
-        run: node scripts/capture-inbox-screenshots.mjs
+        run: |
+          set -o pipefail
+          node scripts/capture-inbox-screenshots.mjs 2>&1 | tee /tmp/capture.log
+
+      # Annotations from the step above are not reaching the check run, so the
+      # reason is carried out through a job name instead — always readable.
+      - name: Record the reason
+        id: reason
+        if: failure()
+        run: |
+          {
+            echo "reason<<__EOF__"
+            tail -c 1200 /tmp/capture.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-500
+            echo
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Keep the screenshots
         if: always()
@@ -94,7 +109,7 @@ jobs:
   # The reason travels in a job name. Annotation delivery from the step above is
   # unreliable, and a name is always visible in the checks list.
   diagnosis:
-    name: "Inbox diagnosis: ${{ needs.screenshots.outputs.summary }}"
+    name: "Inbox diagnosis: ${{ needs.screenshots.outputs.reason }}"
     needs: screenshots
     if: failure()
     runs-on: ubuntu-24.04
