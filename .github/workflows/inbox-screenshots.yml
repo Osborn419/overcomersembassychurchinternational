@@ -32,8 +32,6 @@ jobs:
     name: Inbox screenshots (390 px and desktop)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      reason: ${{ steps.reason.outputs.reason }} ${{ steps.reason.outputs.server }}
     env:
       DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Inbox"
     steps:
@@ -70,45 +68,22 @@ jobs:
           exit 1
 
       - name: Capture the inbox
-        id: capture
         env:
           BASE: http://127.0.0.1:3000
           SHOT_DIR: artifacts/inbox
           ADMIN_EMAIL: content@overcomersembassy.org
           ADMIN_PASSWORD: ${{ env.DEMO_PASSWORD }}
-        run: |
-          set -o pipefail
-          node scripts/capture-inbox-screenshots.mjs 2>&1 | tee /tmp/capture.log
+        run: node scripts/capture-inbox-screenshots.mjs
 
-      # Annotations from the step above are not reaching the check run, so the
-      # reason is carried out through a job name instead — always readable.
-      - name: Record the reason
-        id: reason
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inbox-screenshots
+          path: artifacts/inbox
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show the server log on failure
         if: failure()
-        run: |
-          {
-            echo "server<<__EOF__"
-            grep -m2 -E "Error|error:" /tmp/dev.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-400 || true
-            echo
-            echo "__EOF__"
-            echo "reason<<__EOF__"
-            {
-              grep -m1 "^DIAGNOSTIC overlay" /tmp/capture.log \
-                || grep -m1 "^DIAGNOSTIC" /tmp/capture.log \
-                || grep -m1 "^FAIL " /tmp/capture.log \
-                || grep -m1 -E "Error" /tmp/capture.log \
-                || echo "no diagnostic line"
-            } | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-900
-            echo
-            echo "__EOF__"
-          } >> "$GITHUB_OUTPUT"
-
-  # The reason travels in a job name. Annotation delivery from the step above is
-  # unreliable, and a name is always visible in the checks list.
-  diagnosis:
-    name: "Inbox diagnosis: ${{ needs.screenshots.outputs.reason }}"
-    needs: screenshots
-    if: failure()
-    runs-on: ubuntu-24.04
-    steps:
-      - run: echo "see the job name"
+        run: tail -60 /tmp/dev.log || true

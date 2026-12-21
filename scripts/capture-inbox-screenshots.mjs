@@ -22,7 +22,7 @@
  * Run: node scripts/capture-inbox-screenshots.mjs
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { openSync, writeSync } from "node:fs";
+import { writeSync } from "node:fs";
 import puppeteer from "puppeteer";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
@@ -71,43 +71,6 @@ async function shoot(page, name, fullPage = true) {
   await page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage });
   console.log(`wrote ${SHOT_DIR}/${name}.png`);
 }
-
-/**
- * Compare the live DOM with the HTML the server sent for the same URL.
- *
- * React's own warning names the symptom but not the element, and the detail it
- * prints is an argument Puppeteer cannot always read. This does the comparison
- * directly and reports the first differences it finds.
- */
-const hydrationDiff = (page) =>
-  page.evaluate(async () => {
-    const response = await fetch(location.href, { cache: "no-store" });
-    const html = await response.text();
-    const serverDoc = new DOMParser().parseFromString(html, "text/html");
-    const serverNodes = [...serverDoc.querySelectorAll("*")];
-    const liveNodes = [...document.querySelectorAll("*")];
-    const attributes = ["class", "style", "data-theme", "aria-expanded", "aria-current", "hidden", "open", "lang"];
-    const differences = [];
-    const count = Math.min(serverNodes.length, liveNodes.length);
-    for (let index = 0; index < count && differences.length < 12; index += 1) {
-      const serverNode = serverNodes[index];
-      const liveNode = liveNodes[index];
-      if (serverNode.tagName !== liveNode.tagName) {
-        differences.push(`#${index} ${serverNode.tagName} became ${liveNode.tagName}`);
-        continue;
-      }
-      for (const attribute of attributes) {
-        const fromServer = serverNode.getAttribute(attribute);
-        const fromClient = liveNode.getAttribute(attribute);
-        if ((fromServer ?? "") !== (fromClient ?? "")) {
-          differences.push(
-            `#${index} <${serverNode.tagName.toLowerCase()}> ${attribute}: server="${String(fromServer).slice(0, 160)}" client="${String(fromClient).slice(0, 160)}"`,
-          );
-        }
-      }
-    }
-    return { differences, serverCount: serverNodes.length, liveCount: liveNodes.length };
-  });
 
 const browser = await puppeteer.launch({
   headless: true,
@@ -325,14 +288,7 @@ try {
   const genuineConsole = describedConsole.filter((message) => message.type === "error");
   if (genuineConsole.length) {
     const first = genuineConsole[0].text;
-    let detail = "";
-    try {
-      const diff = await hydrationDiff(page);
-      detail = ` | differences: ${diff.differences.join(" ; ") || "(none found)"} | nodes ${diff.serverCount} vs ${diff.liveCount}`;
-    } catch (error) {
-      detail = ` | diff unavailable: ${String(error).slice(0, 200)}`;
-    }
-    fail(`the browser console reported ${genuineConsole.length} error(s): ${first}${detail}`);
+    fail(`the browser console reported ${genuineConsole.length} error(s): ${first}`);
     /*
      * A stable marker. Annotations from this step are not reliable, so the CI
      * workflow greps the log for this line and reports it in the job name.
@@ -389,23 +345,6 @@ try {
 
 if (failures.length) {
   writeSync(2, `\n${failures.length} failure(s):\n`);
-  /*
-   * The failure summary also leaves through GITHUB_OUTPUT: annotations from this
-   * step have repeatedly failed to reach the check run, and a job name built
-   * from this value is readable even when they are dropped.
-   */
-  const summary = failures.join(" | ").replace(/\s+/g, " ").trim().slice(0, 300);
-  if (process.env.GITHUB_OUTPUT) {
-    writeSync(
-      openSync(process.env.GITHUB_OUTPUT, "a"),
-      `summary=${summary}\n`,
-    );
-  }
-  for (const failure of failures) console.error(` - ${failure}`);
-  /*
-   * `process.exit()` would truncate the annotations above; the non-zero exit
-   * code alone fails the step, and the process then ends on its own.
-   */
   process.exitCode = 1;
 }
 console.log("\nAll inbox screenshot checks passed.");
