@@ -339,7 +339,7 @@ try {
     }
     writeSync(
       1,
-      `DIAGNOSTIC ${genuineConsole.length} console errors: ${heads} ; overlay: ${overlay}${detail.replace(/\s+/g, " ").slice(0, 160)}\n`,
+      `DIAGNOSTIC ${genuineConsole.length} console errors: ${heads}\nDIAGNOSTIC overlay: ${overlay}\n`,
     );
   } else {
     pass("the browser console reported no errors");
