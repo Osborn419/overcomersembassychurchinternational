@@ -345,6 +345,13 @@ try {
 
 if (failures.length) {
   writeSync(2, `\n${failures.length} failure(s):\n`);
+  for (const failure of failures) writeSync(2, ` - ${failure}\n`);
   process.exitCode = 1;
+} else {
+  console.log("\nAll inbox screenshot checks passed.");
+  // One line for the run summary: the reference and the diagnostics count.
+  annotate(
+    "notice",
+    `inbox screenshots passed: synthetic reference ${reference}, console errors ${describedConsole.filter((m) => m.type === "error").length}, page errors ${pageErrors.length}`,
+  );
 }
-console.log("\nAll inbox screenshot checks passed.");
