@@ -21,6 +21,29 @@ false of the church.
 | Feedback | "Message received. The church office will respond…" | "Your message has been saved… nobody has read it yet", with a reference to quote |
 | Failure behaviour | a message could be silently invisible | a mail failure changes only the outbox row; the message is untouched |
 
+### 1a. The hydration warning the new screenshots caught
+
+Review point 1 asked what the red "1 Issue" badge in the screenshots was. It was real, and it was in
+the root layout, not in the inbox:
+
+* the new CI check recorded **10 console errors**, every one of them React's *"A tree hydrated but
+  some attributes of the server rendered HTML didn't match the client properties"*, and the
+  development overlay named two `<script>` elements in `<head>` and `<body>`;
+* the differing attribute was `nonce`. Both inline scripts in `src/app/layout.tsx` were rendered with
+  `nonce={nonce}` on the server. A browser **hides the `nonce` attribute once a script has been
+  parsed** — `getAttribute("nonce")` returns `""` — so the client HTML never agreed with the server
+  HTML, and React warned on every page of the site;
+* the fix removes the attribute rather than suppressing the warning: the theme bootstrap is a
+  constant, so it is now allowed by **SHA-256 hash** in the Content-Security-Policy
+  (`src/lib/theme-bootstrap.ts`), and the JSON-LD block — data, not script, and never subject to
+  `script-src` — no longer carries a nonce at all. Nothing is marked `suppressHydrationWarning`; the
+  nonce remains for every script Next.js generates;
+* `src/lib/theme-bootstrap.test.ts` fails if the digest and the script text drift apart, because a
+  mismatch there would be silent: the script would simply stop running and the page would flash.
+
+The screenshots below were re-taken after the fix, in a run that recorded **zero console errors and
+zero page errors**.
+
 ## 2. Files
 
 **New**
@@ -137,11 +160,11 @@ so ordinary contact messages cannot become a weaker path to private pastoral dat
 
 | Check | Result |
 |---|---|
-| `npm test` | **369 tests, 369 pass, 0 fail** (343 before this branch; 26 added) |
+| `npm test` | **380 tests, 380 pass, 0 fail** (343 before this branch; 37 added) |
 | `npx tsc --noEmit` | clean |
 | `npm run build` | succeeds; `/admin/messages` and `/admin/messages/[id]` present as dynamic routes |
 | Migration re-run | passes (existing `migrate.test.ts`, updated for 40 tables) |
-| CI inbox job (run `50846098934`) | **PASS** — synthetic message saved with reference `FE44333A`, listed in the inbox, inbox fits 390 px with no sideways scroll, page states email is not configured, message opens at its own address, delivery panel reports **Pending**; six screenshots uploaded as the `inbox-screenshots` artifact (2.5 MB) |
+| CI inbox job (run `50857949208`) | **PASS** — synthetic message saved with reference `A77FA48DEEF2`, listed in the inbox, inbox fits 390 px with no sideways scroll, page states email is not configured, message opens at its own address, delivery panel reports **Pending**; **0 console errors, 0 page errors, 0 failed requests**; six screenshots uploaded as the `inbox-screenshots` artifact (2.5 MB) |
 
 Coverage of the required list, in `src/lib/messages/store.test.ts`:
 
@@ -170,9 +193,9 @@ detail and form). Visual verification is listed as outstanding below.
 ## 7. Rendered evidence
 
 **Screenshots, from a real browser, in CI.** `inbox-screenshots` (workflow
-`.github/workflows/inbox-screenshots.yml`, run `50846098934`) does the whole journey in Chromium:
+`.github/workflows/inbox-screenshots.yml`, run `50857949208`) does the whole journey in Chromium:
 it submits a synthetic message through the public form — the reference shown to the visitor was
-`FE44333A` — signs in as a seeded content administrator, and captures:
+`A77FA48DEEF2`, twelve characters — signs in as a seeded content administrator, and captures:
 
 * `01-contact-form-390.png` — the public form on a phone;
 * `02-contact-confirmation-390.png` — the honest confirmation with its reference;
@@ -181,8 +204,15 @@ it submits a synthetic message through the public form — the reference shown t
   **Pending**.
 
 The same run asserts the message reached the inbox, that the inbox does not scroll sideways at
-390 px, that it says email is not configured, and that the notification is pending. Artifacts are
-downloadable from the Actions run for 14 days; they contain synthetic data only.
+390 px, that it says email is not configured, that the notification is pending, and — since review
+point 1 — that the browser logged **no console errors, no page errors and no failed requests**, and
+that the development overlay is absent. Its summary line reads:
+
+```
+inbox screenshots passed: synthetic reference A77FA48DEEF2, console errors 0, page errors 0
+```
+
+Artifacts are downloadable from the Actions run for 14 days; they contain synthetic data only.
 
 Locally, where no browser is available, the pages were also rendered by the application and saved
 as HTML with a text extract:
