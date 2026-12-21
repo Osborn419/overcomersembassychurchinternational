@@ -68,11 +68,35 @@ try {
   page.on("console", (message) => {
     const type = message.type();
     if (type !== "error" && type !== "warning") return;
-    const text = message.text().slice(0, 3000);
     // Development-only chatter, not a fault in the page.
-    if (/Download the React DevTools|Fast Refresh|\[Fast Refresh\]/i.test(text)) return;
-    consoleMessages.push({ type, text, url: page.url() });
+    if (/Download the React DevTools|Fast Refresh|\[Fast Refresh\]/i.test(message.text())) return;
+    consoleMessages.push({ type, message, url: page.url() });
   });
+
+  /**
+   * React logs a hydration mismatch as a format string plus separate arguments,
+   * and the useful part — the differing attribute — is one of those arguments.
+   * `message.text()` alone stops before it, so the arguments are read too.
+   */
+  const describeConsole = async () => {
+    const described = [];
+    for (const entry of consoleMessages) {
+      let args = [];
+      try {
+        args = await Promise.all(
+          entry.message.args().map((handle) => handle.jsonValue().catch(() => null)),
+        );
+      } catch {
+        args = [];
+      }
+      const text = [entry.message.text(), ...args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg)))]
+        .filter(Boolean)
+        .join(" | ")
+        .slice(0, 4000);
+      described.push({ type: entry.type, text, url: entry.url });
+    }
+    return described;
+  };
   page.on("pageerror", (error) => {
     pageErrors.push({ text: String(error?.message || error).slice(0, 2000), url: page.url() });
   });
@@ -205,7 +229,8 @@ try {
   }
 
   /* --------------------------------------------------- diagnostics, reported */
-  for (const message of consoleMessages) {
+  const describedConsole = await describeConsole();
+  for (const message of describedConsole) {
     console.log(`::notice::console.${message.type} at ${message.url}: ${message.text}`);
   }
   for (const error of pageErrors) {
@@ -215,7 +240,7 @@ try {
     console.log(`::notice::requestfailed: ${request}`);
   }
 
-  const genuineConsole = consoleMessages.filter((message) => message.type === "error");
+  const genuineConsole = describedConsole.filter((message) => message.type === "error");
   if (genuineConsole.length) {
     fail(`the browser console reported ${genuineConsole.length} error(s): ${genuineConsole[0].text}`);
   } else {
@@ -242,7 +267,7 @@ try {
       `base: ${BASE}`,
       `synthetic reference: ${reference || "(none)"}`,
       `failures: ${failures.length === 0 ? "none" : failures.join(" | ")}`,
-      `console messages: ${consoleMessages.length === 0 ? "none" : consoleMessages.map((m) => `${m.type}: ${m.text}`).join(" || ")}`,
+      `console messages: ${describedConsole.length === 0 ? "none" : describedConsole.map((m) => `${m.type}: ${m.text}`).join(" || ")}`,
       `page errors: ${pageErrors.length === 0 ? "none" : pageErrors.map((p) => p.text).join(" || ")}`,
       `failed requests: ${failedRequests.length === 0 ? "none" : failedRequests.join(" || ")}`,
       "",
