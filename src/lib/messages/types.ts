@@ -108,13 +108,29 @@ export function outboxLabel(state: string): string {
 }
 
 /**
- * A short, human-readable reference the visitor can quote. Derived from the
- * message id, so it is stable and cannot collide: the first eight hexadecimal
- * characters of a UUID.
+ * A short, human-readable reference the visitor can quote.
+ *
+ * Twelve hexadecimal characters, taken from the message's random UUID: 48 bits.
+ * An earlier version used eight characters — only 32 bits — and the claim that
+ * it "cannot collide" was wrong: by the birthday bound a 32-bit space reaches a
+ * 1-in-a-million chance after roughly 93 messages and a 50% chance near 77,000.
+ * 48 bits pushes that to about 1 in a million at 20 million messages, which is
+ * far beyond this church's traffic.
+ *
+ * Even so, a reference is only *probably* unique, so `createContactMessage()`
+ * also relies on the unique index and retries on a collision rather than
+ * assuming one cannot happen. Existing rows keep the reference migration 010
+ * gave them; the two lengths are both accepted wherever a reference is shown or
+ * searched.
  */
+export const REFERENCE_LENGTH = 12;
+
 export function referenceFor(id: string): string {
-  return id.replace(/-/g, "").slice(0, 8).toUpperCase();
+  return id.replace(/-/g, "").slice(0, REFERENCE_LENGTH).toUpperCase();
 }
+
+/** Matches a reference in either the 8-character (legacy) or 12-character form. */
+export const REFERENCE_PATTERN = /^[0-9A-F]{8}(?:[0-9A-F]{4})?$/;
 
 /** One-line summary used in the inbox list. */
 export function messageSummary(subject: string | null, message: string, length = 90): string {

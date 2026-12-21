@@ -45,6 +45,8 @@ import {
   type MessageStore,
 } from "./store";
 import { emailProviderStatus, type EmailTransport } from "./email";
+import { REFERENCE_LENGTH, REFERENCE_PATTERN } from "./types";
+import { bestEffort, isUniqueViolation } from "./resilience";
 import { recipientsForCategory } from "./routing";
 
 async function transientDb(): Promise<{ db: MessageStore; close: () => Promise<void> }> {
@@ -103,7 +105,7 @@ test("a submitted message is saved with a reference, a category and a queued not
   t.after(close);
 
   const saved = await createContactMessage(db, sample);
-  assert.match(saved.reference, /^[0-9A-F]{8}$/);
+  assert.match(saved.reference, /^[0-9A-F]{12}$/);
   assert.equal(saved.queuedNotifications, 1);
 
   const detail = await getMessage(db, saved.id);
@@ -615,10 +617,202 @@ test("the migration is idempotent and backfills the old row without changing its
       [id],
     );
     const row = rows.rows[0]!;
-    assert.match(row.reference, /^[0-9A-F]{8}$/, "a reference is backfilled");
+    assert.match(row.reference, /^[0-9A-F]{12}$/, "a reference is backfilled");
     assert.equal(row.category, "general");
     assert.equal(row.message, "Original wording.", "content is untouched");
   } finally {
     await pg.close();
   }
+});
+
+
+/* ------------------------------------- secondary failures never lose a message */
+
+test("a failed timeline write still saves the message and tells the visitor nothing bad", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  /*
+   * Flip the event table away for the duration of the insert, which is exactly
+   * the "primary write succeeded, secondary write failed" shape.
+   */
+  let eventsBlocked = true;
+  const flaky: MessageStore = {
+    query(sql, params) {
+      if (eventsBlocked && /contact_message_events/i.test(sql)) {
+        return Promise.reject(new Error("event log unavailable"));
+      }
+      return db.query(sql, params);
+    },
+  };
+
+  const saved = await createContactMessage(flaky, sample);
+  eventsBlocked = false;
+
+  assert.match(saved.reference, /^[0-9A-F]{12}$/);
+  assert.ok(saved.secondaryFailures >= 1, "the failure is reported, not hidden");
+
+  const detail = await getMessage(db, saved.id);
+  assert.ok(detail, "the message is saved even though its timeline entry is not");
+  assert.equal(detail!.message, sample.message);
+  assert.equal((await notificationsFor(db, saved.id)).length, 1, "the queue still ran");
+});
+
+test("a failed queue write still saves the message", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const flaky: MessageStore = {
+    query(sql, params) {
+      if (/INSERT INTO message_outbox/i.test(sql)) {
+        return Promise.reject(new Error("queue unavailable"));
+      }
+      return db.query(sql, params);
+    },
+  };
+
+  const saved = await createContactMessage(flaky, sample);
+  assert.equal(saved.queuedNotifications, 0);
+  assert.ok(saved.secondaryFailures >= 1);
+
+  const detail = await getMessage(db, saved.id);
+  assert.ok(detail, "the message survives a queue outage");
+  assert.equal((await notificationsFor(db, saved.id)).length, 0);
+});
+
+test("a reference collision is retried instead of failing the visitor", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const references: string[] = [];
+  let failures = 0;
+  const colliding: MessageStore = {
+    query(sql, params) {
+      if (/INSERT INTO contact_messages/i.test(sql)) {
+        references.push(String(params?.[7]));
+        if (failures === 0) {
+          failures += 1;
+          return Promise.reject(
+            new Error('duplicate key value violates unique constraint "contact_messages_reference_key"'),
+          );
+        }
+      }
+      return db.query(sql, params);
+    },
+  };
+
+  const saved = await createContactMessage(colliding, sample);
+  assert.equal(failures, 1, "the first attempt was refused");
+  assert.equal(references.length, 2, "a second reference was tried");
+  assert.notEqual(references[0], references[1]);
+  assert.equal(saved.reference, references[1]);
+  assert.ok(await getMessage(db, saved.id));
+});
+
+test("the reference is 48 bits and both lengths are accepted when searched", () => {
+  assert.equal(REFERENCE_LENGTH, 12);
+  assert.ok(REFERENCE_PATTERN.test("A1B2C3D4"), "an 8-character legacy reference is valid");
+  assert.ok(REFERENCE_PATTERN.test("A1B2C3D4E5F6"), "a 12-character reference is valid");
+  assert.ok(!REFERENCE_PATTERN.test("A1B2C3"), "too short");
+  assert.ok(!REFERENCE_PATTERN.test("A1B2C3D4E5F6AA"), "too long");
+  assert.ok(isUniqueViolation(new Error('duplicate key value violates unique constraint "x"')));
+  assert.ok(!isUniqueViolation(new Error("connection refused")));
+});
+
+test("bestEffort reports a failure without throwing", async () => {
+  assert.equal(await bestEffort(async () => "ok"), true);
+  assert.equal(
+    await bestEffort(async () => {
+      throw new Error("secondary write failed");
+    }),
+    false,
+  );
+});
+
+/* ------------------------------------------------ crash and duplicate semantics */
+
+test("a notification left 'sending' by a crash is recovered, possibly sending twice", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const saved = await createContactMessage(db, sample);
+  /*
+   * A clock slightly ahead of the real one, so the row is unambiguously due:
+   * `next_attempt_at` defaults to the database's now(), and a simulated time in
+   * the past would simply mean "not due yet".
+   */
+  const start = new Date(Date.now() + 5_000);
+  await db.query(`UPDATE message_outbox SET next_attempt_at = $2 WHERE message_id = $1`, [
+    saved.id,
+    start.toISOString(),
+  ]);
+
+  // A worker claims the row, the provider accepts, then the worker dies.
+  const claimed = await claimDue(db, start, 5);
+  assert.equal(claimed.length, 1);
+  const claimedAt = claimed[0]!.claimed_at;
+
+  const failing: EmailTransport = {
+    name: "test-ok",
+    async send() {
+      return {};
+    },
+  };
+
+  // Too soon: a stale claim is not stolen from a worker that may still be alive.
+  assert.equal((await deliverDue(db, { transport: failing, now: new Date(start.getTime() + 60_000) })).sent, 0);
+
+  // After the stale window the row is recovered and attempted again.
+  const later = new Date(start.getTime() + 20 * 60_000);
+  const report = await deliverDue(db, { transport: failing, now: later });
+  assert.equal(report.sent, 1);
+
+  const [row] = await notificationsFor(db, saved.id);
+  assert.equal(row!.state, "sent");
+  assert.equal(row!.attempts, 2, "the second attempt is visible, not hidden");
+  assert.ok(claimedAt);
+  assert.ok(await getMessage(db, saved.id), "the message is untouched throughout");
+});
+
+test("an exhausted stale claim is abandoned rather than retried forever", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const saved = await createContactMessage(db, sample);
+  const start = new Date(Date.now() + 5_000);
+  await db.query(`UPDATE message_outbox SET max_attempts = 1, next_attempt_at = $2 WHERE message_id = $1`, [
+    saved.id,
+    start.toISOString(),
+  ]);
+  assert.equal((await claimDue(db, start, 5)).length, 1);
+
+  const later = new Date(start.getTime() + 20 * 60_000);
+  const { reclaimStale } = await import("./store");
+  assert.equal(await reclaimStale(db, later), 1);
+
+  const [row] = await notificationsFor(db, saved.id);
+  assert.equal(row!.state, "abandoned");
+  assert.match(row!.last_error ?? "", /interrupted/i);
+  assert.ok(await getMessage(db, saved.id));
+});
+
+test("the notification carries an idempotency key the provider can use", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const saved = await createContactMessage(db, sample);
+  const seen: (string | undefined)[] = [];
+  const transport: EmailTransport = {
+    name: "test-ok",
+    async send(message) {
+      seen.push(message.idempotencyKey);
+      return {};
+    },
+  };
+  await deliverDue(db, { transport });
+
+  const [row] = await notificationsFor(db, saved.id);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0], row!.dedupe_key);
+  assert.match(String(seen[0]), new RegExp(saved.id));
 });

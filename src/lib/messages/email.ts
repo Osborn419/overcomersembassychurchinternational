@@ -24,6 +24,13 @@ export interface EmailMessage {
   replyTo?: string;
   /** OECI reference, echoed in the body so a reply can be matched up. */
   reference: string;
+  /**
+   * Stable per notification. A provider that supports idempotency keys uses this
+   * to collapse a duplicate caused by a crash between "accepted" and "recorded";
+   * a provider that does not will send twice. See `deliverDue()` for the exact
+   * semantics — exactly-once delivery is not promised.
+   */
+  idempotencyKey?: string;
 }
 
 export interface EmailTransport {

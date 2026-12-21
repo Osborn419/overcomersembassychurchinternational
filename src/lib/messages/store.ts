@@ -18,6 +18,7 @@
  */
 import { can, type Actor } from "@/lib/rbac";
 import { PROVIDER_NOT_CONFIGURED, type EmailTransport } from "./email";
+import { bestEffort, isUniqueViolation } from "./resilience";
 import { recipientsForCategory } from "./routing";
 import {
   MESSAGE_CATEGORIES,
@@ -48,6 +49,8 @@ export interface SavedMessage {
   id: string;
   reference: string;
   queuedNotifications: number;
+  /** Secondary writes (timeline, queue) that failed. The message is still saved. */
+  secondaryFailures: number;
 }
 
 /* ------------------------------------------------------------------ saving */
@@ -62,31 +65,58 @@ export async function createContactMessage(
   db: MessageStore,
   input: NewContactMessage,
 ): Promise<SavedMessage> {
-  const id = crypto.randomUUID();
-  const reference = referenceFor(id);
   const category = isMessageCategory(input.category) ? input.category : "general";
 
-  await db.query(
-    `INSERT INTO contact_messages
-       (id, full_name, email, phone, subject, message, category, reference, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new')`,
-    [
-      id,
-      input.fullName,
-      input.email,
-      input.phone ?? null,
-      input.subject ?? categoryLabel(category),
-      input.message,
-      category,
-      reference,
-    ],
-  );
+  /*
+   * The reference is 48 bits of a random UUID, so a collision is very unlikely —
+   * but "very unlikely" is not "impossible", and the unique index is the real
+   * guarantee. Three independent attempts make a collision a non-event rather
+   * than an error the visitor would see.
+   */
+  let id = "";
+  let reference = "";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    id = crypto.randomUUID();
+    reference = referenceFor(id);
+    try {
+      await db.query(
+        `INSERT INTO contact_messages
+           (id, full_name, email, phone, subject, message, category, reference, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new')`,
+        [
+          id,
+          input.fullName,
+          input.email,
+          input.phone ?? null,
+          input.subject ?? categoryLabel(category),
+          input.message,
+          category,
+          reference,
+        ],
+      );
+      break;
+    } catch (error) {
+      const collided = isUniqueViolation(error) && /reference/i.test(String(error));
+      if (!collided || attempt === 3) throw error;
+      // A different id yields a different reference; try again.
+    }
+  }
 
-  await db.query(
-    `INSERT INTO contact_message_events (message_id, action, to_status, detail)
-     VALUES ($1, 'message.received', 'new', $2)`,
-    [id, `Saved with reference ${reference}`],
+  /*
+   * Everything below is secondary. The message is already saved, so a failure
+   * here is recorded as a missing timeline entry — never as a failed submission.
+   * `secondaryFailures` is returned so a caller can log the count without
+   * changing what the visitor is told.
+   */
+  let secondaryFailures = 0;
+  const received = await bestEffort(() =>
+    db.query(
+      `INSERT INTO contact_message_events (message_id, action, to_status, detail)
+       VALUES ($1, 'message.received', 'new', $2)`,
+      [id, `Saved with reference ${reference}`],
+    ),
   );
+  if (!received) secondaryFailures += 1;
 
   let queued = 0;
   try {
@@ -97,14 +127,17 @@ export async function createContactMessage(
      * a successful submission into an error the visitor sees; the inbox shows
      * "no notification queued" and an administrator can queue one manually.
      */
-    await db.query(
-      `INSERT INTO contact_message_events (message_id, action, detail)
-       VALUES ($1, 'delivery.queue_failed', 'The notification could not be queued. The message itself is saved.')`,
-      [id],
+    secondaryFailures += 1;
+    await bestEffort(() =>
+      db.query(
+        `INSERT INTO contact_message_events (message_id, action, detail)
+         VALUES ($1, 'delivery.queue_failed', 'The notification could not be queued. The message itself is saved.')`,
+        [id],
+      ),
     );
   }
 
-  return { id, reference, queuedNotifications: queued };
+  return { id, reference, queuedNotifications: queued, secondaryFailures };
 }
 
 /**
@@ -518,6 +551,7 @@ export async function eligibleAssignees(
 export interface OutboxRow {
   id: string;
   message_id: string;
+  dedupe_key: string;
   recipient: string;
   kind: string;
   channel: string;
@@ -537,7 +571,7 @@ export async function notificationsFor(
   messageId: string,
 ): Promise<OutboxRow[]> {
   return db.query<OutboxRow>(
-    `SELECT id, message_id, recipient, kind, channel, state, attempts, max_attempts,
+    `SELECT id, message_id, dedupe_key, recipient, kind, channel, state, attempts, max_attempts,
             next_attempt_at, claimed_at, sent_at, last_error, provider_message_id, created_at
        FROM message_outbox
       WHERE message_id = $1
@@ -579,7 +613,7 @@ export async function claimDue(
             updated_at = $1
        FROM due
       WHERE o.id = due.id
-      RETURNING o.id, o.message_id, o.recipient, o.kind, o.channel, o.state, o.attempts,
+      RETURNING o.id, o.message_id, o.dedupe_key, o.recipient, o.kind, o.channel, o.state, o.attempts,
                 o.max_attempts, o.next_attempt_at, o.claimed_at, o.sent_at, o.last_error,
                 o.provider_message_id, o.created_at`,
     [now.toISOString(), limit],
@@ -623,6 +657,23 @@ export interface DeliveryReport {
  * leaves every row exactly where it is — pending, not failed, not lost. That is
  * the difference between "the church has not chosen a provider yet" and "the
  * church's messages failed".
+ *
+ * **Delivery semantics, stated precisely.** This is *at-most-once claiming* and
+ * *at-least-once attempting*:
+ *
+ *   • claiming is atomic (`FOR UPDATE SKIP LOCKED`), so two workers never work
+ *     the same row at the same time;
+ *   • a crash *after* the provider accepts a message but *before* the row is
+ *     marked `sent` leaves it `sending`. `reclaimStale()` returns it to the
+ *     queue, so it will be attempted again — and a duplicate email is possible;
+ *   • therefore the system does **not** promise exactly-once email delivery;
+ *   • the outbox row's `dedupe_key` is passed to the transport as
+ *     `idempotencyKey`. A provider that honours idempotency keys will drop the
+ *     duplicate; a provider that does not will send twice. That is a property of
+ *     the provider, and it is why no "exactly once" claim is made anywhere.
+ *
+ * The message itself is never at risk in any of these cases: it was saved before
+ * the queue existed, and delivery only ever changes outbox rows.
  */
 export async function deliverDue(
   db: MessageStore,
@@ -687,6 +738,12 @@ export async function deliverDue(
         text: composeNotificationText(message, reference),
         replyTo: message.email,
         reference,
+        /*
+         * Stable for the life of this notification, so a provider that supports
+         * idempotency keys collapses a duplicate caused by a crash between "the
+         * provider accepted it" and "the database recorded it".
+         */
+        idempotencyKey: row.dedupe_key,
       });
       await db.query(
         `UPDATE message_outbox

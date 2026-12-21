@@ -16,6 +16,7 @@ import { rateLimit } from "@/lib/ratelimit";
 import { recordActivity } from "@/lib/audit";
 import { actionErrorMessage } from "@/lib/auth/guards";
 import { appStore } from "@/lib/messages/app-store";
+import { bestEffort } from "@/lib/messages/resilience";
 import { configuredEmailTransport } from "@/lib/messages/email";
 import { createContactMessage, deliverDue } from "@/lib/messages/store";
 import { MESSAGE_CATEGORIES, isMessageCategory } from "@/lib/messages/types";
@@ -142,13 +143,19 @@ export async function submitContactMessage(
       /* The message is saved. Delivery can be retried from the inbox. */
     }
 
-    await recordActivity(null, {
-      action: "message.received",
-      entityType: "contact_message",
-      entityId: saved.id,
-      // Reference only: the log must never hold the message or the sender's details.
-      summary: `Contact message ${saved.reference} saved`,
-    });
+    /*
+     * Secondary. The message is saved; if the audit log is unavailable the
+     * visitor must still be told the truth — that their message was accepted.
+     */
+    await bestEffort(() =>
+      recordActivity(null, {
+        action: "message.received",
+        entityType: "contact_message",
+        entityId: saved.id,
+        // Reference only: the log must never hold the message or the sender's details.
+        summary: `Contact message ${saved.reference} saved`,
+      }),
+    );
 
     return {
       ok: true,

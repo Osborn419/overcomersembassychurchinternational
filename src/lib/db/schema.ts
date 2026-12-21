@@ -701,7 +701,7 @@ ALTER TABLE contact_messages
 
 -- Backfill only what is missing. Content, sender details and status are untouched.
 UPDATE contact_messages
-   SET reference = upper(left(replace(id::text, '-', ''), 8))
+   SET reference = upper(left(replace(id::text, '-', ''), 12))
  WHERE reference IS NULL;
 
 UPDATE contact_messages

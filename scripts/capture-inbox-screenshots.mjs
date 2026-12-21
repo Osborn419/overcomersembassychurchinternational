@@ -57,6 +57,40 @@ try {
   const page = await browser.newPage();
   page.setDefaultNavigationTimeout(120_000);
 
+  /*
+   * Browser-side diagnostics. The point of this job is to show the screen, and a
+   * screen that renders while the console is full of errors is not evidence of
+   * anything. Everything is printed; genuine errors fail the run.
+   */
+  const consoleMessages = [];
+  const pageErrors = [];
+  const failedRequests = [];
+  page.on("console", (message) => {
+    const type = message.type();
+    if (type !== "error" && type !== "warning") return;
+    const text = message.text().slice(0, 500);
+    // Development-only chatter, not a fault in the page.
+    if (/Download the React DevTools|Fast Refresh|\[Fast Refresh\]/i.test(text)) return;
+    consoleMessages.push({ type, text, url: page.url() });
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push({ text: String(error?.message || error).slice(0, 500), url: page.url() });
+  });
+  page.on("requestfailed", (request) => {
+    const url = request.url();
+    if (/favicon|__nextjs|hot-update|\.map$/i.test(url)) return;
+    failedRequests.push(`${request.failure()?.errorText || "failed"} ${url}`);
+  });
+
+  /** The Next.js development overlay, if it is present, as plain text. */
+  const overlayText = () =>
+    page.evaluate(() => {
+      const portal = document.querySelector("nextjs-portal");
+      const root = portal && portal.shadowRoot;
+      if (!root) return "";
+      return (root.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+    });
+
   /* ------------------------------------------- 1. a visitor sends a message */
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const contact = await page.goto(`${BASE}/contact`, { waitUntil: "networkidle2" });
@@ -120,6 +154,12 @@ try {
       );
       if (overflow390) fail("the inbox scrolls sideways at 390 px");
       else pass("the inbox fits 390 px without sideways scrolling");
+      const inboxOverlay = await overlayText();
+      if (inboxOverlay) {
+        console.log(`::notice::development overlay on the inbox: ${inboxOverlay}`);
+      } else {
+        pass("the inbox shows no development overlay");
+      }
       await shoot(page, "03-inbox-390");
 
       await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
@@ -146,6 +186,13 @@ try {
         if (/Pending/i.test(detailText)) pass("the delivery panel reports the notification as pending");
         else fail("the delivery panel did not report a pending notification");
 
+        const detailOverlay = await overlayText();
+        if (detailOverlay) {
+          console.log(`::notice::development overlay on a message: ${detailOverlay}`);
+        } else {
+          pass("a message shows no development overlay");
+        }
+
         await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
         await page.reload({ waitUntil: "networkidle2" });
         await shoot(page, "05-message-390");
@@ -155,6 +202,34 @@ try {
         await shoot(page, "06-message-desktop");
       }
     }
+  }
+
+  /* --------------------------------------------------- diagnostics, reported */
+  for (const message of consoleMessages) {
+    console.log(`::notice::console.${message.type} at ${message.url}: ${message.text}`);
+  }
+  for (const error of pageErrors) {
+    console.log(`::notice::pageerror at ${error.url}: ${error.text}`);
+  }
+  for (const request of failedRequests) {
+    console.log(`::notice::requestfailed: ${request}`);
+  }
+
+  const genuineConsole = consoleMessages.filter((message) => message.type === "error");
+  if (genuineConsole.length) {
+    fail(`the browser console reported ${genuineConsole.length} error(s): ${genuineConsole[0].text}`);
+  } else {
+    pass("the browser console reported no errors");
+  }
+  if (pageErrors.length) {
+    fail(`the page threw ${pageErrors.length} uncaught error(s): ${pageErrors[0].text}`);
+  } else {
+    pass("no uncaught page errors");
+  }
+  if (failedRequests.length) {
+    fail(`${failedRequests.length} request(s) failed: ${failedRequests[0]}`);
+  } else {
+    pass("every request the pages made succeeded");
   }
 
   await writeFile(
@@ -167,6 +242,9 @@ try {
       `base: ${BASE}`,
       `synthetic reference: ${reference || "(none)"}`,
       `failures: ${failures.length === 0 ? "none" : failures.join(" | ")}`,
+      `console messages: ${consoleMessages.length === 0 ? "none" : consoleMessages.map((m) => `${m.type}: ${m.text}`).join(" || ")}`,
+      `page errors: ${pageErrors.length === 0 ? "none" : pageErrors.map((p) => p.text).join(" || ")}`,
+      `failed requests: ${failedRequests.length === 0 ? "none" : failedRequests.join(" || ")}`,
       "",
       "No real contact message is present in these images.",
     ].join("\n"),

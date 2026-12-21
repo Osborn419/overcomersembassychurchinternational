@@ -76,11 +76,17 @@ export default async function MessageDetailPage({
   const { id } = await params;
   if (!UUID.test(id)) notFound();
 
-  const message = await getMessage(appStore, id);
-  if (!message) notFound();
+  const initial = await getMessage(appStore, id);
+  if (!initial) notFound();
 
-  // Reading a message is itself a recorded act, and only happens once.
+  /*
+   * Reading a message is itself a recorded act, and only happens once. The
+   * message is then re-read, so what the page shows is the timestamp the
+   * database actually holds rather than the value from before the write — the
+   * first view must not say "Not read yet" about a read it just performed.
+   */
   await markRead(appStore, id, actor);
+  const message = (await getMessage(appStore, id)) ?? initial;
 
   // Sequential: one embedded connection, so parallel queries gain nothing.
   const notes = await getNotes(appStore, id);
