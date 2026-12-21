@@ -328,9 +328,18 @@ try {
      * A stable marker. Annotations from this step are not reliable, so the CI
      * workflow greps the log for this line and reports it in the job name.
      */
+    const heads = genuineConsole
+      .map((message, index) => `[${index}] ${String(message.text).replace(/\s+/g, " ").slice(0, 150)}`)
+      .join(" | ");
+    let overlay = "";
+    try {
+      overlay = String(await overlayText()).replace(/\s+/g, " ").slice(0, 240);
+    } catch {
+      overlay = "(unreadable)";
+    }
     writeSync(
       1,
-      `DIAGNOSTIC console ${genuineConsole.length} error(s); head: ${String(first).replace(/\s+/g, " ").slice(0, 160)} ; tail: ${String(first).replace(/\s+/g, " ").slice(-560)}${detail.replace(/\s+/g, " ").slice(0, 200)}\n`,
+      `DIAGNOSTIC ${genuineConsole.length} console errors: ${heads} ; overlay: ${overlay}${detail.replace(/\s+/g, " ").slice(0, 160)}\n`,
     );
   } else {
     pass("the browser console reported no errors");
