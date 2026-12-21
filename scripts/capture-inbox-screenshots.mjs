@@ -342,7 +342,8 @@ try {
       .join(" | ");
     let overlay = "";
     try {
-      overlay = String(await overlayText()).replace(/\s+/g, " ").slice(0, 240);
+      const full = String(await overlayText()).replace(/\s+/g, " ");
+      overlay = full.slice(-700);
     } catch {
       overlay = "(unreadable)";
     }
