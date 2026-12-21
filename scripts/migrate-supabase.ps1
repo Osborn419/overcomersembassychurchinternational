@@ -75,7 +75,11 @@ param(
     # the unattended regression suite can exercise the runner without a console.
     # Never use it for a real run: a value in a pipe can be read by other
     # processes on the machine, which is exactly why the normal path prompts.
-    [switch]$PasswordFromStandardInput
+    [switch]$PasswordFromStandardInput,
+
+    # Testing only, for the same reason and with the same warning: reads the
+    # confirmation phrase from standard input instead of prompting.
+    [switch]$ConfirmationFromStandardInput
 )
 
 Set-StrictMode -Version Latest
@@ -326,7 +330,13 @@ try {
         Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
         Write-Host ''
 
-        $typed = Read-Host "Type exactly: $ConfirmationPhrase"
+        if ($ConfirmationFromStandardInput) {
+            $typed = [Console]::In.ReadLine()
+            if ($null -eq $typed) { $typed = '' }
+        }
+        else {
+            $typed = Read-Host "Type exactly: $ConfirmationPhrase"
+        }
         if ($typed -cne $ConfirmationPhrase) {
             Write-Host ''
             Write-Fail 'confirmation phrase did not match exactly; nothing was written'

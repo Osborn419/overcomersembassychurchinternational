@@ -146,7 +146,7 @@ function Invoke-Runner {
 
     $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' +
                (Join-Path $Root 'scripts\migrate-supabase.ps1') + '" -CaPath "' +
-               (Join-Path $Root 'ca\test-ca.crt') + '"' + ' -PasswordFromStandardInput'
+               (Join-Path $Root 'ca\test-ca.crt') + '"' + ' -PasswordFromStandardInput -ConfirmationFromStandardInput'
     if ($ExtraArguments.Count -gt 0) { $argLine = $argLine + ' ' + ($ExtraArguments -join ' ') }
 
     $si = New-Object System.Diagnostics.ProcessStartInfo
