@@ -41,6 +41,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+trap {
+    Write-Host ('::error title=harness crash::' + $_.Exception.Message)
+    exit 9
+}
+
 $here       = $PSScriptRoot
 $scriptsDir = Split-Path -Parent $here
 $target     = Join-Path $scriptsDir 'migrate-supabase.ps1'
@@ -170,8 +175,14 @@ function Invoke-Runner {
 
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.ReadToEndAsync()
-    $process.StandardInput.Write((($StdinLines -join "`r`n") + "`r`n"))
-    $process.StandardInput.Close()
+    try {
+        $process.StandardInput.Write((($StdinLines -join "`r`n") + "`r`n"))
+        $process.StandardInput.Close()
+    }
+    catch {
+        # The child can exit before it reads every line - a precondition failure
+        # never reaches the phrase prompt. A closed pipe is not a test failure.
+    }
     [void]$process.WaitForExit()
 
     $text = $stdoutTask.Result + $stderrTask.Result
@@ -192,7 +203,10 @@ function Add-Result {
         Result = $(if ($Pass) { 'PASS' } else { 'FAIL' })
         Detail = $Detail
     }
-    if (-not $Pass) { $script:failures++ }
+    if (-not $Pass) {
+        $script:failures++
+        Write-Host ('::error title={0}::{1}' -f $Name, $Detail)
+    }
     $colour = if ($Pass) { 'Green' } else { 'Red' }
     Write-Host ('  [{0}] {1} - {2}' -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Name, $Detail) -ForegroundColor $colour
 }
