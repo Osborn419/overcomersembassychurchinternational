@@ -78,7 +78,12 @@ try {
     { timeout: 60_000 },
   );
   const bodyText = await page.evaluate(() => document.body.innerText);
-  const reference = (bodyText.match(/Reference\s+([0-9A-F]{8})/) || [])[1] || "";
+  /*
+   * The confirmation renders the word in small caps (CSS `uppercase`), so the
+   * browser reports "REFERENCE ABC12345". Match case-insensitively rather than
+   * assuming the markup's capitalisation.
+   */
+  const reference = ((bodyText.match(/reference\s+([0-9a-f]{8})/i) || [])[1] || "").toUpperCase();
   if (reference) pass(`a synthetic message was saved with reference ${reference}`);
   else fail("the confirmation did not show a reference");
   await shoot(page, "02-contact-confirmation-390");
