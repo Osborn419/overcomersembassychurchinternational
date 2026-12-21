@@ -30,9 +30,13 @@ const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 
 const failures = [];
+/*
+ * Passes go to the log only. GitHub keeps a limited number of annotations per
+ * step, and a page of green notices pushes the one that matters — the failure —
+ * out of the list.
+ */
 const pass = (message) => {
   console.log(`PASS ${message}`);
-  console.log(`::notice::PASS ${message}`);
 };
 const fail = (message) => {
   console.log(`FAIL ${message}`);
@@ -45,7 +49,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function shoot(page, name, fullPage = true) {
   await mkdir(SHOT_DIR, { recursive: true });
   await page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage });
-  console.log(`::notice::wrote ${SHOT_DIR}/${name}.png`);
+  console.log(`wrote ${SHOT_DIR}/${name}.png`);
 }
 
 /**
@@ -221,7 +225,7 @@ try {
       else pass("the inbox fits 390 px without sideways scrolling");
       const inboxOverlay = await overlayText();
       if (inboxOverlay) {
-        console.log(`::notice::development overlay on the inbox: ${inboxOverlay}`);
+        console.log(`development overlay on the inbox: ${inboxOverlay}`);
       } else {
         pass("the inbox shows no development overlay");
       }
@@ -253,7 +257,7 @@ try {
 
         const detailOverlay = await overlayText();
         if (detailOverlay) {
-          console.log(`::notice::development overlay on a message: ${detailOverlay}`);
+          console.log(`development overlay on a message: ${detailOverlay}`);
         } else {
           pass("a message shows no development overlay");
         }
@@ -272,13 +276,13 @@ try {
   /* --------------------------------------------------- diagnostics, reported */
   const describedConsole = await Promise.all(consolePromises);
   for (const message of describedConsole) {
-    console.log(`::notice::console.${message.type} at ${message.url}: ${message.text}`);
+    console.log(`console.${message.type} at ${message.url}: ${message.text}`);
   }
   for (const error of pageErrors) {
-    console.log(`::notice::pageerror at ${error.url}: ${error.text}`);
+    console.log(`pageerror at ${error.url}: ${error.text}`);
   }
   for (const request of failedRequests) {
-    console.log(`::notice::requestfailed: ${request}`);
+    console.log(`requestfailed: ${request}`);
   }
 
   const genuineConsole = describedConsole.filter((message) => message.type === "error");
@@ -292,8 +296,7 @@ try {
       detail = ` | diff unavailable: ${String(error).slice(0, 200)}`;
     }
     fail(`the browser console reported ${genuineConsole.length} error(s): ${first}${detail}`);
-    // A separate notice carries more of the text than an annotation allows.
-    console.log(`::notice::first console error, in full: ${first}`);
+    console.log(`first console error, in full: ${first}`);
   } else {
     pass("the browser console reported no errors");
   }
