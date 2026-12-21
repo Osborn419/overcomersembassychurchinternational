@@ -38,9 +38,23 @@ const failures = [];
 const pass = (message) => {
   console.log(`PASS ${message}`);
 };
+/**
+ * Workflow commands are line-based: a message containing a newline — and React's
+ * hydration warning does — is silently dropped as a malformed annotation. The
+ * three escapes below are the documented ones.
+ */
+const annotate = (level, message) => {
+  const escaped = String(message)
+    .slice(0, 4000)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+  console.log(`::${level}::${escaped}`);
+};
+
 const fail = (message) => {
   console.log(`FAIL ${message}`);
-  console.log(`::error::${message}`);
+  annotate("error", message);
   failures.push(message);
 };
 
