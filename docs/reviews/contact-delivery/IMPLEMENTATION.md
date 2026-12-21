@@ -59,6 +59,10 @@ false of the church.
 
 * `contact_messages` gains `reference`, `category`, `assigned_to`, `first_read_at`,
   `responded_at`, `archived_at`, `updated_at`.
+* References are **12 hexadecimal characters (48 bits)**, with the unique index and a three-attempt
+  retry as the real guarantee. They are no longer described as collision-proof: eight characters
+  would have been 32 bits, where the birthday bound reaches a 1-in-a-million chance near 93
+  messages.
 * Backfill: a reference derived from the id, and `category = 'general'` where null. **No other
   column is written.** Sender, wording, status and creation time are untouched.
 * New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` (+ indexes).
@@ -80,6 +84,29 @@ Its contents are **not** reproduced here, in any log, in any test, or in the scr
 evidence — the evidence below was captured against a local development database containing
 synthetic messages only. On the live site it will appear in the inbox as the oldest unread message;
 the church office opens it first.
+
+## 4a. Delivery semantics, stated precisely
+
+The queue does **not** promise exactly-once email delivery, and nothing in this document should be
+read as claiming it.
+
+* **Claiming is at most once.** `claimDue()` moves a row to `sending` inside one atomic statement
+  (`FOR UPDATE SKIP LOCKED`), so two workers never hold the same notification.
+* **Attempting is at least once.** If the process dies after the provider accepts a message but
+  before the row is written as `sent`, the row stays `sending`; `reclaimStale()` returns it to the
+  queue after fifteen minutes and it is attempted again. A duplicate email is possible in that
+  window.
+* **Provider idempotency is passed, not assumed.** The row's `dedupe_key` travels to the transport
+  as `idempotencyKey`. A provider that honours it will collapse the duplicate; a provider that does
+  not will send twice. Which of those happens is a property of the provider the church chooses under
+  X15, and it must be checked against that provider's documentation before any claim is made.
+* **The message is never at risk.** Delivery only ever changes outbox rows. The message, its
+  sender's details and its handling history are written before the queue exists and are never
+  rewritten by a delivery outcome.
+* **Secondary writes cannot fail a submission.** After the primary insert, the timeline entry, the
+  queue row and the activity-log entry are all best-effort; a failure increments a counter that is
+  returned to the caller and never becomes an error the visitor sees. Tests cover a failed timeline
+  write, a failed queue write and a queued notification that survives both.
 
 ## 5. Permissions — enforced server-side, proven by request
 
@@ -172,17 +199,48 @@ These contain synthetic data only. They are evidence that the pages render and w
 CI screenshots above are the visual evidence. **Still outstanding:** the same screenshots taken
 against the deployed production inbox, once the migration has run there.
 
-## 8. Release runbook (not yet performed — this branch is unmerged)
+## 8. Production release procedure — not performed, and not to be performed without approval
 
-1. Back up the production database.
-2. Run `npm run db:migrate` against production **before** the deployment goes live (migration 010
-   must be recorded, or every database-backed page fails fast by design).
-3. Deploy. Open `/admin/messages`; confirm the 16 December message is present, unread, wording
-   intact, and that its notification reads **Pending**.
-4. Submit one labelled test message from `/contact`; confirm it reaches the inbox, that the
-   reference shown to the visitor matches the record, and that delivery reads **Pending**.
-5. Archive the labelled test message. Leave the genuine message untouched.
-6. Record the results in the tracker (MSG10 → 5 only when steps 3–5 are observed on production).
+**Nothing here has been run against production.** Migration 010 is not applied there; a read-only
+check confirms `contact_messages` still has exactly one row, still `new`, still created
+`2026-12-16 08:20:41 UTC`, and no `reference` column exists yet.
+
+The order is not negotiable. Production **verifies** its migrations rather than applying them, so a
+deployment that arrives before the schema step makes every database-backed page fail fast:
+
+1. **Approval.** Written approval from the church (owner) for a production schema change and a
+   deployment. Nothing below happens before that.
+2. **Backup.** Take the encrypted backup described in `docs/OPERATIONS.md` §Backups and record its
+   id. Verify it restores before relying on it.
+3. **Preflight, read-only.** Against production, confirm the current state:
+   `SELECT count(*) FROM contact_messages;` (expect 1) and
+   `SELECT column_name FROM information_schema.columns WHERE table_name = 'contact_messages';`
+   (expect no `reference`). Record both.
+4. **Schema step, before any traffic reaches the new build:**
+   `DATABASE_URL=<production> npm run db:migrate`
+   The runner applies `010_message_delivery` atomically and records it by name.
+5. **Verify the schema step, read-only:**
+   * `SELECT name FROM schema_migrations ORDER BY name;` — `010_message_delivery` present;
+   * `SELECT column_name FROM information_schema.columns WHERE table_name = 'contact_messages';` —
+     the new columns present;
+   * `SELECT to_regclass('public.message_outbox');` — not null;
+   * `SELECT id, reference, category, status, created_at FROM contact_messages;` — **one row**, the
+     original timestamp unchanged, a 12-character reference added, `category = 'general'`, status
+     still `new`. If anything else changed, stop and restore from step 2.
+6. **Deploy** the reviewed commit (the host builds; migrations are not part of the build).
+7. **Acceptance on production,** in this order:
+   * `/admin/messages` as an administrator with `messages.manage`: the 16 December message is
+     listed, unread, wording intact;
+   * its notification reads **Pending**, and the banner says email is not configured;
+   * submit one clearly labelled test message from `/contact`; the reference shown matches a record
+     in the inbox; its notification is **Pending**;
+   * archive the labelled test message (a state change, not a deletion);
+   * try `/admin/messages` signed out and as a member: both are refused.
+8. **Record the results** in the tracker. MSG10 only moves to **5** after step 7 has been observed.
+
+**Rollback.** The migration adds columns, tables and indexes and rewrites no existing value. Rolling
+back the deployment leaves the new schema unused, and the previous code ignores it. The database
+restore in step 2 is the fallback for anything worse.
 
 ## 9. Still open
 

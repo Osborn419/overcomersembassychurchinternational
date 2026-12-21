@@ -62,41 +62,42 @@ try {
    * screen that renders while the console is full of errors is not evidence of
    * anything. Everything is printed; genuine errors fail the run.
    */
-  const consoleMessages = [];
+  /*
+   * Console arguments are read **as the message arrives**: Puppeteer's handles
+   * become invalid after the next navigation, and React's hydration diff lives
+   * in the arguments rather than in `message.text()`.
+   */
+  const consolePromises = [];
   const pageErrors = [];
   const failedRequests = [];
+
   page.on("console", (message) => {
     const type = message.type();
     if (type !== "error" && type !== "warning") return;
-    // Development-only chatter, not a fault in the page.
     if (/Download the React DevTools|Fast Refresh|\[Fast Refresh\]/i.test(message.text())) return;
-    consoleMessages.push({ type, message, url: page.url() });
+    const url = page.url();
+    consolePromises.push(
+      (async () => {
+        let args = [];
+        try {
+          args = await Promise.all(
+            message.args().map((handle) => handle.jsonValue().catch(() => null)),
+          );
+        } catch {
+          args = [];
+        }
+        const text = [
+          message.text(),
+          ...args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))),
+        ]
+          .filter(Boolean)
+          .join(" | ")
+          .slice(0, 4000);
+        return { type, text, url };
+      })(),
+    );
   });
 
-  /**
-   * React logs a hydration mismatch as a format string plus separate arguments,
-   * and the useful part — the differing attribute — is one of those arguments.
-   * `message.text()` alone stops before it, so the arguments are read too.
-   */
-  const describeConsole = async () => {
-    const described = [];
-    for (const entry of consoleMessages) {
-      let args = [];
-      try {
-        args = await Promise.all(
-          entry.message.args().map((handle) => handle.jsonValue().catch(() => null)),
-        );
-      } catch {
-        args = [];
-      }
-      const text = [entry.message.text(), ...args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg)))]
-        .filter(Boolean)
-        .join(" | ")
-        .slice(0, 4000);
-      described.push({ type: entry.type, text, url: entry.url });
-    }
-    return described;
-  };
   page.on("pageerror", (error) => {
     pageErrors.push({ text: String(error?.message || error).slice(0, 2000), url: page.url() });
   });
@@ -112,7 +113,10 @@ try {
       const portal = document.querySelector("nextjs-portal");
       const root = portal && portal.shadowRoot;
       if (!root) return "";
-      return (root.textContent || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+      // Stylesheets in the shadow root dominate textContent; strip them first.
+      const clone = root.cloneNode(true);
+      clone.querySelectorAll("style,script").forEach((node) => node.remove());
+      return (clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 2000);
     });
 
   /* ------------------------------------------- 1. a visitor sends a message */
@@ -229,7 +233,7 @@ try {
   }
 
   /* --------------------------------------------------- diagnostics, reported */
-  const describedConsole = await describeConsole();
+  const describedConsole = await Promise.all(consolePromises);
   for (const message of describedConsole) {
     console.log(`::notice::console.${message.type} at ${message.url}: ${message.text}`);
   }
@@ -242,7 +246,10 @@ try {
 
   const genuineConsole = describedConsole.filter((message) => message.type === "error");
   if (genuineConsole.length) {
-    fail(`the browser console reported ${genuineConsole.length} error(s): ${genuineConsole[0].text}`);
+    const first = genuineConsole[0].text;
+    fail(`the browser console reported ${genuineConsole.length} error(s): ${first}`);
+    // A separate notice carries more of the text than an annotation allows.
+    console.log(`::notice::first console error, in full: ${first}`);
   } else {
     pass("the browser console reported no errors");
   }
