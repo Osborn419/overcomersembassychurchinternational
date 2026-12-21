@@ -73,6 +73,27 @@ Status never rises on the strength of a build or a screenshot alone.
 
 ## 3. Requirement register
 
+### Phase 1b — contact message reliability (MSG series)
+
+**A live defect, not a future feature.** A visitor submits the contact form, is told
+"Message received", and the church never sees the message. The full investigation is in
+[`docs/reviews/contact-delivery-audit.md`](reviews/contact-delivery-audit.md); the short
+version is that messages are written to `contact_messages` and nothing reads them, and no
+email code exists anywhere in the repository. One message has sat unread since 16 December.
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| MSG1 | Audit the whole contact pipeline | **2** | Platform engineering | Trace form → action → validation → database → email → inbox → logs → production configuration, and say exactly where it breaks | — | `contact-form.tsx`, `src/lib/actions/public.ts`, `contact_messages`, all 37 tables | Repo-wide search for mail libraries; read path check; production row query | Audit written with file and line references, plus the production row (§3 of the audit) |
+| MSG2 | Message record and status model | **2** | Platform engineering | Extend `contact_messages` with category, read/unread, assignment, in-progress, responded, archived, handler, internal notes and a retention field; existing rows stay valid | MSG1 | `contact_messages`, migration, admin forms | Migration on a copy; old rows readable; status transitions tested | A message moved through every state, with who did it recorded |
+| MSG3 | Administrator inbox | **1** | Platform engineering | `/admin/messages`: list, unread count, filters by date, category, status, handler; search; detail view; assignment; internal notes | MSG2, G1 | new admin area, navigation, queries | 401 for anonymous, 403 without the permission, tenant isolation | Inbox in production showing a real message end to end |
+| MSG4 | Email provider and sender identity | **1 / 6** | Platform engineering + Church office | Choose a provider and a church-controlled sending domain with SPF, DKIM and DMARC; the recipient stays `overcomersembassychurch@gmail.com` until another is approved | X15 | env secrets, provider module | Test send from the real domain; header check; spam-folder check | A message received in the church mailbox, with headers |
+| MSG5 | Database-backed outbox with retries | **1** | Platform engineering | `message_outbox`: pending / sending / sent / failed / abandoned, attempts, next attempt, last error; a worker or scheduled route drains it with backoff | MSG2, MSG4 | new table, delivery runner, admin indicators | Temporary provider failure; retry; no loss; no duplicate send | Forced outage, then delivery after recovery, one email only |
+| MSG6 | Routing and permissions | **1** | Platform engineering | Route by category to the right recipients; pastoral detail never goes to a general list; new permission `messages.manage`; administrators see only what their role allows | MSG3, G1 | `rbac.ts`, outbox routing | Role matrix across inbox and email routing | A pastoral-category message that never reaches a general administrator |
+| MSG7 | Visitor acknowledgement | **1** | Platform engineering | Confirm the message is **saved**, not that it was delivered to a person; optional acknowledgement email with the reference | MSG5 | form copy, email template | Wording review; send failure does not lose the message | A submitter receives the acknowledgement, and the message is still in the inbox |
+| MSG8 | Bounce handling and alerting | **1** | Platform engineering | Record provider errors and bounces; retry temporary failures; surface persistent failure in the inbox and to the administrator; allow a manual resend | MSG5 | outbox, inbox, alerts | Bounce simulation; repeated failure alert; resend without duplicate | A bounced notification visible and resent |
+| MSG9 | Privacy, retention and abuse control | **3** | Platform engineering | Keep contact separate from prayer; rate limit (exists, 4/hour/IP); spam guard; retention and deletion rules; no message text in logs | MSG2 | actions, schema, logs | Rate limit test; log inspection shows no body text | Retention job and a clean log sample |
+| MSG10 | Production acceptance | **1** | Platform engineering + Church office | Submit a labelled test message on production; verify row, inbox, church email, acknowledgement; break delivery and prove retry without loss or duplication; prove an unauthorised user cannot read it; remove the test records | MSG3–MSG9 | production | The nine-step checklist in the audit §5 | A run id plus screenshots, and a database check that no test row remains |
+
 ### Phase 2 — public content and publishing architecture
 
 | ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
@@ -163,6 +184,32 @@ attributed, and never presented as verified fact.
 and the approved portraits already render — but nothing biographical is verified, approved
 or published, and no biography code exists yet.
 
+### Phase 2f — online giving (GIV series)
+
+The Giving page today publishes the church's two approved MTN Mobile Money accounts and
+nothing else (`GIVING_ACCOUNTS` in `src/lib/church.ts`, rendered by
+`src/app/(site)/giving/page.tsx`, with `giving_channels` available for administrator-entered
+methods). There is no payment integration, no transaction record, no receipt, and no finance
+area in the administration. The working paper is
+[`docs/reviews/giving/payment-provider-evaluation.md`](reviews/giving/payment-provider-evaluation.md).
+
+**Two boundaries that do not move:** the church owns the merchant account and approves the
+settlement destination; and no receipt is ever described as tax-deductible without a written
+confirmation from the church's advisers.
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| GIV1 | Provider evaluation and decision | **2** | Church office + Platform engineering | Compare Paystack, Hubtel and Flutterwave against the ten hard requirements; get the nine open questions answered in writing; record the decision | X12 | `docs/reviews/giving/payment-provider-evaluation.md` | Sandbox matrix: success, pending, failure, timeout, duplicate webhook, refund, forged webhook | A signed decision note naming the provider and its answers |
+| GIV2 | Church-owned merchant account and settlement | **1 / 6** | Head Pastor + Church office | Open the account in the church's registered name; approve the settlement destination in writing; never settle to a personal wallet | X13 | provider dashboard, no code | KYC and settlement confirmed by the provider | Provider confirmation that the account is the church's |
+| GIV3 | Giving data model | **1** | Platform engineering | `donations` (own reference, donor details optional, category, amount, currency, method, status), `payment_events` (every webhook and verification, append-only), `receipts` (number, issued at, snapshot), `reconciliation` decisions; unique constraints that make repeats harmless | GIV1 | migration, new tables | Idempotency under duplicate callbacks; unique receipt numbering | A duplicate callback that changes nothing |
+| GIV4 | Public giving flow | **1** | Platform engineering | Amount presets and custom amount, category, GHS display, method choice, review screen before confirmation, hosted checkout handoff, result page for success / pending / failed | GIV1, GIV3 | `/giving`, new components, provider adapter | Amount validation; currency display; abandoned checkout; mobile 390 px | The full journey on a phone, recorded |
+| GIV5 | Server-side verification and webhooks | **1** | Platform engineering | Verify every transaction with the provider before marking it paid; verify webhook signatures; reject forged or replayed callbacks; never trust the return URL | GIV3 | webhook route, adapter | Forged signature rejected; redirect-only does not mark paid; replay is a no-op | Test-mode proofs for each case |
+| GIV6 | Receipts | **1** | Platform engineering | Unique numbering; PDF generation; email delivery from the outbox; retrieve and resend by reference; snapshot of the fields at issue | GIV3, MSG5 | receipts, email templates, portal route | PDF content check; resend does not duplicate the payment; no tax language | A real receipt, emailed and downloadable |
+| GIV7 | Direct MoMo and reconciliation | **2** | Church office + Platform engineering | Keep both published accounts; explain that a direct transfer needs reconciliation; acknowledgement is "pending verification", never a receipt; an administrator confirms against the statement with an audit record | GIV3 | `/giving`, `/admin/giving`, reconciliation table | No receipt for an unverified transfer; decision recorded with who and when | A direct transfer reconciled by an authorised administrator |
+| GIV8 | Administration giving area | **1** | Platform engineering | `/admin/giving`: transactions with filters, statuses, references, receipts, resend, reconciliation queue, refunds and disputes, exports, audit view | GIV3, G1 | new admin area, exports | Permission matrix; export content check; no donor data in logs | A finance administrator working a real (small) donation |
+| GIV9 | Permissions and donor privacy | **2** | Platform engineering | `finance.view` exists and is sensitive; add `giving.manage` and `giving.export`; giving private by default; no public donor list without a separate decision | G1 | `rbac.ts`, admin guards | 401/403 across every giving endpoint; anonymous cannot read a donation | Role matrix run in production |
+| GIV10 | Production acceptance | **1** | Church office + Platform engineering | One small real donation end to end, its receipt, one refund, one reconciliation, one abandoned payment, then the evidence pack | GIV1–GIV9 | production, provider dashboard | The whole matrix, with provider references matched | Provider settlement line matched to OECI records; no test data left |
+
 ### Phase 3 — live video
 
 | ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
@@ -250,8 +297,10 @@ or published, and no biography code exists yet.
 | Phase | Requirement IDs |
 |---|---|
 | 1 (this PR) | Documentation, register, architecture and risk assessment |
+| 1b | MSG1–MSG10 — contact-message reliability: a live defect, fixed before new features |
 | 2 | E1, E3, E4, E5, A1, A2, A3, A4, P1–P5, G1 (partial); V-series runs beside it, gated on V4 |
 | 2d | B1–B12 — the Head Pastor's biography, parallel to 2a–2c and gated on B4; must finish before Phase 8 |
+| 2f | GIV1–GIV10 — online giving, gated on X12 (provider) and X13 (merchant account) |
 | 3 | L1–L5 |
 | 4 | AI1–AI6 |
 | 5 | S1–S5 |
@@ -260,10 +309,14 @@ or published, and no biography code exists yet.
 | 8 | H1–H3 |
 | 9 | Q1–Q3 |
 
-Order is deliberate: publishing systems first (they generate the content the live
-section, the assistant and the search work all depend on), the assistant before media
-SEO (so its citations point at pages that exist), the biography once its facts are verified
-and approved (so the assistant can answer about the Pastor from approved text), the tutorial
+Order is deliberate. **Message delivery comes first (1b) because it is not a feature but a
+fault**: people have already written to the church and been ignored, and no new feature should
+be built on top of that. Then publishing systems, which generate the content the live section,
+the assistant and the search work all depend on; giving after promotions, because it needs the
+media pipeline, an approved merchant account and a finance permission model that already
+exists; the assistant before media SEO (so its citations point at pages that exist); the
+biography once its facts are verified and approved (so the assistant can answer about the
+Pastor from approved text); the tutorial
 last (so it cannot
 document a product that has not shipped).
 
@@ -284,6 +337,8 @@ A preservation check, so no requirement is dropped when the register grows:
 | Members' portal and administration — academy, quizzes, results, achievements, certificates, registration, notifications, prayer privacy, permissions, reports, audit, recovery | M1, G1–G3, N1, T1 |
 | Help Centre and tutorial — keep the current tutorial until the platform is finished, then re-record and update captions, chapters, poster and guides | H1–H3 |
 | Church exterior photograph — genuine photograph enhanced, original kept, nothing replaced before approval, real mobile and desktop screenshots after the swap | V1–V7 |
+| **Online giving** — one-time giving, categories, custom amount, GHS, Mobile Money and cards, review screen, secure checkout, references, success/pending/failed, receipts by email, reconciliation of direct MoMo, finance dashboard | **GIV1–GIV10** |
+| **Contact messages and administrator inbox** — audit of the live failure, reliable storage, inbox with workflow, email delivery with retries, acknowledgement, privacy, production proof | **MSG1–MSG10** |
 | **Head Pastor's biography** — official profile and dedicated page, proposed vision and mission, privacy, approval, revision history | **B1–B12** |
 
 ## 5. Decisions and approvals required from you
@@ -301,6 +356,13 @@ A preservation check, so no requirement is dropped when the register grows:
 | X9 | **Biography verification** — who confirms the missing details (Bible school name and dates, tertiary institution and programme, current study, building timeline), and by when | B1 cannot reach S1 without it; nothing can be drafted | Nothing drafted from the unconfirmed facts |
 | X10 | **What he wants public** — birth date, school grades, family background, the demolished building, naming his spiritual father | A respectful biography may carry less than the register | The register's minimum is used; nothing extra published |
 | X11 | **Legal review** — whether any contested material is contemplated at all | Anything contested needs legal review before it is written | No contested material published |
+| X12 | **Payment provider** — Paystack, Hubtel or Flutterwave, chosen on the written answers to the nine questions in the evaluation paper | No account, no checkout, no money. GIV1–GIV10 stop | Nothing integrated; the two MoMo accounts remain the only way to give |
+| X13 | **Merchant account and settlement destination** — the account must be in the church's registered name, and the church must approve where money lands | Settlement to a personal wallet would be a governance failure, not a convenience | No live payments |
+| X14 | **Giving categories** — general offering, tithe, missions, building fund, special programmes, or a shorter list | Categories appear on receipts and in reports | Only "General offering" until approved |
+| X15 | **Email provider and sending domain** — a provider and a church-controlled domain with SPF, DKIM and DMARC; the recipient stays the church Gmail until changed | MSG4 needs it; without it notifications stay unsent | Messages saved and visible in the inbox, no email |
+| X16 | **Notification recipients and routing** — which address or addresses hear about which category, and who handles pastoral-category messages | Determines MSG6 and protects privacy | Only the church office address, general categories only |
+| X17 | **Receipt wording, numbering and retention** — including an explicit statement that no tax claim is made unless the church's advisers confirm one | GIV6 cannot issue a receipt without it | No receipts issued |
+| X18 | **International giving** — whether cards from outside Ghana are enabled at launch, and in which currency | Affects GIV4 and the provider configuration | Ghana only (GHS) at launch |
 
 ---
 

@@ -247,6 +247,62 @@ refused in the server action, not merely hidden in the UI.
 never state his testimony as fact, and must decline questions about family, former
 marriage or private matters with the same honesty it uses elsewhere.
 
+### 3.9 Contact-message delivery (Phase 1b — a live defect)
+
+The audit (`docs/reviews/contact-delivery-audit.md`) found that the platform has storage but
+no delivery: `submitContactMessage` writes a row and returns a friendly message, and nothing
+reads that row or sends anything. The database confirms it — one message, unread since
+16 December, and no column anywhere that could hold a delivery attempt.
+
+**Proposed shape:**
+
+* `contact_messages` keeps the message and gains the workflow fields it was designed for:
+  category, read state, assignee, status (`new`, `in_progress`, `responded`, `archived`),
+  handler, internal notes, retention date.
+* `message_outbox` — one row per notification owed: `state` (`pending`, `sending`, `sent`,
+  `failed`, `abandoned`), `attempts`, `next_attempt_at`, `last_error`, `provider_message_id`,
+  and a deduplication key per (message, recipient). A provider outage becomes a delay, never
+  a loss.
+* A delivery runner drains the outbox with exponential backoff; the inbox shows the state of
+  every notification so an administrator can see "saved, email failed" rather than nothing.
+* `messages.manage` joins the permission catalogue; routing maps a category to recipients
+  and never copies pastoral detail to a general list.
+
+**Sender identity:** the church's Gmail address is a fine *recipient*, but it is a poor
+*sender* — mail sent as `gmail.com` from a server fails SPF and lands in spam. A
+church-controlled domain with SPF, DKIM and DMARC is part of MSG4 and is decision X15.
+
+### 3.10 Online giving (Phase 2f)
+
+Today: two published MTN MoMo accounts, a safety notice asking donors to match the
+registered name, and nothing else. No payment integration, no transaction table, no receipt,
+no finance administration area. `finance.view` already exists and is marked sensitive; the
+finance role holds it.
+
+**Proposed shape:**
+
+* A provider adapter (`src/lib/payments/<provider>.ts`) that creates a checkout for a
+  `donation` row OECI itself has created, and a webhook route that verifies a signature and
+  then **independently verifies the transaction** with the provider before anything changes.
+* `donations` — OECI reference (unique), provider reference (unique), donor details
+  (optional, private), category, amount, currency, method, status
+  (`pending`, `paid`, `failed`, `refunded`, `awaiting_reconciliation`), timestamps.
+* `payment_events` — append-only: every webhook body hash, verification result, transition,
+  and the identity of any administrator who acted. This is both the audit trail and the
+  evidence for a dispute.
+* `receipts` — unique number, issued timestamp, a frozen snapshot of the fields printed on
+  it, so a reprint years later cannot drift from what was sent.
+* `reconciliation` — direct MoMo transfers the church confirms by hand, with who confirmed
+  it and against which statement line.
+* **No card fields exist in OECI's forms.** Hosted checkout only, which keeps OECI out of
+  card-data scope entirely.
+* Idempotency is enforced in the database (unique provider reference + a state machine),
+  not in the handler, so a replay cannot create a second receipt even under concurrency.
+
+**Boundaries already decided:** the church owns the merchant account; settlement goes to a
+church account the church approves; receipts carry no tax language without written
+confirmation; giving is private by default and no public donor list exists.
+
 ## 4. Risk register
 
 Likelihood and impact are High / Medium / Low. Every risk has an owner and a mitigation
@@ -273,6 +329,14 @@ that is already reflected in the tracker.
 | R17 | Private family material — a former spouse, children, a school — reaches the site through well-meaning prose | M | H | Explicit never-publish list, content fields that do not exist for it, and a line-by-line exclusion check signed before publication | Church office + Head Pastor |
 | R18 | Contested or legal material is published | L | H | Nothing contested is written without his written approval and a legal review; the register marks such material as out of scope | Head Pastor |
 | R19 | Religious experience is presented as established fact, or borrowed for marketing | M | M | First-person attribution, approval of exact wording, and an assistant rule that refuses to assert it | Head Pastor + engineering |
+| R20 | A repeated webhook or a retried callback creates a second payment or a second receipt | M | H | Unique provider reference and a state machine in the database; idempotent handlers; receipt numbering issued once | Platform engineering |
+| R21 | A donation is treated as paid because the browser came back to a success URL, or because someone screenshotted a transfer | M | H | Redirects are hints only; status changes only from a server-side verification result; direct transfers need an administrator's recorded reconciliation | Platform engineering |
+| R22 | OECI drifts into card-data scope by building its own card form | L | H | Hosted checkout or redirect only; no card, CVV, PIN or wallet-credential field exists in any OECI form | Platform engineering |
+| R23 | Money is settled to a personal account, or a donor's "proof of payment" screenshot is trusted | M | H | Church-owned merchant account and approved settlement destination (X13); screenshots are never verification | Head Pastor + church office |
+| R24 | Refunds and disputes are mishandled, or a donor is left without a record | M | M | Refund and dispute states in the model, an audit row per action, and a receipt that can be reissued | Church office |
+| R25 | Contact messages are lost, or silently never notified (the current defect) | H | H | Outbox with retries, delivery state visible in the inbox, alerting on persistent failure, and the MSG10 production proof | Platform engineering |
+| R26 | Pastoral-care detail reaches every administrator's inbox | M | H | Category-based routing and permissions; prayer detail never enters the contact pipeline; MSG6 tests prove it | Platform engineering |
+| R27 | Notification email is spoofed or lands in spam because it is sent from a personal Gmail address | M | M | Church-controlled sending domain with SPF, DKIM and DMARC (X15); bounce and complaint handling in MSG8 | Platform engineering |
 
 ---
 
@@ -281,8 +345,10 @@ that is already reflected in the tracker.
 | Phase | Deliverable | Exit criteria | Rollback |
 |---|---|---|---|
 | 1 | This document and the tracker | Approved by you; no code changed | Delete the documentation branch |
+| 1b | Contact-message reliability | Saved message reaches the inbox and the church mailbox; forced failure retries without loss or duplication; unauthorised read refused; test records removed | Revert the merge; messages already stored stay stored |
 | 2 | Events, announcements, promotions | Migrations applied to a copy then production; role matrix passes; one real, approved campaign live; smoke green | Revert the merge; migrations are additive, so old code still runs |
 | 2d | The Head Pastor's biography | Every intended fact at S1; his approval at S2 recorded; exclusions checked; About shows approved text and a dedicated page exists; revisions visible | Unpublish; the About panel returns; tables are additive and empty until content exists |
+| 2f | Online giving | Sandbox matrix passed; one real small donation, receipt, refund and reconciliation; settlement matched; no test data left | Feature flag off and the published MoMo accounts remain |
 | 3 | Live section | Truthful status proven in four states; playback on a real phone | Feature flag off; navigation entry removed |
 | 4 | Working assistant | Real provider, real answer, refusal documented, `configured:true` in production | Unset the key; the route returns to an honest 503 |
 | 5 | Media and search | Sitemaps and structured data validate; canonicals correct; drafts excluded | Revert sitemap/metadata commits; media URL route stays stable |
@@ -318,6 +384,10 @@ Cross-phase rules:
 | A11 | The biography facts supplied for drafting are his own account, and he will confirm or correct each before publication | Nothing can rise above S0; no biography is published |
 | A12 | Any contested material is out of scope unless he approves it in writing and legal review is arranged | The biography stays to the uncontested account |
 | A13 | The proposed vision and mission wording is his to approve, and the recorded aims already quoted remain until he decides | Both statements stay labelled PROPOSED and unreferenced |
+| A14 | The church will open and control a merchant account in its own registered name | No online giving; the published MoMo accounts remain the only method |
+| A15 | The chosen provider supports MTN MoMo, Telecel Cash, AT Money and cards for a Ghanaian church, at rates confirmed in writing | Re-evaluate the shortlist before any integration |
+| A16 | The church can control a sending domain for email (or accept a provider's verified sending domain) | Notifications would be sent from a shared domain, with worse deliverability |
+| A17 | Authorised finance staff will reconcile direct transfers and hold `finance.view` | Giving records stay incomplete and unreconciled |
 
 ---
 
