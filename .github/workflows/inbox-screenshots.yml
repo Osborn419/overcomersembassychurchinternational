@@ -88,23 +88,10 @@ jobs:
         run: |
           {
             echo "reason<<__EOF__"
-            tail -c 1200 /tmp/capture.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-500
+            grep -m1 -E "FAIL |Error|error:" /tmp/capture.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-420 || true
             echo
             echo "__EOF__"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Keep the screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inbox-screenshots
-          path: artifacts/inbox
-          retention-days: 14
-          if-no-files-found: warn
-
-      - name: Show the server log on failure
-        if: failure()
-        run: tail -60 /tmp/dev.log || true
 
   # The reason travels in a job name. Annotation delivery from the step above is
   # unreliable, and a name is always visible in the checks list.
