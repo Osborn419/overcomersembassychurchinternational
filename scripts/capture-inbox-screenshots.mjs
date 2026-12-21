@@ -22,6 +22,7 @@
  * Run: node scripts/capture-inbox-screenshots.mjs
  */
 import { mkdir, writeFile } from "node:fs/promises";
+import { writeSync } from "node:fs";
 import puppeteer from "puppeteer";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
@@ -50,7 +51,11 @@ const annotate = (level, message) => {
    * silently — which is how a real failure went unreported for several runs.
    */
   const single = String(message).replace(/\s+/g, " ").trim().slice(0, 900);
-  console.log(`::${level} title=Inbox screenshots::${single}`);
+  /*
+   * Written synchronously: `process.exit()` below discards whatever is still
+   * buffered on a piped stdout, which is precisely the failure annotation.
+   */
+  writeSync(1, `::${level} title=Inbox screenshots::${single}\n`);
 };
 
 const fail = (message) => {
@@ -348,8 +353,12 @@ try {
 }
 
 if (failures.length) {
-  console.error(`\n${failures.length} failure(s):`);
+  writeSync(2, `\n${failures.length} failure(s):\n`);
   for (const failure of failures) console.error(` - ${failure}`);
-  process.exit(1);
+  /*
+   * `process.exit()` would truncate the annotations above; the non-zero exit
+   * code alone fails the step, and the process then ends on its own.
+   */
+  process.exitCode = 1;
 }
 console.log("\nAll inbox screenshot checks passed.");
