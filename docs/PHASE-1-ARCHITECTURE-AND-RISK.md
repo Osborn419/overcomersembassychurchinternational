@@ -216,6 +216,37 @@ website in a webview will not be presented as an app.
 
 ---
 
+### 3.8 The Head Pastor's biography (Phase 2d)
+
+The site today is deliberately honest about the gap: About shows his name, title and four
+approved portraits, then a panel saying the biography is awaited
+(`CHURCH.headPastor.biographyStatus = "pending_verification"`). The preliminary facts now
+supplied do not change that on their own — they are unverified and unapproved.
+
+**Proposed model — facts and prose kept apart:**
+
+* `biography_facts` — one row per claim (birth details, schools, grades, Bible school,
+  banking career, mentor, building history), each with `state` (`supplied`, `verified`,
+  `approved`, `published`), `source`, `verified_by`, `verified_at`, `approved_by`,
+  `approved_at`. The register in `docs/reviews/biography/SUPPLIED-FACTS.md` is the paper
+  version of this table; the database version is what makes the rule enforceable.
+* `biography_sections` — the readable biography: heading, body, order, `state`, and a
+  reference to the facts it draws on.
+* `biography_revisions` — an immutable snapshot of every approved version, with author,
+  approver, timestamp and reason, so an approved change can always be traced and restored.
+
+**Rendering rule:** the public page reads `state = 'published'` only. There is no
+"preview" path into production. A correction is a new approval that supersedes the old
+snapshot; nothing is edited in place.
+
+**Permissions:** `biography.manage` (content administrators) and `biography.approve`
+(the Head Pastor's Super Admin account only). Approval by the author of the draft is
+refused in the server action, not merely hidden in the UI.
+
+**Interaction with the assistant:** AI3 may quote published biography text only, must
+never state his testimony as fact, and must decline questions about family, former
+marriage or private matters with the same honesty it uses elsewhere.
+
 ## 4. Risk register
 
 Likelihood and impact are High / Medium / Low. Every risk has an owner and a mitigation
@@ -238,6 +269,10 @@ that is already reflected in the tracker.
 | R13 | The production smoke test is mistaken for full coverage | M | M | Smoke proves reachability, gating and media integrity; workflow evidence is stated separately per phase | Platform engineering |
 | R14 | Credentials or member data leak through logs, screenshots or documentation | L | H | No secrets in the repo or docs, redaction in audit entries, screenshots taken from non-sensitive screens only | Platform engineering |
 | R15 | Enhancing the church's own photographs drifts into invention — a brighter wall becomes a different building, a colour shift misrepresents the premises, or a stock/AI image replaces the real one | M | H | Enhance only the genuine file, never add, remove or move an element, keep the original byte-identical, publish only after the Head Pastor approves the before/after sheet, and state measurements rather than adjectives | Platform engineering + Head Pastor |
+| R16 | An unverified claim about qualifications, awards or dates is published and later proves wrong | M | H | The S0–S3 ladder, a fact register, and a publication gate that reads only published rows; unverified facts cannot be selected in the editor | Church office + engineering |
+| R17 | Private family material — a former spouse, children, a school — reaches the site through well-meaning prose | M | H | Explicit never-publish list, content fields that do not exist for it, and a line-by-line exclusion check signed before publication | Church office + Head Pastor |
+| R18 | Contested or legal material is published | L | H | Nothing contested is written without his written approval and a legal review; the register marks such material as out of scope | Head Pastor |
+| R19 | Religious experience is presented as established fact, or borrowed for marketing | M | M | First-person attribution, approval of exact wording, and an assistant rule that refuses to assert it | Head Pastor + engineering |
 
 ---
 
@@ -247,6 +282,7 @@ that is already reflected in the tracker.
 |---|---|---|---|
 | 1 | This document and the tracker | Approved by you; no code changed | Delete the documentation branch |
 | 2 | Events, announcements, promotions | Migrations applied to a copy then production; role matrix passes; one real, approved campaign live; smoke green | Revert the merge; migrations are additive, so old code still runs |
+| 2d | The Head Pastor's biography | Every intended fact at S1; his approval at S2 recorded; exclusions checked; About shows approved text and a dedicated page exists; revisions visible | Unpublish; the About panel returns; tables are additive and empty until content exists |
 | 3 | Live section | Truthful status proven in four states; playback on a real phone | Feature flag off; navigation entry removed |
 | 4 | Working assistant | Real provider, real answer, refusal documented, `configured:true` in production | Unset the key; the route returns to an honest 503 |
 | 5 | Media and search | Sitemaps and structured data validate; canonicals correct; drafts excluded | Revert sitemap/metadata commits; media URL route stays stable |
@@ -279,6 +315,9 @@ Cross-phase rules:
 | A8 | The existing narrator is available for re-recording | A substitute voice changes the tutorial plan |
 | A9 | Traffic stays within current hosting limits during launch | Performance and cost review before Phase 9 |
 | A10 | Media may remain in PostgreSQL until `X3` is decided | No promotions or recordings beyond the current ceilings |
+| A11 | The biography facts supplied for drafting are his own account, and he will confirm or correct each before publication | Nothing can rise above S0; no biography is published |
+| A12 | Any contested material is out of scope unless he approves it in writing and legal review is arranged | The biography stays to the uncontested account |
+| A13 | The proposed vision and mission wording is his to approve, and the recorded aims already quoted remain until he decides | Both statements stay labelled PROPOSED and unreferenced |
 
 ---
 

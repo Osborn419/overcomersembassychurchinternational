@@ -38,6 +38,7 @@ against the tree at `ad2c9ed`.
 | Event media: poster, up to 12 photographs, video file or link; chunked upload above the 4.5 MB request ceiling; type sniffing; 6 MB image / 40 MB video; super-admin + two-step gate; 401/403/409 matrix | Working | `src/lib/media/**`, `/api/admin/media/**` |
 | Announcements as a system separate from events (importance, category, audience, publish/expiry) | Working | `announcements`, `/admin/announcements`, `/portal/announcements` |
 | Teaching Academy: lessons, timed quizzes, server-side marking, attempt limits, results, achievements, printable certificates, monthly leaderboard with pastoral approval | Working | `src/lib/academy/**`, `src/app/portal/**` |
+| Head Pastor profile on `/about`: name, title, four approved portraits, and an honest "awaiting confirmation" panel where the biography belongs — no invented biography | Working as designed; biography awaited | `src/app/(site)/about/page.tsx`, `src/lib/church.ts` (`headPastor.biographyStatus`), `src/lib/portraits.ts` |
 | AI assistant *shell*: widget, policy guard, refusal rules, allow-listed links, per-IP rate limit, honest 503 when unconfigured | Working, no provider | `src/components/site/assistant/**`, `src/app/api/assistant/route.ts`, `src/lib/assistant/**` |
 | SEO: dynamic XML sitemap of public pages, robots policy, `noindex` on private areas, site-wide `Organization` + `WebSite` JSON-LD, per-page titles and descriptions | Partial — see S1–S4 | `src/app/sitemap.ts`, `src/app/robots.ts`, `src/middleware.ts`, `src/app/layout.tsx` |
 | Security headers: nonce-based CSP, frame-ancestors allow-list, HSTS via host | Working | `src/middleware.ts` |
@@ -121,6 +122,46 @@ verify. It cannot reach 4 or 5 until V4 approves it and V5 applies it.
 and `church-premises-enhanced-candidate.webp` → written yes on the PR → V5 swaps the file at
 the same path → layout job and smoke test run → real phone screenshot attached. If declined,
 the original stays and nothing else happens.
+
+### Phase 2d — the Head Pastor's biography (B-series)
+
+The Founder and Head Pastor, Prophet Robert Darko Frimpong, should have a public biography:
+a respectful profile on About and, where the architecture supports it, a dedicated page.
+The church has now supplied preliminary material for drafting — **none of it verified, none
+of it approved** — and the working register lives in
+[`docs/reviews/biography/SUPPLIED-FACTS.md`](reviews/biography/SUPPLIED-FACTS.md).
+
+**The four states every biography fact must carry** (the core of this series):
+
+| State | Meaning | On the public site? |
+|---|---|---|
+| S0 | Supplied for drafting, unchecked | No |
+| S1 | Verified with the Head Pastor or the record that settles it | No |
+| S2 | Approved by him, exact wording | No |
+| S3 | Published, with the approving revision recorded | Yes |
+
+The website renders S3 only. A correction is a new S2 approval that supersedes the old
+one; published text is never silently edited. Testimony about his calling is first person,
+attributed, and never presented as verified fact.
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| B1 | Fact register and verification | **2** | Church office + Platform engineering | Lift each supplied fact from S0 to S1: confirm with the Head Pastor or the record named; leave blocked facts (Bible school name and dates, tertiary institution and programme, birth details if he declines them, building timeline) out of any draft | — (register exists) | `docs/reviews/biography/SUPPLIED-FACTS.md`, church office records | Every intended fact has an S1 note; blocked facts listed and absent from drafts | Register with S1 against each intended fact, signed by the church office |
+| B2 | Biography content model and editor | **1** | Platform engineering | A structured biography — sections, order, draft/published state — not one text box; the existing About prose stays untouched | B1 | new tables, `/admin/biography`, `about/page.tsx` | Draft previews; nothing renders while unapproved; ordering persists | Sections created, reordered and previewed at 390 px and 1440 px |
+| B3 | Revision history | **1** | Platform engineering | Snapshot every approved version with author, approver, timestamp and reason; expose the diff; allow restoring an earlier approved version | B2 | `biography_revisions`, `activity_log` | History is append-only; restore reproduces the earlier approved text exactly | Two revisions listed, one restored, both visible with approvers |
+| B4 | Review and approval workflow | **1** | Platform engineering + Head Pastor | draft → submitted → approved → published; new permission `biography.approve` held by the Head Pastor's Super Admin account; an author cannot approve their own draft | B2, G1 | `rbac.ts`, admin UI, API | 401/403 matrix; publish blocked without approval; unpublish immediate | One real approval recorded by the Head Pastor on a real draft |
+| B5 | Public profile on About | **2** | Platform engineering | Replace the "awaiting confirmation" panel with approved content when it exists; keep name, title and the approved portraits as they are | B4 | `src/app/(site)/about/page.tsx`, `src/lib/church.ts` | Only S3 renders; the empty-state panel survives when nothing is published | About page correct in production, with and without published content |
+| B6 | Dedicated biography page | **1** | Platform engineering | `/about/pastor` with sections, anchors, portrait, share metadata; linked from About and the About menu; added to the sitemap | B5, S3 | new route, nav config, `sitemap.ts` | 200 and indexable when published; 404 or redirect when not; drafts excluded from the sitemap | Page live, linked, in the sitemap, previewed on a phone |
+| B7 | Portrait and additional photographs | **3** | Church office + Platform engineering | Keep the approved portraits already in use; add a further photograph only with written authorisation, recorded as provenance | B5 | `src/lib/portraits.ts` (exists), media pipeline | No stock or generated likeness; provenance recorded per image | Any new image carries written authorisation |
+| B8 | Proposed vision and mission statements | **2** | Head Pastor | Keep the proposed wording labelled PROPOSED and unreferenced by the site; on approval, reconcile it with the recorded aims already quoted rather than duplicating them | B4 | `src/lib/vision.ts`, `docs/reviews/biography/SUPPLIED-FACTS.md` §7 | The site cannot render the proposed text while it is unapproved | Written approval, then one source of truth for vision and mission |
+| B9 | Testimony wording | **2** | Head Pastor | First person, attributed, no dates or witnesses implied, never used as marketing or stated as fact by the assistant | B1, AI4 | biography content, `src/lib/assistant/policy.ts` | Assistant refuses to assert it; wording approved verbatim | Approved wording recorded on the PR |
+| B10 | Privacy and legal guardrails | **3** | Church office + Platform engineering | Enforce the never-publish list — former spouse, contested allegations, court and family matters, children and their schools, unverified qualifications and milestones — in the review checklist and in the content model | B1 | content model, review checklist | Line-by-line exclusion check recorded; no family or child detail in any build | Signed checklist against a real draft |
+| B11 | Publication gate | **2** | Platform engineering | Nothing incomplete or unapproved is published; the About panel remains until then; unpublish takes effect immediately | B4 | About page, admin | Unapproved and incomplete drafts never render; unpublish verified | A biography published, then unpublished, both verified |
+| B12 | Biography SEO and sharing | **1** | Platform engineering | Canonical, Open Graph and `Person`/`Organization` structured data; descriptive headings and anchors | B6, S3 | metadata, JSON-LD | Rich-results and social-preview check; headings are real headings | Validation screenshots and a working share card |
+
+**Why B1 and B8 sit at 2 and B7 at 3:** a register and a proposed wording exist on paper,
+and the approved portraits already render — but nothing biographical is verified, approved
+or published, and no biography code exists yet.
 
 ### Phase 3 — live video
 
@@ -210,6 +251,7 @@ the original stays and nothing else happens.
 |---|---|
 | 1 (this PR) | Documentation, register, architecture and risk assessment |
 | 2 | E1, E3, E4, E5, A1, A2, A3, A4, P1–P5, G1 (partial); V-series runs beside it, gated on V4 |
+| 2d | B1–B12 — the Head Pastor's biography, parallel to 2a–2c and gated on B4; must finish before Phase 8 |
 | 3 | L1–L5 |
 | 4 | AI1–AI6 |
 | 5 | S1–S5 |
@@ -220,10 +262,29 @@ the original stays and nothing else happens.
 
 Order is deliberate: publishing systems first (they generate the content the live
 section, the assistant and the search work all depend on), the assistant before media
-SEO (so its citations point at pages that exist), the tutorial last (so it cannot
+SEO (so its citations point at pages that exist), the biography once its facts are verified
+and approved (so the assistant can answer about the Pastor from approved text), the tutorial
+last (so it cannot
 document a product that has not shipped).
 
 ---
+
+### Everything the directive asks for, and where it lives
+
+A preservation check, so no requirement is dropped when the register grows:
+
+| Directive subject | Tracked as |
+|---|---|
+| Live video and streaming — Live section, LIVE NOW / UPCOMING / OFF AIR / WATCH RECORDING, administrator-managed streams, playback | L1–L5 |
+| Working AI assistant — real provider, secure configuration, grounded answers, honest unknowns, no private data | AI1–AI6 |
+| Separate publishing systems — events distinct from announcements, announcements reference events without duplicating them | E1–E5, A1–A4, E2 |
+| Media and Promotions Manager — banners, posters, placements, scheduling, approval, responsive previews, distinct from events and announcements | P1–P5, G1 |
+| Search visibility — image and video SEO, metadata and filenames, sitemaps, public video pages, captions, social previews, structured data, licensed media only | S1–S5 |
+| Mobile applications — Android and iOS, store preparation, free downloads, church-controlled accounts, signing and release | APP1–APP6, X7 |
+| Members' portal and administration — academy, quizzes, results, achievements, certificates, registration, notifications, prayer privacy, permissions, reports, audit, recovery | M1, G1–G3, N1, T1 |
+| Help Centre and tutorial — keep the current tutorial until the platform is finished, then re-record and update captions, chapters, poster and guides | H1–H3 |
+| Church exterior photograph — genuine photograph enhanced, original kept, nothing replaced before approval, real mobile and desktop screenshots after the swap | V1–V7 |
+| **Head Pastor's biography** — official profile and dedicated page, proposed vision and mission, privacy, approval, revision history | **B1–B12** |
 
 ## 5. Decisions and approvals required from you
 
@@ -237,6 +298,9 @@ document a product that has not shipped).
 | X6 | **Notification channels** — email, web push, or both; which provider | N1 and APP2 need a channel decision | In-app only |
 | X7 | **Mobile accounts and fees** — Play Console (one-off) and Apple Developer (annual) must be church-owned; no purchase without your approval | APP3 and APP4 are blocked | Documentation and assets only; no submission |
 | X8 | **Search Console / Bing ownership** — church-owned verification | S5 is measurement, not code | Unverified; no ranking claims made |
+| X9 | **Biography verification** — who confirms the missing details (Bible school name and dates, tertiary institution and programme, current study, building timeline), and by when | B1 cannot reach S1 without it; nothing can be drafted | Nothing drafted from the unconfirmed facts |
+| X10 | **What he wants public** — birth date, school grades, family background, the demolished building, naming his spiritual father | A respectful biography may carry less than the register | The register's minimum is used; nothing extra published |
+| X11 | **Legal review** — whether any contested material is contemplated at all | Anything contested needs legal review before it is written | No contested material published |
 
 ---
 
