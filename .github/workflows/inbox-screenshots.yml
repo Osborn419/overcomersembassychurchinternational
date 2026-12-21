@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
-      reason: ${{ steps.reason.outputs.reason }}
+      reason: ${{ steps.reason.outputs.reason }} ${{ steps.reason.outputs.server }}
     env:
       DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Inbox"
     steps:
@@ -87,6 +87,10 @@ jobs:
         if: failure()
         run: |
           {
+            echo "server<<__EOF__"
+            grep -m2 -E "Error|error:" /tmp/dev.log | tr '\n' ' ' | tr -cd '[:print:] ' | cut -c1-400 || true
+            echo
+            echo "__EOF__"
             echo "reason<<__EOF__"
             {
               grep -m1 "^DIAGNOSTIC overlay" /tmp/capture.log \

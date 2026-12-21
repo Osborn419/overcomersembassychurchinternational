@@ -170,7 +170,7 @@ try {
 
   /** The Next.js development overlay, if it is present, as plain text. */
   const overlayText = () =>
-    page.evaluate(() => {
+    page.evaluate(async () => {
       const portal = document.querySelector("nextjs-portal");
       const root = portal && portal.shadowRoot;
       if (!root) return "";
@@ -178,6 +178,15 @@ try {
        * Stylesheets in the shadow root dominate textContent, and a ShadowRoot
        * cannot be cloned, so the text nodes are walked and the styles skipped.
        */
+      // The dialog only fills in once the toast is opened.
+      root.querySelectorAll("button").forEach((button) => {
+        try {
+          button.click();
+        } catch {
+          /* a button that refuses to click is not worth failing over */
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 600));
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let text = "";
       while (walker.nextNode()) {
