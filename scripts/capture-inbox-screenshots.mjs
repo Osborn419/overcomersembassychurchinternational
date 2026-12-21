@@ -1,0 +1,178 @@
+/**
+ * Screenshots of the real administrator inbox, taken in a real browser.
+ *
+ * Why this exists: the contact-message phase cannot be signed off from an HTML
+ * string. The office uses this screen on a phone, so the evidence has to show the
+ * screen — at 390 px and on a desktop — running against the actual application.
+ *
+ * What it does, end to end, with no shortcuts:
+ *
+ *   1. submits a **synthetic** message through the public contact form, exactly
+ *      as a visitor would, and reads the reference the visitor is shown;
+ *   2. signs in as a seeded administrator through the real login form;
+ *   3. opens the inbox, confirms the synthetic message is there, and captures
+ *      phone and desktop screenshots of the list and of the message;
+ *   4. fails loudly if the message never arrived, the page scrolls sideways, or
+ *      the delivery banner claims something it should not.
+ *
+ * It never touches production and never reads a real message: CI runs it against
+ * a local development database seeded for the purpose.
+ *
+ * Environment: BASE, ADMIN_EMAIL, ADMIN_PASSWORD, SHOT_DIR.
+ * Run: node scripts/capture-inbox-screenshots.mjs
+ */
+import { mkdir, writeFile } from "node:fs/promises";
+import puppeteer from "puppeteer";
+
+const BASE = process.env.BASE || "http://127.0.0.1:3000";
+const SHOT_DIR = process.env.SHOT_DIR || "artifacts/inbox";
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+
+const failures = [];
+const pass = (message) => {
+  console.log(`PASS ${message}`);
+  console.log(`::notice::PASS ${message}`);
+};
+const fail = (message) => {
+  console.log(`FAIL ${message}`);
+  console.log(`::error::${message}`);
+  failures.push(message);
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function shoot(page, name, fullPage = true) {
+  await mkdir(SHOT_DIR, { recursive: true });
+  await page.screenshot({ path: `${SHOT_DIR}/${name}.png`, fullPage });
+  console.log(`::notice::wrote ${SHOT_DIR}/${name}.png`);
+}
+
+const browser = await puppeteer.launch({
+  headless: true,
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+
+try {
+  const page = await browser.newPage();
+  page.setDefaultNavigationTimeout(120_000);
+
+  /* ------------------------------------------- 1. a visitor sends a message */
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const contact = await page.goto(`${BASE}/contact`, { waitUntil: "networkidle2" });
+  if (!contact || contact.status() !== 200) throw new Error("the contact page did not load");
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await page.type("#field-fullName", "Synthetic Screenshot Check");
+  await page.type("#field-email", "screenshot-check@example.test");
+  await page.select("#field-category", "service_info");
+  await page.type(
+    "#field-message",
+    "This is a synthetic message created by the inbox screenshot job. It exists only to prove that the inbox renders and that delivery is honestly reported.",
+  );
+  await shoot(page, "01-contact-form-390");
+
+  await page.click('button[type="submit"]');
+  await page.waitForFunction(
+    () => /has been saved and given the reference/i.test(document.body.innerText || ""),
+    { timeout: 60_000 },
+  );
+  const bodyText = await page.evaluate(() => document.body.innerText);
+  const reference = (bodyText.match(/Reference\s+([0-9A-F]{8})/) || [])[1] || "";
+  if (reference) pass(`a synthetic message was saved with reference ${reference}`);
+  else fail("the confirmation did not show a reference");
+  await shoot(page, "02-contact-confirmation-390");
+
+  /* ----------------------------------------------------- 2. sign in as office */
+  if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+    fail("ADMIN_EMAIL / ADMIN_PASSWORD were not provided, so the inbox cannot be captured");
+  } else {
+    await page.goto(`${BASE}/login`, { waitUntil: "networkidle2" });
+    await page.type("#field-email", ADMIN_EMAIL);
+    await page.type("#field-password", ADMIN_PASSWORD);
+    await Promise.all([
+      page.click('button[type="submit"]'),
+      page.waitForNavigation({ waitUntil: "networkidle2", timeout: 60_000 }).catch(() => undefined),
+    ]);
+    await sleep(1000);
+
+    /* --------------------------------------------------- 3. the inbox itself */
+    const inbox = await page.goto(`${BASE}/admin/messages`, { waitUntil: "networkidle2" });
+    if (!inbox || inbox.status() !== 200) {
+      fail(`the inbox answered ${inbox ? inbox.status() : "nothing"} — sign-in may have failed`);
+    } else {
+      const text = await page.evaluate(() => document.body.innerText);
+      if (reference && !text.includes(reference)) {
+        fail("the message just submitted is not listed in the inbox");
+      } else if (reference) {
+        pass("the message just submitted is listed in the inbox");
+      }
+      if (/not configured/i.test(text)) pass("the inbox states that email sending is not configured");
+      else fail("the inbox did not state that email sending is not configured");
+
+      const overflow390 = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1,
+      );
+      if (overflow390) fail("the inbox scrolls sideways at 390 px");
+      else pass("the inbox fits 390 px without sideways scrolling");
+      await shoot(page, "03-inbox-390");
+
+      await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+      await page.reload({ waitUntil: "networkidle2" });
+      await shoot(page, "04-inbox-desktop");
+
+      /* ------------------------------------------------ 4. one message, opened */
+      const href = await page.evaluate((wanted) => {
+        const links = [...document.querySelectorAll('a[href^="/admin/messages/"]')];
+        const match = links.find((link) => (link.textContent || "").includes(wanted));
+        return (match ?? links[0])?.getAttribute("href") ?? null;
+      }, reference);
+      if (!href) {
+        fail("no message link could be opened from the inbox");
+      } else {
+        await page.goto(`${BASE}${href}`, { waitUntil: "networkidle2" });
+        const detailUrl = page.url();
+        if (/\/admin\/messages\/[0-9a-f-]{36}/i.test(detailUrl)) {
+          pass("a message opens at its own address");
+        } else {
+          fail(`the message did not open (ended at ${detailUrl})`);
+        }
+        const detailText = await page.evaluate(() => document.body.innerText);
+        if (/Pending/i.test(detailText)) pass("the delivery panel reports the notification as pending");
+        else fail("the delivery panel did not report a pending notification");
+
+        await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+        await page.reload({ waitUntil: "networkidle2" });
+        await shoot(page, "05-message-390");
+
+        await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+        await page.reload({ waitUntil: "networkidle2" });
+        await shoot(page, "06-message-desktop");
+      }
+    }
+  }
+
+  await writeFile(
+    `${SHOT_DIR}/README.txt`,
+    [
+      "Screenshots of the contact message inbox, captured by a real Chromium against the",
+      "running application in CI, using a local development database and synthetic data only.",
+      "",
+      `captured: ${stamp}`,
+      `base: ${BASE}`,
+      `synthetic reference: ${reference || "(none)"}`,
+      `failures: ${failures.length === 0 ? "none" : failures.join(" | ")}`,
+      "",
+      "No real contact message is present in these images.",
+    ].join("\n"),
+  );
+} finally {
+  await browser.close();
+}
+
+if (failures.length) {
+  console.error(`\n${failures.length} failure(s):`);
+  for (const failure of failures) console.error(` - ${failure}`);
+  process.exit(1);
+}
+console.log("\nAll inbox screenshot checks passed.");
