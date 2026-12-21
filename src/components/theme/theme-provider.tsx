@@ -30,9 +30,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
-export type ThemeChoice = "system" | "light" | "dark";
+import { STORAGE_KEY, THEME_BOOTSTRAP } from "@/lib/theme-bootstrap";
 
-const STORAGE_KEY = "oeci.theme";
+export type ThemeChoice = "system" | "light" | "dark";
 
 type ThemeContextValue = {
   theme: ThemeChoice;
@@ -58,17 +58,14 @@ function readStored(): ThemeChoice {
 /**
  * Runs before first paint to apply the stored theme.
  *
- * The site is served under a strict Content-Security-Policy with a per-request
- * nonce and no `unsafe-inline` for scripts, so this block must carry the nonce
- * issued by middleware — otherwise the browser refuses to execute it and the
- * page flashes light before snapping to the chosen theme.
+ * The text is imported rather than written here: middleware allows this exact
+ * script by hash, so the two copies must be the same string. It carries no
+ * `nonce` — see `src/lib/theme-bootstrap.ts` for the hydration failure that
+ * caused.
  */
-const THEME_BOOTSTRAP = `(function(){try{var k="${STORAGE_KEY}",v=localStorage.getItem(k);document.documentElement.setAttribute("data-theme",(v==="light"||v==="dark"||v==="system")?v:"system");}catch(e){document.documentElement.setAttribute("data-theme","system");}})();`;
-
-export function ThemeScript({ nonce }: { nonce?: string }) {
+export function ThemeScript() {
   return (
     <script
-      nonce={nonce}
       // Static, developer-authored string with no interpolated user input.
       dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }}
     />

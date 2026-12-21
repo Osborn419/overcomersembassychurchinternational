@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { THEME_BOOTSTRAP_HASH } from "@/lib/theme-bootstrap";
+
 /**
  * Edge middleware:
  *   • issues a per-request nonce and a strict Content-Security-Policy
@@ -126,8 +128,14 @@ export function middleware(request: NextRequest) {
 
   const csp = [
     "default-src 'self'",
-    // 'strict-dynamic' lets Next.js load its own chunks with the nonce.
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
+    /*
+     * 'strict-dynamic' lets Next.js load its own chunks with the nonce.
+     *
+     * The theme bootstrap is allowed by hash instead: it is a constant, and a
+     * nonce on it is hidden by the browser after parsing, which made React
+     * report a hydration mismatch on every page.
+     */
+    `script-src 'self' 'nonce-${nonce}' '${THEME_BOOTSTRAP_HASH}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
