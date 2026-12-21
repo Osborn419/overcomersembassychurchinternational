@@ -31,6 +31,8 @@ const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 
 const failures = [];
+/* Facts for the one-line run summary, gathered inside the run. */
+const facts = { reference: "", consoleErrors: 0, pageErrors: 0 };
 /*
  * Passes go to the log only. GitHub keeps a limited number of annotations per
  * step, and a page of green notices pushes the one that matters — the failure —
@@ -186,9 +188,10 @@ try {
    * browser reports "REFERENCE ABC12345". Match case-insensitively rather than
    * assuming the markup's capitalisation.
    */
-  const reference = ((bodyText.match(/reference\s+([0-9a-f]{8})/i) || [])[1] || "").toUpperCase();
+  const reference = ((bodyText.match(/reference\s+([0-9a-f]{12})/i) || [])[1] || "").toUpperCase();
   if (reference) pass(`a synthetic message was saved with reference ${reference}`);
   else fail("the confirmation did not show a reference");
+  facts.reference = reference;
   await shoot(page, "02-contact-confirmation-390");
 
   /* ----------------------------------------------------- 2. sign in as office */
@@ -310,6 +313,8 @@ try {
   } else {
     pass("the browser console reported no errors");
   }
+  facts.consoleErrors = genuineConsole.length;
+  facts.pageErrors = pageErrors.length;
   if (pageErrors.length) {
     writeSync(1, `DIAGNOSTIC pageerror: ${pageErrors[0].text.replace(/\s+/g, " ").slice(0, 320)}\n`);
     fail(`the page threw ${pageErrors.length} uncaught error(s): ${pageErrors[0].text}`);
@@ -352,6 +357,6 @@ if (failures.length) {
   // One line for the run summary: the reference and the diagnostics count.
   annotate(
     "notice",
-    `inbox screenshots passed: synthetic reference ${reference}, console errors ${describedConsole.filter((m) => m.type === "error").length}, page errors ${pageErrors.length}`,
+    `inbox screenshots passed: synthetic reference ${facts.reference}, console errors ${facts.consoleErrors}, page errors ${facts.pageErrors}`,
   );
 }
