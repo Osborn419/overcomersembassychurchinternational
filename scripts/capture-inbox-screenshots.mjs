@@ -68,13 +68,13 @@ try {
   page.on("console", (message) => {
     const type = message.type();
     if (type !== "error" && type !== "warning") return;
-    const text = message.text().slice(0, 500);
+    const text = message.text().slice(0, 3000);
     // Development-only chatter, not a fault in the page.
     if (/Download the React DevTools|Fast Refresh|\[Fast Refresh\]/i.test(text)) return;
     consoleMessages.push({ type, text, url: page.url() });
   });
   page.on("pageerror", (error) => {
-    pageErrors.push({ text: String(error?.message || error).slice(0, 500), url: page.url() });
+    pageErrors.push({ text: String(error?.message || error).slice(0, 2000), url: page.url() });
   });
   page.on("requestfailed", (request) => {
     const url = request.url();
