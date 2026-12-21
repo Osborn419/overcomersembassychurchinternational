@@ -268,6 +268,11 @@ reads that row or sends anything. The database confirms it — one message, unre
 * `messages.manage` joins the permission catalogue; routing maps a category to recipients
   and never copies pastoral detail to a general list.
 
+**Recorded decisions:** general enquiries go to the official church office, finance notices to
+authorised finance staff, and confidential pastoral information keeps a restricted route (X16);
+the email provider and a church-controlled sending domain are still open and await the church's
+approval (X15), so until then a fixed message is saved and visible in the inbox rather than lost.
+
 **Sender identity:** the church's Gmail address is a fine *recipient*, but it is a poor
 *sender* — mail sent as `gmail.com` from a server fails SPF and lands in spam. A
 church-controlled domain with SPF, DKIM and DMARC is part of MSG4 and is decision X15.
@@ -302,6 +307,13 @@ finance role holds it.
 **Boundaries already decided:** the church owns the merchant account; settlement goes to a
 church account the church approves; receipts carry no tax language without written
 confirmation; giving is private by default and no public donor list exists.
+
+**Decisions recorded on 3 December 2026:** Paystack is the first candidate, subject to written
+answers to the nine open questions before any account exists (X12); settlement goes to a
+church-controlled account in the registered name, awaiting the church's confirmation (X13);
+General Giving is the only category at launch (X14); receipts use the proposed OECI wording and
+numbering with no tax claim, retention still open (X17); and launch is Ghanaian payments in GHS
+only (X18).
 
 ## 4. Risk register
 
@@ -384,10 +396,11 @@ Cross-phase rules:
 | A11 | The biography facts supplied for drafting are his own account, and he will confirm or correct each before publication | Nothing can rise above S0; no biography is published |
 | A12 | Any contested material is out of scope unless he approves it in writing and legal review is arranged | The biography stays to the uncontested account |
 | A13 | The proposed vision and mission wording is his to approve, and the recorded aims already quoted remain until he decides | Both statements stay labelled PROPOSED and unreferenced |
-| A14 | The church will open and control a merchant account in its own registered name | No online giving; the published MoMo accounts remain the only method |
-| A15 | The chosen provider supports MTN MoMo, Telecel Cash, AT Money and cards for a Ghanaian church, at rates confirmed in writing | Re-evaluate the shortlist before any integration |
-| A16 | The church can control a sending domain for email (or accept a provider's verified sending domain) | Notifications would be sent from a shared domain, with worse deliverability |
+| A14 | The church will open and control a merchant account in its own registered name (directed, X13; confirmation pending) | No online giving; the published MoMo accounts remain the only method |
+| A15 | Paystack supports MTN MoMo, Telecel Cash, AT Money and cards for a Ghanaian church, at rates confirmed in writing (first candidate, X12) | Re-evaluate the shortlist before any integration |
+| A16 | The church can control a sending domain for email (or accept a provider's verified sending domain) — open, X15 | Notifications would be sent from a shared domain, with worse deliverability |
 | A17 | Authorised finance staff will reconcile direct transfers and hold `finance.view` | Giving records stay incomplete and unreconciled |
+| A18 | Gemini Flash-Lite on the currently supported model version has real API access and free-tier headroom for the assistant's expected volume (X1) | Phase 4 stays off; the route keeps returning an honest 503 |
 
 ---
 

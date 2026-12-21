@@ -102,13 +102,21 @@ The original stays exactly where it is, untouched, at
 
 ## 5. Approval and how it would be applied
 
+**Status, 3 December 2026:** the reviewer's visual assessment is **positive** (V4). The
+Prophet's **formal written approval is still required** before anything is swapped, so the
+site still serves the original. The original is now archived in this folder as
+`church-premises-original.webp` (74 186 bytes, SHA-256 `88397eeb…`) — the swap must re-verify
+that hash before overwriting the public path.
+
 1. **Head Pastor / Prophet reviews** the sheet and the candidate file in this folder.
 2. If approved, one follow-up pull request:
    * copies the candidate over `public/images/people/church-premises.webp`, keeping the
      file name, path, dimensions and gallery registration unchanged — so **no code
      change is needed at all**;
-   * keeps the original in git history (it remains retrievable by commit, and a copy is
-     archived with the PR);
+   * starts by archiving the genuine original in this folder as
+     `church-premises-original.webp` — SHA-256 `88397eeb…`, 74 186 bytes, byte-identical to
+     the file now live — so the original stays readable next to the review, not only in git
+     history; then verifies that copy's hash before overwriting the public path;
    * leaves the alt text as it is, because the scene has not changed — still a night
      photograph of the same building with the car in front;
    * runs the 390 px layout job and the production smoke test, and attaches a real

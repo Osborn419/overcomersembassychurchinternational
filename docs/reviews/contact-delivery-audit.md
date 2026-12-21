@@ -9,7 +9,15 @@ reads it. The visitor is told "Message received", which is true only in the narr
 that a row was written.
 
 This document is the evidence for requirement **MSG1**. It changed nothing: no code, no
-data, no configuration. It is a read-only investigation of `main` at `ad2c9ed` and of the
+data, no configuration.
+
+**Recorded direction, 3 December 2026:** Phase 1b is the first implementation priority once
+this documentation set is merged, and the genuine message already in the table is handed to
+the church office — never deleted as test data. General enquiries go to the official church
+office, finance notifications to authorised finance staff, and confidential pastoral
+information keeps a restricted route (X16). The email provider and a church-controlled
+sending domain remain open (X15); until they exist, a submitted message is saved and visible
+in the inbox rather than discarded. It is a read-only investigation of `main` at `ad2c9ed` and of the
 production database.
 
 ---
