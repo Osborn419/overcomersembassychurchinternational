@@ -48,6 +48,43 @@ async function shoot(page, name, fullPage = true) {
   console.log(`::notice::wrote ${SHOT_DIR}/${name}.png`);
 }
 
+/**
+ * Compare the live DOM with the HTML the server sent for the same URL.
+ *
+ * React's own warning names the symptom but not the element, and the detail it
+ * prints is an argument Puppeteer cannot always read. This does the comparison
+ * directly and reports the first differences it finds.
+ */
+const hydrationDiff = (page) =>
+  page.evaluate(async () => {
+    const response = await fetch(location.href, { cache: "no-store" });
+    const html = await response.text();
+    const serverDoc = new DOMParser().parseFromString(html, "text/html");
+    const serverNodes = [...serverDoc.querySelectorAll("*")];
+    const liveNodes = [...document.querySelectorAll("*")];
+    const attributes = ["class", "style", "data-theme", "aria-expanded", "aria-current", "hidden", "open", "lang"];
+    const differences = [];
+    const count = Math.min(serverNodes.length, liveNodes.length);
+    for (let index = 0; index < count && differences.length < 12; index += 1) {
+      const serverNode = serverNodes[index];
+      const liveNode = liveNodes[index];
+      if (serverNode.tagName !== liveNode.tagName) {
+        differences.push(`#${index} ${serverNode.tagName} became ${liveNode.tagName}`);
+        continue;
+      }
+      for (const attribute of attributes) {
+        const fromServer = serverNode.getAttribute(attribute);
+        const fromClient = liveNode.getAttribute(attribute);
+        if ((fromServer ?? "") !== (fromClient ?? "")) {
+          differences.push(
+            `#${index} <${serverNode.tagName.toLowerCase()}> ${attribute}: server="${String(fromServer).slice(0, 160)}" client="${String(fromClient).slice(0, 160)}"`,
+          );
+        }
+      }
+    }
+    return { differences, serverCount: serverNodes.length, liveCount: liveNodes.length };
+  });
+
 const browser = await puppeteer.launch({
   headless: true,
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
@@ -247,7 +284,14 @@ try {
   const genuineConsole = describedConsole.filter((message) => message.type === "error");
   if (genuineConsole.length) {
     const first = genuineConsole[0].text;
-    fail(`the browser console reported ${genuineConsole.length} error(s): ${first}`);
+    let detail = "";
+    try {
+      const diff = await hydrationDiff(page);
+      detail = ` | differences: ${diff.differences.join(" ; ") || "(none found)"} | nodes ${diff.serverCount} vs ${diff.liveCount}`;
+    } catch (error) {
+      detail = ` | diff unavailable: ${String(error).slice(0, 200)}`;
+    }
+    fail(`the browser console reported ${genuineConsole.length} error(s): ${first}${detail}`);
     // A separate notice carries more of the text than an annotation allows.
     console.log(`::notice::first console error, in full: ${first}`);
   } else {
