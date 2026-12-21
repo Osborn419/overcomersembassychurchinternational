@@ -1,0 +1,226 @@
+# Master requirements tracker — OECI digital platform
+
+**Status of this document:** Phase 1 deliverable. Documentation only. No application
+code, schema, migration, environment variable or deployment was changed to produce it.
+
+**Baseline:** `main` at `ad2c9ed` (the commit merging PR #20), read on the day of
+writing. Every statement below describes that tree and the live deployment it serves,
+not an earlier state.
+
+**How to read it**
+
+| Column | Meaning |
+|---|---|
+| **ID** | Stable identifier. Phases cite these, commits cite these. |
+| **Status** | One of the six states in §2. Never inferred from a screenshot. |
+| **Owner** | Who must do the work or grant the approval. "Platform engineering" is the coding work; "Church office" means a real person at OECI; "Head Pastor" means pastoral sign-off. |
+| **Required work** | What has to change, in concrete terms. |
+| **Depends on** | What must be true first. |
+| **Affected components** | The files, tables, routes and workflows that will move. |
+| **Tests** | What must exist and pass before the status can rise. |
+| **Acceptance evidence** | What will be shown as proof — the same standard for every row. |
+
+---
+
+## 1. Baseline: what already exists and is verified
+
+This section exists so no phase rebuilds working software. Each row is confirmed
+against the tree at `ad2c9ed`.
+
+| Area | State | Where it lives |
+|---|---|---|
+| Public site — 21 route files (17 fixed pages plus 4 dynamic templates): home, about, services, sermons (+detail), events (+detail), academy (+teaching, attempt, result), branches, ministries, prayer, giving, contact, visit, help, leaderboard, legal (privacy, terms) | Working | `src/app/(site)/**` |
+| Member portal — 14 routes: portal, academy, teachings, results, achievements (+certificate), leaderboard, events, announcements, notifications, prayer, profile; account password/security | Working | `src/app/portal/**`, `src/app/account/**` |
+| Administration — 18 route files (dashboard plus 17 areas): events, announcements, content pages, ministries/branches, members, administrators, academy teachings and quizzes, results, recognition, prayer care, reports, activity log, settings | Working | `src/app/admin/**` |
+| Authentication: sessions, MFA enrolment and gate, owner recovery codes, must-change-password, dev-session disabled in production | Working | `src/lib/auth/**`, `sessions`, `profiles` |
+| Authorisation: 22 permissions, 8 administrator roles + member, server-side guards | Working | `src/lib/rbac.ts`, `src/lib/auth/guards.ts` |
+| Audit trail of sensitive actions | Working | `activity_log`, `src/lib/audit.ts` |
+| Event media: poster, up to 12 photographs, video file or link; chunked upload above the 4.5 MB request ceiling; type sniffing; 6 MB image / 40 MB video; super-admin + two-step gate; 401/403/409 matrix | Working | `src/lib/media/**`, `/api/admin/media/**` |
+| Announcements as a system separate from events (importance, category, audience, publish/expiry) | Working | `announcements`, `/admin/announcements`, `/portal/announcements` |
+| Teaching Academy: lessons, timed quizzes, server-side marking, attempt limits, results, achievements, printable certificates, monthly leaderboard with pastoral approval | Working | `src/lib/academy/**`, `src/app/portal/**` |
+| AI assistant *shell*: widget, policy guard, refusal rules, allow-listed links, per-IP rate limit, honest 503 when unconfigured | Working, no provider | `src/components/site/assistant/**`, `src/app/api/assistant/route.ts`, `src/lib/assistant/**` |
+| SEO: dynamic XML sitemap of public pages, robots policy, `noindex` on private areas, site-wide `Organization` + `WebSite` JSON-LD, per-page titles and descriptions | Partial — see S1–S4 | `src/app/sitemap.ts`, `src/app/robots.ts`, `src/middleware.ts`, `src/app/layout.tsx` |
+| Security headers: nonce-based CSP, frame-ancestors allow-list, HSTS via host | Working | `src/middleware.ts` |
+| Tutorial video and Help Centre: 39 979 349-byte MP4, poster, thumbnail, 77 WebVTT cues | Working and verified live | `public/media/**`, `src/lib/help.ts` |
+| Tests: 343 across 12 files; type check and production build clean | Working | `npm test`, `npx tsc --noEmit`, `npx next build` |
+| CI: production smoke (read-only, weekly + manual), upload proof (manual, needs a real session), Windows PowerShell 5.1 parse/DryRun, TypeScript loader on Windows, 390 px layout and touch targets | Working | `.github/workflows/**` |
+
+**Production evidence already on file** (these are references, not claims):
+
+| Reference | What it proves |
+|---|---|
+| Smoke run `49314986988` | Live site: 9/9 pages 200 with expected content, `/portal` and `/admin` 307, `POST /api/admin/media` 401 and `/upload` 401 for an anonymous visitor, `/api/assistant` 200 `configured:false` with no key material, tutorial 39 979 349 bytes with byte ranges, a 206 seek, captions, SHA-256 equal to the committed file, H.264 1080-line decode |
+| Upload proof run `49179513380` | 5.6 MB poster, two photographs and a 5.7 MB video uploaded through the real admin UI against production, saved, reloaded, shown on the public page; temporary content removed afterwards |
+| Layout run `49315437084` | 390 px: launcher 48×48, 26 footer links ≥ 44 px, no overflow, no broken images, no console errors, desktop unchanged |
+| Database snapshot, production | 1 real published event, 0 test events, 0 media assets, 0 event media, 0 upload sessions or chunks, 2 profiles, 4 live sessions (both church accounts) |
+
+---
+
+## 2. Status vocabulary
+
+1. **Not started** — nothing in the tree.
+2. **In progress** — partial implementation, not yet usable end to end.
+3. **Implemented in source** — code exists, nothing proven.
+4. **Passed local tests** — automated tests and type check pass locally.
+5. **Verified in production** — exercised against the live deployment with evidence attached.
+6. **Blocked by an external dependency** — cannot proceed without a decision, account, credential or third party.
+
+A row may carry two states where the honest answer is mixed, e.g. *4 local, 2 admin UI*.
+Status never rises on the strength of a build or a screenshot alone.
+
+---
+
+## 3. Requirement register
+
+### Phase 2 — public content and publishing architecture
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| E1 | Event lifecycle and fields | **3** | Platform engineering | Add `featured`, `cancelled`/`completed` states, external registration and streaming URLs, per-event SEO title/description, online-or-physical venue; migrate existing rows safely | — | migration `events`, `EventForm`, `/admin/events`, `/events`, `/events/[slug]` | Migration up/down against a copy; state transitions tested; no event published without date and venue | Prod smoke still 200 on `/events`; a real event created, cancelled and hidden; screenshots at 390 px and 1440 px |
+| E2 | Events separated from posts | **5** | — | Keep as is; only the linkage (A2) is added | — | — | Existing tests keep passing | Merge review of PR #20; smoke |
+| E3 | Events calendar | **1** | Platform engineering | Month and list views assembled from published events, timezone-correct (Africa/Accra), no client-side date drift | E1 | `/events`, new calendar component | Date-boundary tests; DST-free zone check; 390 px | Calendar renders 3 months of fixture data correctly, then real data |
+| E4 | Event detail page completion | **2** | Platform engineering | Registration block, streaming link, gallery and poster already exist — add related events, share previews, structured data | E1, S3 | `/events/[slug]` | Rich-results validation; anonymous registration attempt | Live page walk-through on a real event |
+| E5 | Homepage event placement | **2** | Platform engineering + Church office | Featured-event slot driven by E1, with a real event chosen by the church | E1 | `src/app/(site)/page.tsx` | Empty state; one event; several | Screenshot on production after a real event is featured |
+| A1 | Announcement media and workflow | **3** | Platform engineering | Poster/image on an announcement using the existing media pipeline; keep audience, category, publish and expiry | Media pipeline (exists) | `announcements`, `/admin/announcements`, `/portal/announcements` | Upload gate tests (401/403); expiry hiding | Real notice posted, seen by members only, then expired |
+| A2 | Announcement referencing an event | **1** | Platform engineering | Nullable `event_id` and a "related event" card; never copies event fields | E1 | `announcements`, admin form, public notice | FK behaviour on cancelled events; no duplication | Notice pointing at a real event, both views correct |
+| A3 | Public announcements area, distinct from events | **2** | Platform engineering + Church office | Public listing for published, non-expired announcements with their own taxonomy | A1 | `/announcements` (new) or section on `/`; navigation | Drafts and members-only notices never appear publicly | Production page showing only approved notices |
+| A4 | Clear separation in the administrator dashboard | **2** | Platform engineering | Sidebar grouping, distinct icons and empty states for Events vs Announcements vs Promotions | A1, P1 | `/admin` layout | Manual walk-through with each role | Screenshots per role |
+| P1 | Media & Promotions Manager — data model and uploads | **1** | Platform engineering | `promotions` and `promotions_placements` tables, reuse media assets and chunked upload, campaign title/description | Media pipeline | new tables, admin area, `/api/admin/promotions/**` | Upload and permission tests mirroring the media suite | A promo drafted with a real poster and video |
+| P2 | Placements and scheduling | **1** | Platform engineering | Five approved slots (homepage hero, homepage featured, events page, event detail, help/academy), start and expiry, deterministic expiry sweep | P1 | home, `/events`, `/events/[slug]`, `/help` | Clock-based tests; expired never renders; slot caps | A campaign live in one slot, expired in another |
+| P3 | Approval workflow and permissions | **1** | Platform engineering | Draft → submitted → approved → published; new permissions `promotions.manage`, `promotions.approve`; server enforcement | P1, G1 | `rbac.ts`, admin UI, API | 401/403 matrix per role; approver ≠ author rule if required | Role matrix run against production with a real account |
+| P4 | Responsive variants, compression, preview | **1** | Platform engineering | Aspect-ratio presets, generated sizes, video posters, lazy loading, desktop/mobile preview | P1 | image pipeline, admin preview | Lighthouse; byte-size checks; 390 px | Before/after bundle and LCP figures |
+| P5 | Guardrails against an advertising look | **2** | Platform engineering | One hero promotion maximum, restrained type, church imagery only, no third-party ad slots | P2 | design tokens, placements | Visual review at 390/768/1440 | Design review sign-off, screenshot set |
+
+### Phase 3 — live video
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| L1 | Stream records and configuration | **1** | Platform engineering | `live_streams` table: provider, external id or URL, title, description, scheduled start/end, poster asset, visibility, recording link | Provider decision (X2) | new table, `/admin/live` | URL validation; provider allow-list reuse | A real Sunday scheduled by the church office |
+| L2 | Public Live section with truthful status | **1** | Platform engineering | `/live` plus navigation and homepage entry; states derived from schedule *and* provider, never from a stored "is live" flag alone | L1 | `/live`, nav, home | Status matrix: live, upcoming, off air, recording, unknown; clock skew | Status verified during a real broadcast and again off air |
+| L3 | Playback and embedding | **1** | Platform engineering | Embed through the existing video allow-list; no arbitrary frames; mobile-first player | L1 | `src/lib/video.ts`, `/live` | Invalid URL, removed stream, blocked embed | Playback on a real phone |
+| L4 | Fallback and error states | **1** | Platform engineering | Off-air poster, "starts at" message, recording link, retry, honest copy | L2 | `/live` | Forced provider failure | Screenshots of each state |
+| L5 | Navigation and discovery | **1** | Platform engineering | Live in primary nav, homepage band, sitemap entry, structured data for broadcasts | L2 | nav config, `sitemap.ts`, JSON-LD | Link integrity tests | Production crawl shows `/live`, drafts excluded |
+
+### Phase 4 — AI assistant
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| AI1 | Real provider connection | **2 / 6** | Platform engineering + Head Pastor approval | Choose provider (free-tier Gemini Flash-Lite via the existing OpenAI-compatible path is proposed), store key server-side only, set model, verify a live response | Approval X1; key provisioning | `src/lib/assistant/provider.ts`, Vercel env | A real question answered end to end | Non-simulated answer in production with `configured:true` |
+| AI2 | Administrator configuration screen | **1** | Platform engineering | `/admin/assistant`: provider, model, knowledge sources, availability test, last-check result, disable switch; never displays the key | AI1, G1 | admin area, settings | Role gates; key never rendered; disable stops traffic | Screenshot of configured state; API returns 503 when disabled |
+| AI3 | Knowledge retrieval from published content | **2** | Platform engineering | Query published events, sermons, pages, service times, giving and help at request time; assemble context per question; respect drafts and permissions | AI1 | `src/lib/assistant/knowledge.ts`, `content.ts` | Draft events never quoted; cancelled events excluded; citations resolve | Questions matched against real published rows, with the row ids recorded |
+| AI4 | Privacy and refusal boundaries | **4** | Platform engineering | Extend the existing policy: no member data, no private prayer, no admin-only content, no invented policy | AI3 | `src/lib/assistant/policy.ts` | Adversarial prompt suite; regex and semantic cases | 15 adversarial prompts refused with the recorded transcript |
+| AI5 | Rate limits, timeouts, abuse protection, monitoring | **2** | Platform engineering | Per-IP and global buckets exist; add timeouts, provider error mapping, usage counters, an operator-visible health signal | AI1 | `src/lib/ratelimit.ts`, provider, `/admin/assistant` | Load test at the configured ceiling; timeout path | Metrics page; a deliberate outage handled gracefully |
+| AI6 | Production verification | **1** | Platform engineering + Head Pastor | A written transcript of real questions against the live site, including one it must decline | AI1–AI5 | production | Read-only scripted checks in the smoke suite | Run id plus transcript attached to the PR |
+
+### Phase 5 — search visibility for images and video
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| S1 | Image SEO and sitemap | **2** | Platform engineering | Image sitemap entries for approved media, descriptive alt/caption fields surfaced in admin, responsive variants, stable descriptive URLs alongside the unguessable id | E1, A1 | `sitemap.ts`, media route, admin media fields | Sitemap validates; alt present on every public image | Google Search Console report (church-owned account) |
+| S2 | Video watch pages and `VideoObject` | **2** | Platform engineering | Dedicated watch page per public sermon/broadcast with description, captions where available, and `VideoObject` JSON-LD | S3, L2 | `/sermons/[slug]`, `/media/**` | Rich Results test passes; captions referenced correctly | Validation screenshots; eligible URLs listed |
+| S3 | Canonical, Open Graph and Twitter metadata per page | **2** | Platform engineering | Detail pages currently return title and description only; add canonical, OG and Twitter cards with real imagery | — | all `generateMetadata` | Snapshot tests per route; no duplicate canonicals | Share preview checked on a real event, sermon and page |
+| S4 | Indexing hygiene | **4** | Platform engineering | Keep drafts, portal, admin and unapproved media out of the index; extend to promotions and live drafts | P2, L2 | middleware, robots, sitemap | Draft URL returns noindex; sitemap omits it | Production fetch of a draft URL |
+| S5 | Honest measurement | **1 / 6** | Church office | Search Console and Bing verification, sitemap submission, a monthly indexability report; no ranking promises | S1–S4, church-owned accounts | none in code | Manual checklist | First coverage report |
+
+### Phase 6 — members' portal, administration and governance
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| F1 | Public FAQ | **1** | Church office content + Platform engineering | `/faq` built from approved Q&A (services, giving, visiting, academy), administrator-managed, searchable, linked from nav and help | Content approval X4 | new route, admin content type | Empty-state; no invented answers | Production page with approved content and a named approver |
+| T1 | Testimony moderation | **1** | Head Pastor + Platform engineering | Pastoral policy first, then a moderation queue and publishing rules (consent, anonymity, no identifying detail) | Approval X5 | `testimonies`, `/admin/prayer`, public surface | Consent enforcement; unauthorised publication blocked | A testimony approved through the queue, or an explicit decision not to publish any |
+| N1 | Notification delivery | **2** | Platform engineering | In-app notifications exist; add email and/or push only after a provider decision | X6 | `notifications`, new worker | Delivery failure handling; unsubscribe | A real member receiving a real notice |
+| M1 | Portal completeness audit | **2** | Platform engineering | Verify every listed capability against the directive: profile, progress, results, certificates, leaderboard, events, announcements, prayer privacy; close the gaps found | — | `src/app/portal/**` | Checklist per capability | Written audit with a pass/fail per item |
+| G1 | Permission model for new features | **1** | Platform engineering | Add `live.manage`, `promotions.manage`, `promotions.approve`, `assistant.manage`, `faq.manage`, `testimonies.approve`; assign to roles; Super Admin retains all | P1, L1, AI2 | `rbac.ts`, guards | Role matrix across every new endpoint | Matrix run against production with real accounts |
+| G2 | Audit logging for new actions | **1** | Platform engineering | Log promotion approval, stream changes, assistant configuration, FAQ and testimony decisions — without recording confidential content | G1 | `activity_log`, `audit.ts` | Presence and absence tests | Log entries for each action, with no prayer or member text |
+| G3 | Owner authority and recovery | **5** | — | Keep as is; re-verify after each phase | — | auth | Existing tests | Re-run of the MFA and recovery suite on the release commit |
+
+### Phase 7 — mobile application
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| APP1 | PWA versus store decision | **2** | Platform engineering | Audit the current PWA (manifest, service worker, offline behaviour, installability) and recommend wrapper versus native | — | `public/manifest.webmanifest`, `public/sw.js` | Lighthouse PWA audit; real install on Android and iOS | Written recommendation with measurements |
+| APP2 | Push notification infrastructure | **1** | Platform engineering | Web push subscriptions, provider (no purchase for the standard protocol), consent, per-topic preferences | N1, APP1 | new tables, worker | Permission-denied path; delivery on a real device | A consented device receiving a real notice |
+| APP3 | Android release | **1 / 6** | Church (account owner) + Platform engineering | Signing key, store listing, screenshots, privacy policy URL, internal then closed testing, production track | X7 approval, church-owned Play Console | app project | Real-device test matrix | Play Console review passed and the app publicly listed |
+| APP4 | iOS release | **1 / 6** | Church (account owner) + Platform engineering | Apple Developer programme, certificates, TestFlight, review notes, privacy nutrition labels | X7 approval, church-owned Apple account | app project | TestFlight on real devices | App Store approval and public listing |
+| APP5 | Store assets and documentation | **1** | Church office + Platform engineering | Icon and splash from the official logo, screenshots, descriptions, release notes, support URLs | APP1 | `docs/mobile/**` | Review against each store's checklist | Asset pack approved by the church |
+| APP6 | Deep links and offline behaviour | **1** | Platform engineering | Universal/app links for events, sermons, live and academy; cached shell; graceful offline states | APP3, APP4 | app project, site headers | Link matrix; airplane-mode walk-through | Recorded device session |
+
+### Phase 8 — tutorial and help (last)
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| H1 | Re-record plan | **2** | Platform engineering + narrator | Chapter-by-chapter script matching the finished product, keeping the existing narrator and valid material | P1, L1, AI1, S1 | `docs/reviews/tutorial-revision-plan.md` | Script review against the live UI | Approved script |
+| H2 | Re-record and produce | **1** | Media team | Record the real interface: live centre, events versus announcements, promotions, assistant, portal, admin, mobile | H1, Phases 2–6 | `public/media/**` | Frame-by-frame fact check | Final video, captions, chapters, thumbnail |
+| H3 | Help Centre and guides | **2** | Platform engineering | Update help articles, `docs/ADMIN-GUIDE.md` and `docs/PUBLISHING-AN-EVENT.md` to match the product | H2 | `src/lib/help.ts`, `docs/**` | Link integrity; instruction walk-through | Every instruction executed on production without deviation |
+
+### Phase 9 — final quality and production audit
+
+| ID | Requirement | Status | Owner | Required work | Depends on | Affected components | Tests | Acceptance evidence |
+|---|---|---|---|---|---|---|---|---|
+| Q1 | Functional, security, accessibility, performance audit | **1** | Platform engineering | Full pass: role matrix, upload gates, WCAG 2.2 AA (keyboard, contrast, focus, targets ≥ 44 px), Core Web Vitals on 4G mobile | all phases | whole app | Recorded audit checklist | Report with per-item pass/fail and measurements |
+| Q2 | Content genuineness audit | **1** | Church office + Head Pastor | Every published item traced to a supplied fact; zero test events, streams, promotions or testimonials; consent records for photographs | all content phases | production data | Database queries plus a page-by-page read | Signed content register |
+| Q3 | Deployment health and rollback rehearsal | **1** | Platform engineering | Smoke plus upload proof on the release commit, a restore drill from backup, and a rehearsed rollback | Q1 | CI, Supabase, Vercel | Documented drill | Run ids and a dated drill record |
+
+### Cross-cutting
+
+| ID | Requirement | Status | Owner | Notes |
+|---|---|---|---|---|
+| X1 | Product and provider approvals | **2** | Head Pastor | See §5. Nothing is purchased, configured or submitted without a written yes. |
+| X2 | Data protection and backups before each migration | **4** | Platform engineering | Daily provider backups plus an encrypted dump before every schema change; quarterly restore drill (`docs/OPERATIONS.md`). |
+| X3 | Secrets hygiene | **5** | Platform engineering | Only `.env.example` is tracked; keys server-side; scans run in review; no credential in documentation. |
+| X4 | No fabricated content | **5** | Church office | Standing rule: nothing invented, including biographies, doctrine, events, media or testimonials. |
+| X5 | Evidence discipline | **5** | Platform engineering | Source, local tests and production verification are recorded separately, as in §1 and the phase reviews. |
+
+---
+
+## 4. Requirement-to-phase map
+
+| Phase | Requirement IDs |
+|---|---|
+| 1 (this PR) | Documentation, register, architecture and risk assessment |
+| 2 | E1, E3, E4, E5, A1, A2, A3, A4, P1–P5, G1 (partial) |
+| 3 | L1–L5 |
+| 4 | AI1–AI6 |
+| 5 | S1–S5 |
+| 6 | F1, T1, N1, M1, G1 (rest), G2, G3 |
+| 7 | APP1–APP6 |
+| 8 | H1–H3 |
+| 9 | Q1–Q3 |
+
+Order is deliberate: publishing systems first (they generate the content the live
+section, the assistant and the search work all depend on), the assistant before media
+SEO (so its citations point at pages that exist), the tutorial last (so it cannot
+document a product that has not shipped).
+
+---
+
+## 5. Decisions and approvals required from you
+
+| # | Decision | Why it blocks | Default if you say nothing |
+|---|---|---|---|
+| X1 | **AI provider** — free-tier Gemini Flash-Lite through the existing OpenAI-compatible client, or something else | No key, no assistant. Phase 4 stops | Nothing configured; assistant stays honestly off |
+| X2 | **Live streaming source** — the church's existing YouTube channel, or a paid host such as Mux/Vimeo | Determines L1's provider field and embedding | YouTube Live assumed; no purchase |
+| X3 | **Media storage** — today image and video bytes live in PostgreSQL (`media_assets.bytes`); at 40 MB per video this does not scale | A decision on Supabase Storage (or a host) affects P1, L1, S1 | Continue as is, with a size ceiling, until the decision |
+| X4 | **FAQ and testimony content** — who writes and approves it | F1 and T1 cannot invent answers | Both remain unbuilt until approved |
+| X5 | **Testimony policy** — publish approved testimonies, or keep them private to pastoral care | Determines whether T1 builds a public surface at all | Nothing public |
+| X6 | **Notification channels** — email, web push, or both; which provider | N1 and APP2 need a channel decision | In-app only |
+| X7 | **Mobile accounts and fees** — Play Console (one-off) and Apple Developer (annual) must be church-owned; no purchase without your approval | APP3 and APP4 are blocked | Documentation and assets only; no submission |
+| X8 | **Search Console / Bing ownership** — church-owned verification | S5 is measurement, not code | Unverified; no ranking claims made |
+
+---
+
+## 6. How completion is judged
+
+For every row in §3, a status may rise only when the matching evidence exists:
+
+* **3 → 4** — automated tests exist and pass, and the type check and production build are clean.
+* **4 → 5** — a read-only production check, a real content item or a recorded device session proves it on the live site, with a run id, screenshot or transcript.
+* **Blocked** — the external decision is named, and the row says what would unblock it.
+
+No row is marked complete because a page exists, a build is green or a screenshot looks
+right. No test event, fake stream, demonstration promotion or invented testimony is ever
+published as OECI content.
+
+---
+
+*Companion document: [`PHASE-1-ARCHITECTURE-AND-RISK.md`](PHASE-1-ARCHITECTURE-AND-RISK.md).*
