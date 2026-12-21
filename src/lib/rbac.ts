@@ -30,6 +30,7 @@ export type PermissionKey =
   | "ministries.manage"
   | "branches.manage"
   | "announcements.manage"
+  | "messages.manage"
   | "members.view"
   | "members.manage"
   | "members.export"
@@ -71,6 +72,7 @@ export const PERMISSION_CATALOGUE: {
   { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
   { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
   { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
+  { key: "messages.manage", label: "Handle contact messages", group: "Communication", description: "Read, assign, categorise and answer messages sent through the website contact form. Personal data — access is logged.", sensitive: true },
   { key: "members.view", label: "View members", group: "People", description: "See the member directory (limited fields).", sensitive: true },
   { key: "members.manage", label: "Manage members", group: "People", description: "Approve, suspend or update member accounts.", sensitive: true },
   { key: "members.export", label: "Export member data", group: "People", description: "Download member records for reporting.", sensitive: true },
@@ -99,7 +101,7 @@ export const ROLES: RoleDefinition[] = [
     key: "content_admin",
     label: "Content Administrator",
     description: "Writes and publishes website content, ministries and announcements.",
-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage"],
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage"],
     isSystem: true,
     sortOrder: 10,
   },
@@ -123,7 +125,7 @@ export const ROLES: RoleDefinition[] = [
     key: "events_admin",
     label: "Events Administrator",
     description: "Manages programmes, registrations and event communications.",
-    permissions: ["events.manage", "announcements.manage", "reports.view"],
+    permissions: ["events.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 40,
   },
@@ -131,7 +133,7 @@ export const ROLES: RoleDefinition[] = [
     key: "membership_admin",
     label: "Membership Administrator",
     description: "Onboards members, manages profiles and branch assignment.",
-    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view"],
+    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 50,
   },
@@ -180,6 +182,17 @@ export function isAdminRole(role: string): boolean {
 
 export function roleLabel(role: string): string {
   return ROLE_MAP.get(role as RoleKey)?.label ?? role;
+}
+
+/**
+ * Roles whose definition carries a permission.
+ *
+ * Used where a database row must be validated against the same source of truth
+ * the session uses — for example, only an administrator whose role carries
+ * `messages.manage` may be assigned a contact message.
+ */
+export function rolesWithPermission(permission: PermissionKey): RoleKey[] {
+  return ROLES.filter((role) => role.permissions.includes(permission)).map((role) => role.key);
 }
 
 export function permissionsForRole(role: string): PermissionKey[] {

@@ -681,6 +681,93 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
 );
 `;
 
+/**
+ * Phase 1b — contact message delivery (MSG1–MSG10).
+ *
+ * Additive and idempotent, so it is safe on a live database and safe to re-run.
+ * Nothing is dropped, renamed or rewritten: the one genuine message already in
+ * `contact_messages` is given a reference and a default category and is left
+ * otherwise untouched.
+ */
+const MESSAGE_DELIVERY = `
+ALTER TABLE contact_messages
+  ADD COLUMN IF NOT EXISTS reference     text,
+  ADD COLUMN IF NOT EXISTS category      text,
+  ADD COLUMN IF NOT EXISTS assigned_to   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS first_read_at timestamptz,
+  ADD COLUMN IF NOT EXISTS responded_at  timestamptz,
+  ADD COLUMN IF NOT EXISTS archived_at   timestamptz,
+  ADD COLUMN IF NOT EXISTS updated_at    timestamptz NOT NULL DEFAULT now();
+
+-- Backfill only what is missing. Content, sender details and status are untouched.
+UPDATE contact_messages
+   SET reference = upper(left(replace(id::text, '-', ''), 8))
+ WHERE reference IS NULL;
+
+UPDATE contact_messages
+   SET category = 'general'
+ WHERE category IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS contact_messages_reference_key
+  ON contact_messages (reference) WHERE reference IS NOT NULL;
+CREATE INDEX IF NOT EXISTS contact_messages_status_idx
+  ON contact_messages (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_category_idx
+  ON contact_messages (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_unread_idx
+  ON contact_messages (created_at DESC) WHERE first_read_at IS NULL;
+
+-- Internal follow-up notes: never shown to the visitor, never emailed.
+CREATE TABLE IF NOT EXISTS contact_message_notes (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  author_id  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  body       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_notes_message_idx
+  ON contact_message_notes (message_id, created_at);
+
+-- Handling history: assignment, status, category and delivery events.
+CREATE TABLE IF NOT EXISTS contact_message_events (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  actor_id    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  action      text NOT NULL,
+  from_status text,
+  to_status   text,
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_events_message_idx
+  ON contact_message_events (message_id, created_at);
+
+-- Durable notification queue. A saved message never depends on this succeeding.
+CREATE TABLE IF NOT EXISTS message_outbox (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id          uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  channel             text NOT NULL DEFAULT 'email',
+  kind                text NOT NULL DEFAULT 'notification',
+  recipient           text NOT NULL,
+  dedupe_key          text NOT NULL UNIQUE,
+  state               text NOT NULL DEFAULT 'pending'
+                      CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'abandoned')),
+  attempts            integer NOT NULL DEFAULT 0,
+  max_attempts        integer NOT NULL DEFAULT 5,
+  next_attempt_at     timestamptz NOT NULL DEFAULT now(),
+  claimed_at          timestamptz,
+  sent_at             timestamptz,
+  provider_message_id text,
+  last_error          text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS message_outbox_due_idx
+  ON message_outbox (state, next_attempt_at);
+CREATE INDEX IF NOT EXISTS message_outbox_message_idx
+  ON message_outbox (message_id);
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -690,4 +777,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
   { name: "008_event_media", sql: EVENT_MEDIA },
   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
+  { name: "010_message_delivery", sql: MESSAGE_DELIVERY },
 ];

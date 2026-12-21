@@ -1,0 +1,179 @@
+# Phase 1b — contact message reliability: implementation record
+
+**Branch:** `arena/db6a8615-overcomersembassychurchinterna` (based on `main` at `c3660de`)
+**Scope:** MSG1–MSG10 only. No events, promotions, live streaming, giving or other feature work.
+**State of email:** deliberately unconfigured. Decision **X15** is open; nothing is sent and
+nothing claims to be.
+
+---
+
+## 1. What was wrong, and what changed
+
+Before this branch the contact form wrote a row to `contact_messages` and nothing read it. No mail
+library existed, no inbox existed, and the visitor was told "Message received" — true of storage,
+false of the church.
+
+| Concern | Before | After |
+|---|---|---|
+| Saving | `INSERT` into `contact_messages` | Same table, plus a reference, a category and a `message.received` event, written **before** anything else is attempted |
+| Notification | none | `message_outbox` row per recipient, deduplicated, durable, with attempts and backoff |
+| Reading | impossible | `/admin/messages` + `/admin/messages/[id]`, permission-gated |
+| Feedback | "Message received. The church office will respond…" | "Your message has been saved… nobody has read it yet", with a reference to quote |
+| Failure behaviour | a message could be silently invisible | a mail failure changes only the outbox row; the message is untouched |
+
+## 2. Files
+
+**New**
+
+* `src/lib/messages/types.ts` — categories, handling states, permitted transitions, reference format.
+* `src/lib/messages/store.ts` — saving, listing, counts, reading, status/assignment/category/notes,
+  outbox enqueue/claim/deliver/retry, delivery health, notification text, permission helper.
+* `src/lib/messages/routing.ts` — one recipient today (the published church office address); X16
+  named recipients replace it here and nowhere else.
+* `src/lib/messages/email.ts` — transport interface, honest provider status, and the single function
+  a real provider would be wired into (`configuredEmailTransport()`, currently `null` by design).
+* `src/lib/messages/app-store.ts` — the narrow driver adapter, so the store is testable.
+* `src/lib/actions/messages.ts` — five administrator actions, each guarded by `assertPermission`.
+* `src/app/admin/messages/page.tsx`, `src/app/admin/messages/[id]/page.tsx` — the inbox and one message.
+* `src/components/admin/message-forms.tsx` — status, assignment, category, note, retry, queue buttons.
+* `src/lib/messages/store.test.ts`, `src/lib/messages/layout.test.ts` — 26 tests.
+* `src/lib/db/schema.ts` — migration `010_message_delivery`.
+
+**Changed**
+
+* `src/lib/actions/public.ts` — `submitContactMessage` now validates a category, saves first,
+  queues second, attempts delivery third (a no-op with no provider), and returns honest wording.
+* `src/components/forms/contact-form.tsx` — six categories replace free-text subjects.
+* `src/lib/rbac.ts` — `messages.manage` added to the catalogue (Communication, sensitive) and to
+  `content_admin`, `membership_admin` and `events_admin`; `rolesWithPermission()` added so the
+  assignment picker and the server check share one source of truth.
+* `src/app/admin/layout.tsx` — "Contact messages" nav item with an unread badge.
+* `src/app/admin/page.tsx` — a delivery alert when a notification has actually failed.
+* `docs/MASTER-REQUIREMENTS-TRACKER.md` — MSG statuses; `docs/OPERATIONS.md` — migration 010,
+  release order and the queue's behaviour.
+
+## 3. Migration 010 — additive, idempotent, reversible by design
+
+* `contact_messages` gains `reference`, `category`, `assigned_to`, `first_read_at`,
+  `responded_at`, `archived_at`, `updated_at`.
+* Backfill: a reference derived from the id, and `category = 'general'` where null. **No other
+  column is written.** Sender, wording, status and creation time are untouched.
+* New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` (+ indexes).
+* Every statement is `IF NOT EXISTS`; re-running it against a populated schema is tested.
+* PGlite and PostgreSQL both exercised — the whole test suite runs against PGlite, and the SQL uses
+  nothing that differs between them (`FOR UPDATE SKIP LOCKED`, `FILTER`, `ILIKE`, `gen_random_uuid`).
+
+**Rollback:** the migration adds columns, tables and indexes; it drops and rewrites nothing. Rolling
+back the code leaves the added schema unused. Nothing in the application deletes a message.
+
+## 4. The genuine 16 December message
+
+It is in the production database, saved before this branch existed. It will be changed by exactly
+two things when migration 010 runs: it receives a reference derived from its id, and
+`category = 'general'` because the column was null. Its name, address, phone, subject, wording,
+status and creation time are not touched, and no code path deletes it.
+
+Its contents are **not** reproduced here, in any log, in any test, or in the screenshots/HTML
+evidence — the evidence below was captured against a local development database containing
+synthetic messages only. On the live site it will appear in the inbox as the oldest unread message;
+the church office opens it first.
+
+## 5. Permissions — enforced server-side, proven by request
+
+`messages.manage` is checked by `assertPermission()` inside every action (session read from the
+database, not from a client flag), by `requireAdmin("messages.manage")` on both pages, and by the
+nav item being absent. Hiding the button is not the control.
+
+Evidence captured against the running application (`curl`, real HTTP, local PGlite):
+
+| Caller | Request | Result |
+|---|---|---|
+| Anonymous | `GET /admin/messages` | `307 → /login?next=%2Fadmin%2Fmessages` |
+| Member | `GET /admin/messages` | `307 → /portal?denied=admin` |
+| Finance administrator (no `messages.manage`) | `GET /admin/messages` | `307 → /admin?denied=1` |
+| Pastoral team (no `messages.manage`) | `GET /admin/messages` | `307 → /admin?denied=1` |
+| Super Admin without two-step verification | `GET /admin/messages` | `307 → /account/password?first=1` (seed account still holds a temporary credential; the MFA gate is the next refusal) |
+| Content administrator (`messages.manage`) | `GET /admin/messages` | `200` |
+
+Unit tests additionally pin: a member, a finance administrator and `null` are refused
+`canManageMessages()`; a super admin without MFA is refused the guard; a member or suspended
+administrator cannot be assigned a message; and an arbitrary profile id cannot be attached.
+
+Prayer requests remain in `prayer_requests` with their own visibility rules (`prayer.respond`,
+Head Pastor-only tier). The contact inbox never reads that table and offers no pastoral category,
+so ordinary contact messages cannot become a weaker path to private pastoral data.
+
+## 6. Tests and checks
+
+| Check | Result |
+|---|---|
+| `npm test` | **369 tests, 369 pass, 0 fail** (343 before this branch; 26 added) |
+| `npx tsc --noEmit` | clean |
+| `npm run build` | succeeds; `/admin/messages` and `/admin/messages/[id]` present as dynamic routes |
+| Migration re-run | passes (existing `migrate.test.ts`, updated for 40 tables) |
+
+Coverage of the required list, in `src/lib/messages/store.test.ts`:
+
+* submission and persistence, including special characters;
+* references, categories, event history;
+* unread/status/category/search/date filters;
+* status transitions and their timestamps, including refusal of an invalid move;
+* assignment eligibility (admin / member / suspended / unassign);
+* internal notes never altering the message, and the category correction path;
+* outbox creation, deduplication of a repeated enqueue;
+* no-provider behaviour (nothing claimed, nothing marked failed);
+* failing transport → `failed` + backoff; exhaustion → `abandoned`; message still intact;
+* successful transport → `sent`, provider id, reply-to and reference in the email;
+* duplicate processing (second claim returns nothing);
+* manual retry clearing backoff without inventing a provider;
+* backoff schedule values;
+* notification text contents, and that it carries no secret;
+* permission matrix;
+* preservation of an old-shape row across read → in progress → responded → archived;
+* idempotent migration with backfill that leaves content untouched.
+
+`src/lib/messages/layout.test.ts` is a **static guardrail**, not visual proof: it asserts the
+screens reflow (no `<table>`, no fixed width wider than a phone, responsive grid classes on inbox,
+detail and form). Visual verification is listed as outstanding below.
+
+## 7. Rendered evidence
+
+No browser exists in the build environment, so screenshots could not be captured. Instead the
+pages were rendered by the real application and saved as HTML plus a text extract:
+
+* `evidence-inbox.html` / `evidence-inbox.txt` — the inbox with three synthetic messages, the
+  delivery banner, the counters and the nav badge.
+* `evidence-message-detail.html` / `evidence-message-detail.txt` — one synthetic message: sender
+  details, wording, handling controls, internal note, delivery panel showing **Pending** and the
+  reason.
+* `evidence-contact-form.html` / `evidence-contact-form.txt` — the public form with the category
+  select.
+
+These contain synthetic data only. They are evidence that the pages render and what they say — not
+evidence of styling on a phone. **Outstanding:** real 390 px and desktop screenshots of
+`/admin/messages`, captured after deployment by the church office.
+
+## 8. Release runbook (not yet performed — this branch is unmerged)
+
+1. Back up the production database.
+2. Run `npm run db:migrate` against production **before** the deployment goes live (migration 010
+   must be recorded, or every database-backed page fails fast by design).
+3. Deploy. Open `/admin/messages`; confirm the 16 December message is present, unread, wording
+   intact, and that its notification reads **Pending**.
+4. Submit one labelled test message from `/contact`; confirm it reaches the inbox, that the
+   reference shown to the visitor matches the record, and that delivery reads **Pending**.
+5. Archive the labelled test message. Leave the genuine message untouched.
+6. Record the results in the tracker (MSG10 → 5 only when steps 3–5 are observed on production).
+
+## 9. Still open
+
+* **X15 — email provider and sending domain.** Until the church approves both, nothing is emailed;
+  the queue accumulates and the inbox says so. Wiring a provider changes one function.
+* **X16 — named recipients.** Routing goes to the published church office address only; giving
+  messages are marked as awaiting the finance route.
+* **MSG8** — bounce and complaint handling needs a provider to bounce.
+* **MSG9** — retention policy is described but not enforced; no automatic deletion exists and none
+  should be added without the church's decision.
+* **Scheduled delivery.** With a provider, a cron (or platform scheduler) should call `deliverDue()`;
+  today the queue is attempted on submission and by the inbox button.
+* **Visual screenshots** at 390 px and desktop, post-deployment.

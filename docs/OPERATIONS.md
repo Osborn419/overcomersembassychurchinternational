@@ -145,10 +145,54 @@ problem this rule exists to prevent.
 
 1. Add a new named step to `MIGRATIONS`; **never edit an applied step**. The
    runner records applied steps by name, so a reused name is silently skipped.
-2. The series currently runs `002`…`006`. `007` is the next free number.
+2. The series currently runs `002`…`010`. `011` is the next free number.
+   `010_message_delivery` is the Phase 1b contact-message step — see below.
 3. Prefer additive SQL (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
 4. Take an encrypted backup before applying a migration in production.
 5. Verify on a disposable database first, then against a restore of production.
+
+### Phase 1b — contact message delivery (migration 010)
+
+`010_message_delivery` is additive and idempotent. It:
+
+* adds `reference`, `category`, `assigned_to`, `first_read_at`, `responded_at`,
+  `archived_at` and `updated_at` to `contact_messages`;
+* backfills a reference and `category = 'general'` for rows that predate it — **no other column is
+  touched**, so the genuine message stored before Phase 1b keeps its sender, wording, status and
+  creation time;
+* creates `contact_message_notes`, `contact_message_events` and `message_outbox` with indexes.
+
+**Release order matters.** `ensureMigrated()` verifies in production that every migration is
+recorded, so the schema step must run **before** the new deployment receives traffic:
+
+```bash
+# 1. backup (see "Backups")
+# 2. schema step, against the production DATABASE_URL
+npm run db:migrate
+# 3. deploy the Phase 1b code
+```
+
+If the code is deployed first, the admin and contact pages fail fast with
+"The database schema is missing or out of date" — loud and harmless, never a silent partial
+schema.
+
+**After the migration, before the deployment is announced:**
+
+1. Open `/admin/messages` as an administrator with `messages.manage`.
+2. Confirm the pre-existing message from 16 December 2026 is listed, unread, with its wording
+   intact, and open it so the church office has it in view.
+3. Confirm the banner reads "Email sending is not configured yet" and that the queued
+   notification shows **Pending**, never Sent.
+4. Submit one labelled test message from the public contact form; confirm it appears in the inbox,
+   that its reference matches what the visitor was shown, and that its notification is pending.
+5. Archive the labelled test message (archiving is a state, not a deletion). Do not touch the
+   genuine message.
+
+**The queue only sends when a provider exists.** `configuredEmailTransport()` returns `null` until
+decision X15 is approved and a provider is wired in; with no transport, `deliverDue()` claims
+nothing and leaves every row pending. A future scheduled job can call `deliverDue()` — until then
+the queue is processed on submission and by the inbox's "Process queue now" button, both of which
+are no-ops without a provider.
 
 ## Health checks before every release
 

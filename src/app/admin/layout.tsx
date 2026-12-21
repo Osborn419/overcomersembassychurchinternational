@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { AreaShell, type NavItem } from "@/components/portal/shell";
 import { requireAdmin } from "@/lib/auth/guards";
 import { can, roleLabel } from "@/lib/rbac";
+import { appStore } from "@/lib/messages/app-store";
+import { messageCounts } from "@/lib/messages/store";
 import { LogoutButton } from "@/components/portal/logout-button";
 import Link from "next/link";
 
@@ -14,6 +16,16 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const actor = await requireAdmin();
+
+  /*
+   * The unread count is a convenience for the nav; the page itself re-checks the
+   * permission. A layout that fails must not take the whole admin area down, so
+   * the count is best-effort.
+   */
+  const canMessages = can(actor, "messages.manage");
+  const unreadMessages = canMessages
+    ? await messageCounts(appStore).then((counts) => counts.unread).catch(() => 0)
+    : 0;
 
   const items: NavItem[] = [
     { href: "/admin", label: "Overview", icon: "home" },
@@ -43,6 +55,16 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       : []),
     ...(can(actor, "branches.manage")
       ? [{ href: "/admin/branches", label: "Branches", icon: "map" as const }]
+      : []),
+    ...(canMessages
+      ? [
+          {
+            href: "/admin/messages",
+            label: "Contact messages",
+            icon: "mail" as const,
+            badge: unreadMessages > 0 ? unreadMessages : undefined,
+          },
+        ]
       : []),
     ...(can(actor, "prayer.respond")
       ? [{ href: "/admin/prayer", label: "Prayer requests", icon: "heart" as const }]
