@@ -330,7 +330,7 @@ try {
      */
     writeSync(
       1,
-      `DIAGNOSTIC console ${genuineConsole.length} error(s); first: ${String(first).replace(/\s+/g, " ").slice(0, 320)}${detail.replace(/\s+/g, " ").slice(0, 600)}\n`,
+      `DIAGNOSTIC console ${genuineConsole.length} error(s); head: ${String(first).replace(/\s+/g, " ").slice(0, 160)} ; tail: ${String(first).replace(/\s+/g, " ").slice(-560)}${detail.replace(/\s+/g, " ").slice(0, 200)}\n`,
     );
   } else {
     pass("the browser console reported no errors");
