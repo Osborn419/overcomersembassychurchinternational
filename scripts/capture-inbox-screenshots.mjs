@@ -188,9 +188,17 @@ try {
    * browser reports "REFERENCE ABC12345". Match case-insensitively rather than
    * assuming the markup's capitalisation.
    */
-  const reference = ((bodyText.match(/reference\s+([0-9a-f]{12})/i) || [])[1] || "").toUpperCase();
-  if (reference) pass(`a synthetic message was saved with reference ${reference}`);
-  else fail("the confirmation did not show a reference");
+  /*
+   * A reference is twenty hexadecimal characters. The pattern is anchored and
+   * counted, so a truncated match cannot pass as evidence: an earlier revision
+   * read the first twelve of a longer reference and reported it as the whole.
+   */
+  const reference = ((bodyText.match(/reference\s+([0-9a-f]{20})\b/i) || [])[1] || "").toUpperCase();
+  if (/^[0-9A-F]{20}$/.test(reference)) {
+    pass(`a synthetic message was saved with reference ${reference}`);
+  } else {
+    fail(`the confirmation did not show a full 20-character reference (saw "${reference}")`);
+  }
   facts.reference = reference;
   await shoot(page, "02-contact-confirmation-390");
 
