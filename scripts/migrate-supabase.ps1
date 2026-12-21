@@ -161,7 +161,6 @@ foreach ($name in $ManagedVars) {
 $ptr = [IntPtr]::Zero
 $secure = $null
 $exitCode = 1
-$dbIdentity = $null
 
 try {
     # ---------------------------------------------------------------- password
@@ -324,7 +323,10 @@ try {
 
         Write-Host ''
         Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
-        Write-Host "    database : $($dbIdentity.db)" -ForegroundColor White
+        # $DbName is a parameter the identity check has already proven; the old
+        # $dbIdentity variable was never assigned, so reading a property from it
+        # threw here under Set-StrictMode and stopped every real run.
+        Write-Host "    database : $DbName" -ForegroundColor White
         Write-Host "    project  : $ExpectedProjectRef (from the connection string, verified)" -ForegroundColor White
         Write-Host "    host     : ${DbHost}:${DbPort}" -ForegroundColor White
         Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
