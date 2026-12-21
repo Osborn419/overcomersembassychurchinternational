@@ -299,58 +299,62 @@ try {
         Write-Host "`nDry run: target confirmed, no migration was run." -ForegroundColor Yellow
         Write-Host 'Nothing was written to the database.'
         $exitCode = 0
-        return
     }
+    else {
+        # ---------------------------------------------------------- confirmation
+        Write-Step 'Step 3 of 3 - explicit confirmation'
 
-    # ---------------------------------------------------------- confirmation
-    Write-Step 'Step 3 of 3 - explicit confirmation'
-
-    Write-Host ''
-    Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
-    Write-Host "    database : $($dbIdentity.db)" -ForegroundColor White
-    Write-Host "    project  : $ExpectedProjectRef (from the connection string, verified)" -ForegroundColor White
-    Write-Host "    host     : ${DbHost}:${DbPort}" -ForegroundColor White
-    Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
-    Write-Host ''
-
-    $typed = Read-Host "Type exactly: $ConfirmationPhrase"
-    if ($typed -cne $ConfirmationPhrase) {
         Write-Host ''
-        Write-Fail 'confirmation phrase did not match exactly; nothing was written'
-        exit 3
-    }
-    Write-Ok 'confirmed'
+        Write-Host '  This will APPLY MIGRATIONS and CHANGE THE SCHEMA of:' -ForegroundColor Yellow
+        Write-Host "    database : $($dbIdentity.db)" -ForegroundColor White
+        Write-Host "    project  : $ExpectedProjectRef (from the connection string, verified)" -ForegroundColor White
+        Write-Host "    host     : ${DbHost}:${DbPort}" -ForegroundColor White
+        Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
+        Write-Host ''
 
-    # -------------------------------------------------------------- migrate
-    Write-Step 'Applying migrations (npm.cmd run db:migrate)'
-    & npm.cmd run db:migrate
-    $migrateExit = $LASTEXITCODE
-    if ($null -eq $migrateExit) { $migrateExit = 1 }
+        $typed = Read-Host "Type exactly: $ConfirmationPhrase"
+        if ($typed -cne $ConfirmationPhrase) {
+            Write-Host ''
+            Write-Fail 'confirmation phrase did not match exactly; nothing was written'
+            $exitCode = 3
+        }
+        else {
+            Write-Ok 'confirmed'
 
-    if ($migrateExit -ne 0) {
-        Write-Fail "migration failed (exit $migrateExit)"
-        Write-Info 'The runner applies each migration in its own transaction, so a failure'
-        Write-Info 'leaves that migration unapplied and unrecorded. Fix the cause and re-run.'
-        $exitCode = 1
-        return
-    }
-    Write-Ok 'migrations completed'
+            # -------------------------------------------------------------- migrate
+            Write-Step 'Applying migrations (npm.cmd run db:migrate)'
+            & npm.cmd run db:migrate
+            $migrateExit = $LASTEXITCODE
+            if ($null -eq $migrateExit) { $migrateExit = 1 }
 
-    # ------------------------------------------------- final verification
-    Write-Step 'Verifying the result (read-only preflight again)'
-    & npm.cmd run db:preflight
-    $verifyExit = $LASTEXITCODE
-    if ($null -eq $verifyExit) { $verifyExit = 1 }
+            if ($migrateExit -ne 0) {
+                Write-Fail "migration failed (exit $migrateExit)"
+                Write-Info 'The runner applies each migration in its own transaction, so a failure'
+                Write-Info 'leaves that migration unapplied and unrecorded. Fix the cause and re-run.'
+                $exitCode = 1
+            }
+            else {
+                Write-Ok 'migrations completed'
 
-    Write-Host ''
-    if ($verifyExit -eq 0) {
-        Write-Host 'RESULT: MIGRATIONS APPLIED - schema is in place and the preflight is READY.' -ForegroundColor Green
-        Write-Host 'Next: create the owner account with npm.cmd run owner:create' -ForegroundColor Green
-        $exitCode = 0
-    } else {
-        Write-Host "RESULT: migrations ran but the follow-up check reports problems (exit $verifyExit)." -ForegroundColor Yellow
-        Write-Host 'Read the output above before deploying.'
-        $exitCode = 1
+                # ------------------------------------------------- final verification
+                Write-Step 'Verifying the result (read-only preflight again)'
+                & npm.cmd run db:preflight
+                $verifyExit = $LASTEXITCODE
+                if ($null -eq $verifyExit) { $verifyExit = 1 }
+
+                Write-Host ''
+                if ($verifyExit -eq 0) {
+                    Write-Host 'RESULT: MIGRATIONS APPLIED - schema is in place and the preflight is READY.' -ForegroundColor Green
+                    Write-Host 'Next: create the owner account with npm.cmd run owner:create' -ForegroundColor Green
+                    $exitCode = 0
+                }
+                else {
+                    Write-Host "RESULT: migrations ran but the follow-up check reports problems (exit $verifyExit)." -ForegroundColor Yellow
+                    Write-Host 'Read the output above before deploying.'
+                    $exitCode = 1
+                }
+            }
+        }
     }
 }
 catch {
@@ -358,20 +362,51 @@ catch {
     $exitCode = 2
 }
 finally {
+    # ----------------------------------------------------------------- cleanup
+    # Every step is isolated, so one failing operation cannot stop the rest, and
+    # cleanup never touches $exitCode: the migration result survives cleanup.
+
+    $restoreProblems = @()
+
     foreach ($name in $ManagedVars) {
-        [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+        try {
+            $original = $null
+            if ($saved.ContainsKey($name)) { $original = $saved[$name] }
+            [Environment]::SetEnvironmentVariable($name, $original, 'Process')
+            if ([Environment]::GetEnvironmentVariable($name, 'Process') -ne $original) {
+                $restoreProblems += $name
+            }
+        }
+        catch {
+            $restoreProblems += $name
+        }
     }
-    Remove-Item Env:\DATABASE_URL, Env:\DB_SSL_CA, Env:\DB_SSL_NO_VERIFY -ErrorAction SilentlyContinue
-    Remove-Variable caPem, encodedPass, encodedUser -ErrorAction SilentlyContinue
 
-    if ($ptr -ne [IntPtr]::Zero) {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
-        $ptr = [IntPtr]::Zero
+    foreach ($name in @('plainPassword', 'caPem', 'encodedPass', 'encodedUser')) {
+        try { Remove-Variable -Name $name -Scope 0 -ErrorAction SilentlyContinue } catch { }
     }
-    if ($null -ne $secure) { $secure.Dispose(); $secure = $null }
-    [GC]::Collect()
 
-    Write-Host "`nEnvironment restored: $($ManagedVars.Count) variables returned to their previous values."
+    try {
+        if ($ptr -ne [IntPtr]::Zero) {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+            $ptr = [IntPtr]::Zero
+        }
+    }
+    catch { }
+
+    try {
+        if ($null -ne $secure) { $secure.Dispose(); $secure = $null }
+        [GC]::Collect()
+    }
+    catch { }
+
+    Write-Host ''
+    if ($restoreProblems.Count -eq 0) {
+        Write-Host "Environment restored: $($ManagedVars.Count) variables match their original values (originally unset stays unset)." -ForegroundColor DarkGray
+    }
+    else {
+        Write-Host "Environment NOT fully restored: $($restoreProblems -join ', ') - values were not printed." -ForegroundColor Red
+    }
     Write-Host 'Secrets cleared from memory.'
 }
 
