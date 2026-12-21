@@ -37,6 +37,9 @@ false of the church.
 * `src/app/admin/messages/page.tsx`, `src/app/admin/messages/[id]/page.tsx` — the inbox and one message.
 * `src/components/admin/message-forms.tsx` — status, assignment, category, note, retry, queue buttons.
 * `src/lib/messages/store.test.ts`, `src/lib/messages/layout.test.ts` — 26 tests.
+* `scripts/capture-inbox-screenshots.mjs`, `.github/workflows/inbox-screenshots.yml` — a real
+  Chromium job that submits a message, signs in, screenshots the inbox at 390 px and desktop, and
+  fails if the message never arrives or the page overflows sideways.
 * `src/lib/db/schema.ts` — migration `010_message_delivery`.
 
 **Changed**
@@ -111,6 +114,7 @@ so ordinary contact messages cannot become a weaker path to private pastoral dat
 | `npx tsc --noEmit` | clean |
 | `npm run build` | succeeds; `/admin/messages` and `/admin/messages/[id]` present as dynamic routes |
 | Migration re-run | passes (existing `migrate.test.ts`, updated for 40 tables) |
+| CI inbox job (run `50846098934`) | **PASS** — synthetic message saved with reference `FE44333A`, listed in the inbox, inbox fits 390 px with no sideways scroll, page states email is not configured, message opens at its own address, delivery panel reports **Pending**; six screenshots uploaded as the `inbox-screenshots` artifact (2.5 MB) |
 
 Coverage of the required list, in `src/lib/messages/store.test.ts`:
 
@@ -138,8 +142,23 @@ detail and form). Visual verification is listed as outstanding below.
 
 ## 7. Rendered evidence
 
-No browser exists in the build environment, so screenshots could not be captured. Instead the
-pages were rendered by the real application and saved as HTML plus a text extract:
+**Screenshots, from a real browser, in CI.** `inbox-screenshots` (workflow
+`.github/workflows/inbox-screenshots.yml`, run `50846098934`) does the whole journey in Chromium:
+it submits a synthetic message through the public form — the reference shown to the visitor was
+`FE44333A` — signs in as a seeded content administrator, and captures:
+
+* `01-contact-form-390.png` — the public form on a phone;
+* `02-contact-confirmation-390.png` — the honest confirmation with its reference;
+* `03-inbox-390.png`, `04-inbox-desktop.png` — the inbox with the message present;
+* `05-message-390.png`, `06-message-desktop.png` — one message open, delivery panel showing
+  **Pending**.
+
+The same run asserts the message reached the inbox, that the inbox does not scroll sideways at
+390 px, that it says email is not configured, and that the notification is pending. Artifacts are
+downloadable from the Actions run for 14 days; they contain synthetic data only.
+
+Locally, where no browser is available, the pages were also rendered by the application and saved
+as HTML with a text extract:
 
 * `evidence-inbox.html` / `evidence-inbox.txt` — the inbox with three synthetic messages, the
   delivery banner, the counters and the nav badge.
@@ -149,9 +168,9 @@ pages were rendered by the real application and saved as HTML plus a text extrac
 * `evidence-contact-form.html` / `evidence-contact-form.txt` — the public form with the category
   select.
 
-These contain synthetic data only. They are evidence that the pages render and what they say — not
-evidence of styling on a phone. **Outstanding:** real 390 px and desktop screenshots of
-`/admin/messages`, captured after deployment by the church office.
+These contain synthetic data only. They are evidence that the pages render and what they say; the
+CI screenshots above are the visual evidence. **Still outstanding:** the same screenshots taken
+against the deployed production inbox, once the migration has run there.
 
 ## 8. Release runbook (not yet performed — this branch is unmerged)
 
@@ -176,4 +195,5 @@ evidence of styling on a phone. **Outstanding:** real 390 px and desktop screens
   should be added without the church's decision.
 * **Scheduled delivery.** With a provider, a cron (or platform scheduler) should call `deliverDue()`;
   today the queue is attempted on submission and by the inbox button.
-* **Visual screenshots** at 390 px and desktop, post-deployment.
+* **Production screenshots** at 390 px and desktop, after the migration is applied and the branch
+  is deployed (the CI job already covers the same screens against a local build).
