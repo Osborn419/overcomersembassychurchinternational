@@ -100,9 +100,20 @@ the only records removed at the end of MSG10 are the ones created by the accepta
 
 **Phase 1b implementation (this branch).** The code, migration and tests are in the tree:
 migration `010_message_delivery` (`contact_messages` columns, `contact_message_notes`,
-`contact_message_events`, `message_outbox`), `src/lib/messages/*`, `/admin/messages` and
-`/admin/messages/[id]`, the `messages.manage` permission, the rewritten visitor submission path
-and 26 new tests. Evidence — permission matrix, rendered pages, test and build results, and the
+`contact_message_events`, `message_outbox`, `contact_message_write_failures`), `src/lib/messages/*`,
+`/admin/messages` and `/admin/messages/[id]`, the `messages.manage` permission, the rewritten
+visitor submission path and 44 new tests.
+
+Two properties are worth stating precisely, because earlier revisions overstated them:
+
+* a reference is **20 hexadecimal characters (80 bits)** — at 20 million messages the birthday
+  bound is about 1 in six billion, where 48 bits would have reached roughly 51% and 32 bits was
+  certain; 8- and 12-character references from earlier revisions are still accepted, never
+  rewritten;
+* a failed **secondary** write (handling history, queue row, activity log) never fails a submission,
+  is recorded in `contact_message_write_failures` with the error's class and code only, and is shown
+  in the inbox with a **Mark as reviewed** control. Where the database itself is unavailable the
+  record cannot be persisted; one safe log line remains, and that limitation is documented. Evidence — permission matrix, rendered pages, test and build results, and the
 release runbook — is in
 [`docs/reviews/contact-delivery/IMPLEMENTATION.md`](contact-delivery/IMPLEMENTATION.md).
 Nothing claims production verification: MSG10 stays **1** until the migration is applied and a

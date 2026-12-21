@@ -160,7 +160,10 @@ problem this rule exists to prevent.
 * backfills a reference and `category = 'general'` for rows that predate it — **no other column is
   touched**, so the genuine message stored before Phase 1b keeps its sender, wording, status and
   creation time;
-* creates `contact_message_notes`, `contact_message_events` and `message_outbox` with indexes.
+* creates `contact_message_notes`, `contact_message_events`, `message_outbox` and
+  `contact_message_write_failures` with indexes;
+* backfills 20-character (80-bit) references; an older 8- or 12-character reference is left as it
+  is, because a visitor may already be quoting it.
 
 **Release order matters.** `ensureMigrated()` verifies in production that every migration is
 recorded, so the schema step must run **before** the new deployment receives traffic:
@@ -187,6 +190,19 @@ schema.
    that its reference matches what the visitor was shown, and that its notification is pending.
 5. Archive the labelled test message (archiving is a state, not a deletion). Do not touch the
    genuine message.
+
+**If the inbox shows "Some messages were saved without a complete record".** A secondary write (the
+handling history, the outbox row or the activity log) failed at submission time. The message itself
+is saved and readable. Open each reference listed, do what the missing record would have prompted,
+then press **Mark as reviewed**. Reviewing keeps the row and records who looked, so the gap stays
+auditable.
+
+*Limit worth knowing:* if the database was unreachable for the secondary write, it may also have
+been unreachable for the record of that failure. In that case the failure is **not** in the inbox —
+it exists only as one server log line naming the reference and the failing write, with no message
+content or personal data. If the log is the only place it appears and the log has rolled over, the
+gap is unrecoverable; the message is not. Persisting it outside the database would need a decision
+about where that store lives.
 
 **The queue only sends when a provider exists.** `configuredEmailTransport()` returns `null` until
 decision X15 is approved and a provider is wired in; with no transport, `deliverDue()` claims

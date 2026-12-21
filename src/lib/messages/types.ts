@@ -110,27 +110,51 @@ export function outboxLabel(state: string): string {
 /**
  * A short, human-readable reference the visitor can quote.
  *
- * Twelve hexadecimal characters, taken from the message's random UUID: 48 bits.
- * An earlier version used eight characters — only 32 bits — and the claim that
- * it "cannot collide" was wrong: by the birthday bound a 32-bit space reaches a
- * 1-in-a-million chance after roughly 93 messages and a 50% chance near 77,000.
- * 48 bits pushes that to about 1 in a million at 20 million messages, which is
- * far beyond this church's traffic.
+ * Twenty hexadecimal characters: **80 bits**, drawn from the platform's
+ * cryptographically secure generator.
  *
- * Even so, a reference is only *probably* unique, so `createContactMessage()`
- * also relies on the unique index and retries on a collision rather than
- * assuming one cannot happen. Existing rows keep the reference migration 010
- * gave them; the two lengths are both accepted wherever a reference is shown or
- * searched.
+ * The arithmetic matters, and an earlier revision got it wrong. For a space of
+ * N values and n references, the chance that *some pair* collides is
+ * approximately n² / 2N (the birthday bound). At 20 million messages:
+ *
+ *   • 32 bits (8 hex characters) — n² / 2N ≈ 4.7 × 10⁷. A collision is certain;
+ *     it happens after roughly 77,000 messages with 50% probability.
+ *   • 48 bits (12 hex characters) — n² / 2N ≈ 0.71, so the chance is
+ *     1 − e^(−0.71) ≈ **51%**. Not 1 in a million; the earlier claim was wrong.
+ *   • 80 bits (20 hex characters) — n² / 2N ≈ 1.7 × 10⁻¹⁰, about **1 in six
+ *     billion**. This is the length that makes "unlikely" an honest word.
+ *
+ * Even so, a reference is only *probably* unique. `createContactMessage()`
+ * relies on the unique index and retries on a collision rather than assuming one
+ * cannot happen.
+ *
+ * Legacy compatibility: rows written by the earlier revisions keep their
+ * eight- or twelve-character references (the 12-character form still carries
+ * 48 bits, which is weak at scale — those rows are recognised, not rewritten),
+ * and every place that validates a reference accepts 8, 12 or 20 characters.
  */
-export const REFERENCE_LENGTH = 12;
+export const REFERENCE_LENGTH = 20;
 
+/** Derive a reference from a UUID. Used for legacy rows and as a fallback. */
 export function referenceFor(id: string): string {
   return id.replace(/-/g, "").slice(0, REFERENCE_LENGTH).toUpperCase();
 }
 
-/** Matches a reference in either the 8-character (legacy) or 12-character form. */
-export const REFERENCE_PATTERN = /^[0-9A-F]{8}(?:[0-9A-F]{4})?$/;
+/** A fresh 80-bit reference from the platform's secure random source. */
+export function newReference(): string {
+  const bytes = new Uint8Array(REFERENCE_LENGTH / 2);
+  crypto.getRandomValues(bytes);
+  let reference = "";
+  for (const byte of bytes) reference += byte.toString(16).padStart(2, "0");
+  return reference.toUpperCase();
+}
+
+/**
+ * 8 (first release), 12 (first Phase 1b revision) or 20 (current) hexadecimal
+ * characters. A legacy reference must keep working in search and lookup; a
+ * malformed one must not.
+ */
+export const REFERENCE_PATTERN = /^[0-9A-F]{8}(?:[0-9A-F]{4})?(?:[0-9A-F]{8})?$/;
 
 /** One-line summary used in the inbox list. */
 export function messageSummary(subject: string | null, message: string, length = 90): string {

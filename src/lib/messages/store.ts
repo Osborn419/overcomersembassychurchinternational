@@ -26,6 +26,7 @@ import {
   categoryLabel,
   isMessageCategory,
   isMessageStatus,
+  newReference,
   referenceFor,
   type MessageCategory,
   type MessageStatus,
@@ -49,8 +50,128 @@ export interface SavedMessage {
   id: string;
   reference: string;
   queuedNotifications: number;
-  /** Secondary writes (timeline, queue) that failed. The message is still saved. */
+  /**
+   * Secondary writes (timeline, queue) that failed. The message is still saved.
+   * Each one is also written to `contact_message_write_failures` so an
+   * administrator can see it, not just a caller who happened to be listening.
+   */
   secondaryFailures: number;
+  /** Which secondary writes failed, so a caller can log them by name. */
+  failureKinds: WriteFailureKind[];
+}
+
+/* --------------------------------------------------- secondary write failures */
+
+export type WriteFailureKind = "timeline" | "queue" | "activity";
+
+export const WRITE_FAILURE_LABELS: Record<WriteFailureKind, string> = {
+  timeline: "handling history",
+  queue: "notification queue",
+  activity: "activity log",
+};
+
+export interface WriteFailure {
+  id: string;
+  message_id: string | null;
+  reference: string | null;
+  kind: WriteFailureKind;
+  detail: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+/**
+ * What may be written down about a failure.
+ *
+ * Only the error's class and code. `error.message` is deliberately excluded: a
+ * database error can quote the statement, and this table is read by people, not
+ * parsed by machines — it must never become a second copy of a private message
+ * or of somebody's name, email or phone number.
+ */
+function safeFailureDetail(error: unknown): string {
+  const name = error instanceof Error && error.name ? error.name : "Error";
+  const code = (error as { code?: unknown } | null)?.code;
+  const detail = typeof code === "string" ? `${name} ${code}` : name;
+  return detail.slice(0, 120);
+}
+
+/**
+ * Record that a secondary write failed. Best effort — the failure table can be
+ * unreachable for exactly the reason the write failed — and never throws.
+ *
+ * When even this cannot be written, a single line goes to the server log with
+ * the kind and the reference. The reference is a handle the visitor already
+ * holds; no content, name, email or phone number is ever logged, and the
+ * limitation (a lost record is lost) is documented in OPERATIONS.md.
+ */
+export async function recordWriteFailure(
+  db: MessageStore,
+  failure: { messageId: string | null; reference: string | null; kind: WriteFailureKind; error?: unknown },
+): Promise<boolean> {
+  try {
+    await db.query(
+      `INSERT INTO contact_message_write_failures (message_id, reference, kind, detail)
+       VALUES ($1, $2, $3, $4)`,
+      [failure.messageId, failure.reference, failure.kind, safeFailureDetail(failure.error)],
+    );
+    return true;
+  } catch {
+    console.error(
+      `[messages] a ${failure.kind} write failed for message ${failure.reference ?? "(unknown reference)"} ` +
+        "and could not be recorded; the message itself is saved",
+    );
+    return false;
+  }
+}
+
+/** Unresolved secondary-write failures, newest first. */
+export async function listWriteFailures(db: MessageStore, limit = 20): Promise<WriteFailure[]> {
+  return db.query<WriteFailure>(
+    `SELECT id, message_id, reference, kind, detail, created_at, resolved_at
+       FROM contact_message_write_failures
+      WHERE resolved_at IS NULL
+      ORDER BY created_at DESC
+      LIMIT $1`,
+    [limit],
+  );
+}
+
+/** How many secondary-write failures are still unresolved. */
+export async function writeFailureCount(db: MessageStore): Promise<number> {
+  const rows = await db.query<{ count: number | string }>(
+    `SELECT count(*)::int AS count FROM contact_message_write_failures WHERE resolved_at IS NULL`,
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+/** The failures recorded against one message, newest first. */
+export async function writeFailuresForMessage(db: MessageStore, messageId: string): Promise<WriteFailure[]> {
+  return db.query<WriteFailure>(
+    `SELECT id, message_id, reference, kind, detail, created_at, resolved_at
+       FROM contact_message_write_failures
+      WHERE message_id = $1
+      ORDER BY created_at DESC`,
+    [messageId],
+  );
+}
+
+/**
+ * Mark failures as reviewed. The record is kept — this is an acknowledgement,
+ * not a deletion — and the administrator who reviewed it is stored.
+ */
+export async function resolveWriteFailures(
+  db: MessageStore,
+  input: { ids: string[]; actorId: string | null },
+): Promise<number> {
+  if (input.ids.length === 0) return 0;
+  const rows = await db.query<{ id: string }>(
+    `UPDATE contact_message_write_failures
+        SET resolved_at = now(), resolved_by = $2
+      WHERE resolved_at IS NULL AND id = ANY($1::uuid[])
+      RETURNING id`,
+    [input.ids, input.actorId],
+  );
+  return rows.length;
 }
 
 /* ------------------------------------------------------------------ saving */
@@ -68,7 +189,7 @@ export async function createContactMessage(
   const category = isMessageCategory(input.category) ? input.category : "general";
 
   /*
-   * The reference is 48 bits of a random UUID, so a collision is very unlikely —
+   * 80 bits, so a collision is about 1 in six billion at 20 million messages —
    * but "very unlikely" is not "impossible", and the unique index is the real
    * guarantee. Three independent attempts make a collision a non-event rather
    * than an error the visitor would see.
@@ -77,7 +198,7 @@ export async function createContactMessage(
   let reference = "";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     id = crypto.randomUUID();
-    reference = referenceFor(id);
+    reference = newReference();
     try {
       await db.query(
         `INSERT INTO contact_messages
@@ -105,10 +226,12 @@ export async function createContactMessage(
   /*
    * Everything below is secondary. The message is already saved, so a failure
    * here is recorded as a missing timeline entry — never as a failed submission.
-   * `secondaryFailures` is returned so a caller can log the count without
-   * changing what the visitor is told.
+   *
+   * Each failure is written to `contact_message_write_failures` so the office
+   * sees it in the inbox, and counted here so the caller can log it. A failure
+   * to record the failure does not change either answer: the message is saved.
    */
-  let secondaryFailures = 0;
+  const failureKinds: WriteFailureKind[] = [];
   const received = await bestEffort(() =>
     db.query(
       `INSERT INTO contact_message_events (message_id, action, to_status, detail)
@@ -116,18 +239,25 @@ export async function createContactMessage(
       [id, `Saved with reference ${reference}`],
     ),
   );
-  if (!received) secondaryFailures += 1;
+  if (!received) failureKinds.push("timeline");
 
   let queued = 0;
+  let queueError: unknown = null;
   try {
-    queued = await enqueueNotifications(db, { id, reference, category });
-  } catch {
+    /*
+     * The queue writes its own timeline entries; those are collector-supplied
+     * failures too, so a timeline outage is reported as a timeline outage
+     * rather than disguised as a queue outage.
+     */
+    queued = await enqueueNotifications(db, { id, reference, category }, failureKinds);
+  } catch (error) {
     /*
      * The message is already saved. A queue failure must never lose it or turn
      * a successful submission into an error the visitor sees; the inbox shows
      * "no notification queued" and an administrator can queue one manually.
      */
-    secondaryFailures += 1;
+    queueError = error;
+    failureKinds.push("queue");
     await bestEffort(() =>
       db.query(
         `INSERT INTO contact_message_events (message_id, action, detail)
@@ -137,7 +267,27 @@ export async function createContactMessage(
     );
   }
 
-  return { id, reference, queuedNotifications: queued, secondaryFailures };
+  /*
+   * One record per kind, so a single outage does not fill the inbox with
+   * duplicates, and the administrator sees *what* failed rather than a count.
+   */
+  const kinds = [...new Set(failureKinds)];
+  for (const kind of kinds) {
+    await recordWriteFailure(db, {
+      messageId: id,
+      reference,
+      kind,
+      error: kind === "queue" && queueError ? queueError : new Error(`${kind} write rejected`),
+    });
+  }
+
+  return {
+    id,
+    reference,
+    queuedNotifications: queued,
+    secondaryFailures: kinds.length,
+    failureKinds: kinds,
+  };
 }
 
 /**
@@ -148,6 +298,12 @@ export async function createContactMessage(
 export async function enqueueNotifications(
   db: MessageStore,
   message: { id: string; reference: string; category: MessageCategory | string },
+  /**
+   * Optional collector: a failure to write the "queued" timeline entry is a
+   * *timeline* failure, not a queue failure, and the caller decides what to do
+   * with it.
+   */
+  failureKinds?: WriteFailureKind[],
 ): Promise<number> {
   let queued = 0;
   for (const target of recipientsForCategory(message.category)) {
@@ -161,11 +317,14 @@ export async function enqueueNotifications(
     );
     if (rows.length > 0) {
       queued += 1;
-      await db.query(
-        `INSERT INTO contact_message_events (message_id, action, detail)
-         VALUES ($1, 'delivery.queued', $2)`,
-        [message.id, `Notification queued for ${target.recipient}`],
+      const logged = await bestEffort(() =>
+        db.query(
+          `INSERT INTO contact_message_events (message_id, action, detail)
+           VALUES ($1, 'delivery.queued', $2)`,
+          [message.id, `Notification queued for ${target.recipient}`],
+        ),
       );
+      if (!logged) failureKinds?.push("timeline");
     }
   }
   return queued;

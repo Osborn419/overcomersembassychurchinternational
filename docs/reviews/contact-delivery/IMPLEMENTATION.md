@@ -41,6 +41,15 @@ the root layout, not in the inbox:
 * `src/lib/theme-bootstrap.test.ts` fails if the digest and the script text drift apart, because a
   mismatch there would be silent: the script would simply stop running and the page would flash.
 
+**On `suppressHydrationWarning`.** The attribute still sits on the root `<html>` element in
+`src/app/layout.tsx`, where it has been since the theme was built, and it is still needed: the
+pre-paint script rewrites `data-theme` on that element before React hydrates, which is exactly what
+the attribute is for. What this change did **not** do is add any script-level suppression — no
+`<script>` carries the attribute, and no warning is hidden. The fix removes the *cause* (the hidden
+`nonce` attribute) rather than the *report*. Removing the root attribute was not attempted: it
+would bring the pre-existing `data-theme` warning back, and the theme bootstrap has not been tested
+without it.
+
 The screenshots below were re-taken after the fix, in a run that recorded **zero console errors and
 zero page errors**.
 
@@ -58,8 +67,12 @@ zero page errors**.
 * `src/lib/messages/app-store.ts` — the narrow driver adapter, so the store is testable.
 * `src/lib/actions/messages.ts` — five administrator actions, each guarded by `assertPermission`.
 * `src/app/admin/messages/page.tsx`, `src/app/admin/messages/[id]/page.tsx` — the inbox and one message.
-* `src/components/admin/message-forms.tsx` — status, assignment, category, note, retry, queue buttons.
-* `src/lib/messages/store.test.ts`, `src/lib/messages/layout.test.ts` — 26 tests.
+* `src/components/admin/message-forms.tsx` — status, assignment, category, note, retry, queue and
+  "mark as reviewed" controls.
+* `src/lib/messages/store.test.ts`, `src/lib/messages/layout.test.ts`,
+  `src/lib/messages/failure-visibility.test.ts` — 41 tests of the message path itself.
+* `src/lib/actions/messages.ts` — `acknowledgeWriteFailures()`, so a recorded failure can be
+  reviewed rather than accumulating unread.
 * `scripts/capture-inbox-screenshots.mjs`, `.github/workflows/inbox-screenshots.yml` — a real
   Chromium job that submits a message, signs in, screenshots the inbox at 390 px and desktop, and
   fails if the message never arrives or the page overflows sideways.
@@ -82,13 +95,19 @@ zero page errors**.
 
 * `contact_messages` gains `reference`, `category`, `assigned_to`, `first_read_at`,
   `responded_at`, `archived_at`, `updated_at`.
-* References are **12 hexadecimal characters (48 bits)**, with the unique index and a three-attempt
-  retry as the real guarantee. They are no longer described as collision-proof: eight characters
-  would have been 32 bits, where the birthday bound reaches a 1-in-a-million chance near 93
-  messages.
+* References are **20 hexadecimal characters (80 bits)** from the platform's secure random source,
+  with a unique index and a three-attempt retry as the real guarantee. The arithmetic, done
+  properly this time: for n references in a space of N values, the chance that some pair matches is
+  about n² / 2N. At 20 million messages that is **≈ 51% for 48-bit (12-character) references** —
+  the figure an earlier revision of this document gave as "1 in a million" — **certain for 32-bit**
+  (eight characters, at a 50% chance from roughly 77,000 messages) and **≈ 1.7 × 10⁻¹⁰, about 1 in
+  six billion, at 80 bits**. Legacy 8- and 12-character references are recognised by
+  `REFERENCE_PATTERN` and in search; they are never rewritten, because a visitor may already be
+  quoting one.
 * Backfill: a reference derived from the id, and `category = 'general'` where null. **No other
   column is written.** Sender, wording, status and creation time are untouched.
-* New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` (+ indexes).
+* New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` and
+  `contact_message_write_failures` (+ indexes).
 * Every statement is `IF NOT EXISTS`; re-running it against a populated schema is tested.
 * PGlite and PostgreSQL both exercised — the whole test suite runs against PGlite, and the SQL uses
   nothing that differs between them (`FOR UPDATE SKIP LOCKED`, `FILTER`, `ILIKE`, `gen_random_uuid`).
@@ -127,9 +146,42 @@ read as claiming it.
   sender's details and its handling history are written before the queue exists and are never
   rewritten by a delivery outcome.
 * **Secondary writes cannot fail a submission.** After the primary insert, the timeline entry, the
-  queue row and the activity-log entry are all best-effort; a failure increments a counter that is
-  returned to the caller and never becomes an error the visitor sees. Tests cover a failed timeline
-  write, a failed queue write and a queued notification that survives both.
+  queue row and the activity-log entry are all best-effort; a failure never becomes an error the
+  visitor sees. What happens to the failure is described in §4b.
+
+## 4b. When a secondary write fails, a person is told
+
+A count returned to a caller who does nothing with it is the same as swallowing the failure. So
+each failed secondary write is written to `contact_message_write_failures` and shown in the inbox.
+
+| Column | Holds | Never holds |
+|---|---|---|
+| `kind` | `timeline`, `queue` or `activity` — which write failed | — |
+| `detail` | the error's class and code, at most (`PostgresError 23505`) | `error.message`, SQL parameters, anything from the message |
+| `reference` | the handle the visitor already has | name, email, phone, subject or body |
+| `message_id` | a link to the message | — |
+| `resolved_at`, `resolved_by` | that a person reviewed it, and who | — |
+
+* **Distinguishable.** A timeline outage and a queue outage are reported separately, and a timeline
+  outage no longer masquerades as a queue outage: `enqueueNotifications()` writes its own "queued"
+  timeline entries best-effort and reports *those* failures as `timeline`, while a failure to insert
+  the outbox row itself is `queue`. A test asserts that a blocked timeline still queues the
+  notification, and that a blocked queue still records a timeline.
+* **Visible.** `/admin/messages` shows a warning naming the count, each reference, which write
+  failed and its safe detail, with a link to the message and a **Mark as reviewed** button (guarded
+  by `messages.manage`). The message's own page repeats it for that message. Reviewing sets
+  `resolved_at`; the row is kept, so "this message was saved without its handling history" remains a
+  fact the church can check later.
+* **Consumed by the action.** `submitContactMessage()` folds its own activity-log failure into the
+  same record, and when anything failed it writes one line to the server log: the reference and the
+  failing writes by name. No name, email, phone, subject or message text is ever logged.
+* **The limitation, stated.** If the database is unavailable for the secondary write, it may be
+  unavailable for the failure record too. In that case the failure cannot be persisted: one safe log
+  line is written and the record is lost. The message itself is still saved — that is what the
+  visitor was told — but an administrator will see nothing in the inbox for it, because there is
+  nowhere left to write. This is documented in `docs/OPERATIONS.md`, not hidden here. Making it
+  stronger would need a store outside the database (a file, a metrics sink), which is a decision for
+  the church, not something to add quietly.
 
 ## 5. Permissions — enforced server-side, proven by request
 
@@ -160,7 +212,7 @@ so ordinary contact messages cannot become a weaker path to private pastoral dat
 
 | Check | Result |
 |---|---|
-| `npm test` | **380 tests, 380 pass, 0 fail** (343 before this branch; 37 added) |
+| `npm test` | **387 tests, 387 pass, 0 fail** (343 before this branch; 44 added) |
 | `npx tsc --noEmit` | clean |
 | `npm run build` | succeeds; `/admin/messages` and `/admin/messages/[id]` present as dynamic routes |
 | Migration re-run | passes (existing `migrate.test.ts`, updated for 40 tables) |

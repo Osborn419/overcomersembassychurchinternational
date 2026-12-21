@@ -18,7 +18,7 @@ import { actionErrorMessage } from "@/lib/auth/guards";
 import { appStore } from "@/lib/messages/app-store";
 import { bestEffort } from "@/lib/messages/resilience";
 import { configuredEmailTransport } from "@/lib/messages/email";
-import { createContactMessage, deliverDue } from "@/lib/messages/store";
+import { createContactMessage, deliverDue, recordWriteFailure } from "@/lib/messages/store";
 import { MESSAGE_CATEGORIES, isMessageCategory } from "@/lib/messages/types";
 
 export interface FormState {
@@ -146,8 +146,9 @@ export async function submitContactMessage(
     /*
      * Secondary. The message is saved; if the audit log is unavailable the
      * visitor must still be told the truth — that their message was accepted.
+     * The failure is written down for the office instead of being swallowed.
      */
-    await bestEffort(() =>
+    const activityLogged = await bestEffort(() =>
       recordActivity(null, {
         action: "message.received",
         entityType: "contact_message",
@@ -156,6 +157,30 @@ export async function submitContactMessage(
         summary: `Contact message ${saved.reference} saved`,
       }),
     );
+    if (!activityLogged) {
+      await recordWriteFailure(appStore, {
+        messageId: saved.id,
+        reference: saved.reference,
+        kind: "activity",
+        error: new Error("activity log insert rejected"),
+      });
+    }
+
+    /*
+     * Consume the count the store returns. The visitor is never told any of
+     * this — their message is saved, which is what the confirmation says — but
+     * the administrator inbox shows the record, and one safe line reaches the
+     * server log. The line carries the reference (a handle the visitor already
+     * holds) and the failing writes by name; never the message, the name, the
+     * email address or the phone number.
+     */
+    const kinds = [...saved.failureKinds, ...(activityLogged ? [] : ["activity" as const])];
+    if (kinds.length > 0) {
+      console.error(
+        `[contact] message ${saved.reference} was saved but ${kinds.join(", ")} could not be recorded; ` +
+          "the visitor was told it was saved.",
+      );
+    }
 
     return {
       ok: true,

@@ -1,11 +1,18 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { Badge, Notice } from "@/components/ui";
-import { ProcessQueueForm } from "@/components/admin/message-forms";
+import { AcknowledgeWriteFailuresForm, ProcessQueueForm } from "@/components/admin/message-forms";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { appStore } from "@/lib/messages/app-store";
 import { emailProviderStatus } from "@/lib/messages/email";
-import { deliveryHealth, listMessages, messageCounts } from "@/lib/messages/store";
+import {
+  WRITE_FAILURE_LABELS,
+  deliveryHealth,
+  listMessages,
+  listWriteFailures,
+  messageCounts,
+  writeFailureCount,
+} from "@/lib/messages/store";
 import {
   MESSAGE_CATEGORIES,
   categoryLabel,
@@ -66,6 +73,8 @@ export default async function MessagesAdminPage({
   const health = await deliveryHealth(appStore);
   const provider = emailProviderStatus();
   const rows = await listMessages(appStore, { search, status, category, unreadOnly, from, to, limit: 100 });
+  const failedWrites = await listWriteFailures(appStore, 10);
+  const failedWriteTotal = await writeFailureCount(appStore);
 
   return (
     <div className="space-y-6">
@@ -106,6 +115,38 @@ export default async function MessagesAdminPage({
             Nothing is marked as sent.
           </p>
           <p className="mt-1.5 text-[12px] opacity-80">{provider.blockedBy}</p>
+        </Notice>
+      )}
+
+      {failedWriteTotal > 0 && (
+        <Notice tone="warning" title="Some messages were saved without a complete record">
+          <p>
+            {failedWriteTotal} message{failedWriteTotal === 1 ? "" : "s"} reached the inbox, but a
+            secondary write — the handling history, the notification queue, or the activity log —
+            did not succeed at the time. The message itself is saved and readable; nothing was lost.
+            These are shown so the gap is known rather than assumed.
+          </p>
+          <ul className="mt-2 space-y-1 text-[12px]">
+            {failedWrites.map((failure) => (
+              <li key={failure.id}>
+                {failure.message_id ? (
+                  <Link href={`/admin/messages/${failure.message_id}`} className="underline">
+                    {failure.reference ?? "message"}
+                  </Link>
+                ) : (
+                  <span>{failure.reference ?? "message"}</span>
+                )}{" "}
+                — {WRITE_FAILURE_LABELS[failure.kind] ?? failure.kind} could not be written
+                {failure.detail ? ` (${failure.detail})` : ""}
+              </li>
+            ))}
+          </ul>
+          {failedWriteTotal > failedWrites.length && (
+            <p className="mt-1.5 text-[12px] opacity-80">
+              Showing the {failedWrites.length} most recent of {failedWriteTotal}.
+            </p>
+          )}
+          <AcknowledgeWriteFailuresForm ids={failedWrites.map((failure) => failure.id)} />
         </Notice>
       )}
 

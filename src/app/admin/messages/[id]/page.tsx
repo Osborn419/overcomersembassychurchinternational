@@ -15,13 +15,16 @@ import { appStore } from "@/lib/messages/app-store";
 import { emailProviderStatus } from "@/lib/messages/email";
 import {
   CATEGORY_OPTIONS,
+  WRITE_FAILURE_LABELS,
   eligibleAssignees,
   getMessage,
   getNotes,
   getTimeline,
   markRead,
   notificationsFor,
+  writeFailuresForMessage,
 } from "@/lib/messages/store";
+
 import {
   MESSAGE_CATEGORIES,
   categoryLabel,
@@ -93,6 +96,7 @@ export default async function MessageDetailPage({
   const timeline = await getTimeline(appStore, id);
   const notifications = await notificationsFor(appStore, id);
   const assignees = await eligibleAssignees(appStore, rolesWithPermission("messages.manage"));
+  const writeFailures = await writeFailuresForMessage(appStore, id);
   const provider = emailProviderStatus();
 
   return (
@@ -250,6 +254,24 @@ export default async function MessageDetailPage({
               )}
             </ul>
           </section>
+
+          {writeFailures.length > 0 && (
+            <Notice tone="warning" title="Part of this message's record could not be written">
+              <p>
+                The message itself is saved and can be read here. One or more secondary writes did
+                not succeed when it arrived, so the list below may be incomplete:
+              </p>
+              <ul className="mt-1.5 space-y-1 text-[12px]">
+                {writeFailures.map((failure) => (
+                  <li key={failure.id}>
+                    {WRITE_FAILURE_LABELS[failure.kind] ?? failure.kind} —{" "}
+                    {failure.resolved_at ? "reviewed" : "not yet reviewed"}
+                    {failure.detail ? ` (${failure.detail})` : ""}
+                  </li>
+                ))}
+              </ul>
+            </Notice>
+          )}
 
           <Notice tone="info" title="Who can see this">
             Only administrators with the <strong>Handle contact messages</strong> permission.

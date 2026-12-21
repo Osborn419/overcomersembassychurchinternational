@@ -36,16 +36,21 @@ import {
   getNotes,
   getTimeline,
   listMessages,
+  listWriteFailures,
   markRead,
   messageCounts,
   notificationsFor,
   requestDeliveryRetry,
+  recordWriteFailure,
+  resolveWriteFailures,
   setCategory,
   setStatus,
+  writeFailureCount,
+  writeFailuresForMessage,
   type MessageStore,
 } from "./store";
 import { emailProviderStatus, type EmailTransport } from "./email";
-import { REFERENCE_LENGTH, REFERENCE_PATTERN } from "./types";
+import { REFERENCE_LENGTH, REFERENCE_PATTERN, newReference, referenceFor } from "./types";
 import { bestEffort, isUniqueViolation } from "./resilience";
 import { recipientsForCategory } from "./routing";
 
@@ -105,7 +110,7 @@ test("a submitted message is saved with a reference, a category and a queued not
   t.after(close);
 
   const saved = await createContactMessage(db, sample);
-  assert.match(saved.reference, /^[0-9A-F]{12}$/);
+  assert.match(saved.reference, /^[0-9A-F]{20}$/);
   assert.equal(saved.queuedNotifications, 1);
 
   const detail = await getMessage(db, saved.id);
@@ -617,7 +622,12 @@ test("the migration is idempotent and backfills the old row without changing its
       [id],
     );
     const row = rows.rows[0]!;
-    assert.match(row.reference, /^[0-9A-F]{12}$/, "a reference is backfilled");
+    assert.match(row.reference, /^[0-9A-F]{20}$/, "an 80-bit reference is backfilled");
+    assert.equal(
+      row.reference,
+      id.replace(/-/g, "").slice(0, 20).toUpperCase(),
+      "backfilled from the row's own random id, deterministically",
+    );
     assert.equal(row.category, "general");
     assert.equal(row.message, "Original wording.", "content is untouched");
   } finally {
@@ -649,8 +659,16 @@ test("a failed timeline write still saves the message and tells the visitor noth
   const saved = await createContactMessage(flaky, sample);
   eventsBlocked = false;
 
-  assert.match(saved.reference, /^[0-9A-F]{12}$/);
+  assert.match(saved.reference, /^[0-9A-F]{20}$/);
   assert.ok(saved.secondaryFailures >= 1, "the failure is reported, not hidden");
+  assert.deepEqual(saved.failureKinds, ["timeline"], "and named, so it can be recorded");
+  assert.equal(saved.queuedNotifications, 1, "a timeline outage does not stop the queue");
+
+  const failures = await listWriteFailures(db);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]!.kind, "timeline");
+  assert.equal(failures[0]!.reference, saved.reference);
+  assert.equal(failures[0]!.message_id, saved.id);
 
   const detail = await getMessage(db, saved.id);
   assert.ok(detail, "the message is saved even though its timeline entry is not");
@@ -674,10 +692,23 @@ test("a failed queue write still saves the message", async (t) => {
   const saved = await createContactMessage(flaky, sample);
   assert.equal(saved.queuedNotifications, 0);
   assert.ok(saved.secondaryFailures >= 1);
+  assert.deepEqual(saved.failureKinds, ["queue"], "a queue outage is named as one");
 
   const detail = await getMessage(db, saved.id);
   assert.ok(detail, "the message survives a queue outage");
   assert.equal((await notificationsFor(db, saved.id)).length, 0);
+
+  const failures = await listWriteFailures(db);
+  assert.deepEqual(
+    failures.map((failure) => failure.kind),
+    ["queue"],
+    "the queue failure is recorded and distinguishable from a timeline failure",
+  );
+  const timeline = await getTimeline(db, saved.id);
+  assert.ok(
+    timeline.some((event) => event.action === "message.received"),
+    "the timeline was reachable, so it was written",
+  );
 });
 
 test("a reference collision is retried instead of failing the visitor", async (t) => {
@@ -709,15 +740,25 @@ test("a reference collision is retried instead of failing the visitor", async (t
   assert.ok(await getMessage(db, saved.id));
 });
 
-test("the reference is 48 bits and both lengths are accepted when searched", () => {
-  assert.equal(REFERENCE_LENGTH, 12);
-  assert.ok(REFERENCE_PATTERN.test("A1B2C3D4"), "an 8-character legacy reference is valid");
+test("a reference carries 80 bits, and every historical length is still accepted", () => {
+  assert.equal(REFERENCE_LENGTH, 20);
+
+  const fresh = newReference();
+  assert.match(fresh, /^[0-9A-F]{20}$/);
+  assert.notEqual(fresh, newReference(), "two references are not the same value");
+  assert.equal(referenceFor("0f8fad5b-d9cb-469f-a165-70867728950e"), "0F8FAD5BD9CB469FA165");
+
+  assert.ok(REFERENCE_PATTERN.test("A1B2C3D4"), "an 8-character reference from the first release is valid");
   assert.ok(REFERENCE_PATTERN.test("A1B2C3D4E5F6"), "a 12-character reference is valid");
+  assert.ok(REFERENCE_PATTERN.test("A1B2C3D4E5F6A7B8C9D0"), "a 20-character reference is valid");
   assert.ok(!REFERENCE_PATTERN.test("A1B2C3"), "too short");
-  assert.ok(!REFERENCE_PATTERN.test("A1B2C3D4E5F6AA"), "too long");
+  assert.ok(!REFERENCE_PATTERN.test("A1B2C3D4E5"), "10 characters was never issued");
+  assert.ok(!REFERENCE_PATTERN.test("A1B2C3D4E5F6A7B8C9D0E1"), "22 characters is not a reference");
+  assert.ok(!REFERENCE_PATTERN.test("A1B2C3D4E5F6A7B8C9D!"), "non-hexadecimal");
   assert.ok(isUniqueViolation(new Error('duplicate key value violates unique constraint "x"')));
   assert.ok(!isUniqueViolation(new Error("connection refused")));
 });
+
 
 test("bestEffort reports a failure without throwing", async () => {
   assert.equal(await bestEffort(async () => "ok"), true);
@@ -815,4 +856,118 @@ test("the notification carries an idempotency key the provider can use", async (
   assert.equal(seen.length, 1);
   assert.equal(seen[0], row!.dedupe_key);
   assert.match(String(seen[0]), new RegExp(saved.id));
+});
+
+/* ------------------------------------------- what the office sees, and privacy */
+
+test("an activity-log failure is recorded, and carries no personal data", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const saved = await createContactMessage(db, sample);
+  assert.equal(saved.secondaryFailures, 0, "a healthy database records nothing");
+
+  /*
+   * The error object is deliberately hostile: a real driver error can quote the
+   * statement and its parameters. Only the class and code may be stored.
+   */
+  const leaky = Object.assign(new Error(`insert for ${sample.fullName} <${sample.email}> failed: ${sample.message}`), {
+    name: "PostgresError",
+    code: "23505",
+  });
+
+  assert.equal(
+    await recordWriteFailure(db, {
+      messageId: saved.id,
+      reference: saved.reference,
+      kind: "activity",
+      error: leaky,
+    }),
+    true,
+  );
+
+  const failures = await writeFailuresForMessage(db, saved.id);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0]!.kind, "activity");
+  assert.equal(failures[0]!.detail, "PostgresError 23505", "the detail is the class and code");
+
+  const stored = `${failures[0]!.detail ?? ""} ${failures[0]!.reference ?? ""}`;
+  assert.ok(!stored.includes(sample.fullName), "no sender name");
+  assert.ok(!stored.includes(sample.email), "no email address");
+  assert.ok(!stored.includes(sample.message), "no message content");
+
+  // The raw table holds nothing else that could leak either.
+  const raw = await db.query<{ detail: string | null; reference: string | null }>(
+    `SELECT detail, reference FROM contact_message_write_failures`,
+  );
+  for (const row of raw) {
+    assert.ok(!`${row.detail ?? ""}`.match(/@|synthetic\.sender/i), "no address or name in any detail");
+  }
+});
+
+test("a recorded failure can be reviewed, and the record is kept", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const saved = await createContactMessage(db, sample);
+  await recordWriteFailure(db, {
+    messageId: saved.id,
+    reference: saved.reference,
+    kind: "timeline",
+    error: new Error("timeline insert rejected"),
+  });
+
+  assert.equal(await writeFailureCount(db), 1);
+  const open = await listWriteFailures(db);
+  assert.equal(open.length, 1);
+
+  const resolved = await resolveWriteFailures(db, { ids: open.map((failure) => failure.id), actorId: null });
+  assert.equal(resolved, 1);
+  assert.equal(await writeFailureCount(db), 0, "the warning clears once a person has seen it");
+  assert.equal((await writeFailuresForMessage(db, saved.id)).length, 1, "the row is kept, not deleted");
+  assert.equal(await resolveWriteFailures(db, { ids: [open[0]!.id], actorId: null }), 0, "reviewing twice is a no-op");
+});
+
+test("a failure that cannot itself be recorded still saves the message", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  /*
+   * The worst case: the failure table is unreachable for the same reason the
+   * secondary write failed. The message must still be saved, nothing may throw,
+   * and the only trace is a log line without personal data.
+   */
+  const flaky: MessageStore = {
+    query(sql, params) {
+      if (/contact_message_write_failures/i.test(sql)) {
+        return Promise.reject(new Error("failure table unavailable"));
+      }
+      if (/INSERT INTO contact_message_events/i.test(sql)) {
+        return Promise.reject(new Error("event log unavailable"));
+      }
+      return db.query(sql, params);
+    },
+  };
+
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => {
+    logged.push(args.map(String).join(" "));
+  };
+  let saved;
+  try {
+    saved = await createContactMessage(flaky, sample);
+  } finally {
+    console.error = original;
+  }
+
+  assert.equal(saved!.secondaryFailures, 1);
+  assert.equal(await getMessage(db, saved!.id).then(Boolean), true, "the message is saved");
+
+  assert.equal(logged.length, 1, "one safe line is written to the server log");
+  assert.match(logged[0]!, /timeline/);
+  assert.match(logged[0]!, new RegExp(saved!.reference), "the reference identifies the message");
+  assert.ok(!logged[0]!.includes(sample.fullName), "no sender name in the log");
+  assert.ok(!logged[0]!.includes(sample.email), "no email address in the log");
+  assert.ok(!logged[0]!.includes(sample.message), "no message content in the log");
 });

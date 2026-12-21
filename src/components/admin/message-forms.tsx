@@ -10,6 +10,7 @@
  */
 import { useActionState } from "react";
 import {
+  acknowledgeWriteFailures,
   addMessageNote,
   assignMessageTo,
   changeMessageCategory,
@@ -221,6 +222,32 @@ export function ProcessQueueForm() {
     <form action={action} className="flex flex-wrap items-center gap-2">
       <button type="submit" className="btn btn-outline btn-sm" disabled={pending}>
         {pending ? "Checking…" : "Process queue now"}
+      </button>
+      <Feedback state={state} />
+    </form>
+  );
+}
+
+/**
+ * "I have seen this" for a message whose handling history could not be written.
+ *
+ * The ids travel as hidden inputs so the server action acknowledges exactly the
+ * rows the administrator was looking at, and re-checks `messages.manage` before
+ * changing anything.
+ */
+export function AcknowledgeWriteFailuresForm({ ids }: { ids: string[] }) {
+  const [state, action, pending] = useActionState<MessageAdminState | null, FormData>(
+    acknowledgeWriteFailures,
+    null,
+  );
+  if (ids.length === 0) return null;
+  return (
+    <form action={action} className="mt-2.5 flex flex-wrap items-center gap-2">
+      {ids.map((id) => (
+        <input key={id} type="hidden" name="failureId" value={id} />
+      ))}
+      <button type="submit" className="btn btn-outline btn-sm" disabled={pending}>
+        Mark as reviewed
       </button>
       <Feedback state={state} />
     </form>

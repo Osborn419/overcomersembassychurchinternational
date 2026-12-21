@@ -17,6 +17,7 @@
 import { revalidatePath } from "next/cache";
 import { actionErrorMessage, assertPermission } from "@/lib/auth/guards";
 import { recordActivity } from "@/lib/audit";
+import { bestEffort } from "@/lib/messages/resilience";
 import { rolesWithPermission, type Actor } from "@/lib/rbac";
 import { appStore } from "@/lib/messages/app-store";
 import { configuredEmailTransport, emailProviderStatus } from "@/lib/messages/email";
@@ -28,6 +29,7 @@ import {
   enqueueNotifications,
   getMessage,
   requestDeliveryRetry,
+  resolveWriteFailures,
   setCategory,
   setStatus,
 } from "@/lib/messages/store";
@@ -202,6 +204,41 @@ export async function processMessageQueue(
       ok: true,
       message: `Queue processed: ${report.sent} sent, ${report.failed} failed, ${report.abandoned} abandoned.`,
     };
+  } catch (error) {
+    return { ok: false, message: describe(error) };
+  }
+}
+
+/**
+ * Acknowledge the record of a failed secondary write.
+ *
+ * The failure itself is already visible in the inbox; this only says a person
+ * has seen it. The row is kept — `resolved_at` is set, nothing is deleted — so
+ * the fact that a message was saved without its handling history is never lost.
+ */
+export async function acknowledgeWriteFailures(
+  _prev: MessageAdminState | null,
+  formData: FormData,
+): Promise<MessageAdminState> {
+  try {
+    const actor = await assertPermission("messages.manage");
+    const ids = formData
+      .getAll("failureId")
+      .map((value) => String(value).trim())
+      .filter(Boolean);
+    if (ids.length === 0) return { ok: false, message: "Nothing to acknowledge." };
+
+    const resolved = await resolveWriteFailures(appStore, { ids, actorId: actor.id });
+    await bestEffort(() =>
+      recordActivity(actor, {
+        action: "message.write_failure.reviewed",
+        entityType: "contact_message",
+        // No reference, no content: a count is enough for the audit trail.
+        summary: `${resolved} secondary write failure(s) marked as reviewed`,
+      }),
+    );
+    refresh();
+    return { ok: true, message: resolved === 1 ? "Marked as reviewed." : `${resolved} marked as reviewed.` };
   } catch (error) {
     return { ok: false, message: describe(error) };
   }

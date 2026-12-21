@@ -104,6 +104,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html
       lang="en-GH"
       data-theme="system"
+      /*
+       * Root-level only, and only for `data-theme`: the pre-paint script in
+       * <head> rewrites that attribute before React hydrates, which is the whole
+       * point of it. Nothing inside the tree is suppressed — in particular no
+       * <script> carries suppressHydrationWarning; the inline scripts are allowed
+       * by CSP hash instead of a nonce precisely so that no attribute differs
+       * between the server and the client. Removing this attribute would make
+       * every page warn again, so it stays until the theme bootstrap is tested
+       * without it.
+       */
       suppressHydrationWarning
       /* Hoisted to the document element so that everything fixed or portalled —
          the header, the preview notice and the mobile drawer rendered into

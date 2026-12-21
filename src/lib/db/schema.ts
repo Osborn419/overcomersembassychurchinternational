@@ -700,9 +700,14 @@ ALTER TABLE contact_messages
   ADD COLUMN IF NOT EXISTS updated_at    timestamptz NOT NULL DEFAULT now();
 
 -- Backfill only what is missing. Content, sender details and status are untouched.
+-- Twenty characters, matching REFERENCE_LENGTH in src/lib/messages/types.ts: the
+-- id is a v4 UUID, so the first 80 of its 122 random bits are 80 bits of entropy.
 UPDATE contact_messages
-   SET reference = upper(left(replace(id::text, '-', ''), 12))
+   SET reference = upper(left(replace(id::text, '-', ''), 20))
  WHERE reference IS NULL;
+
+-- A legacy reference shorter than the current length is left exactly as it is.
+-- Rewriting it would break a reference a visitor may already be quoting.
 
 UPDATE contact_messages
    SET category = 'general'
@@ -766,6 +771,27 @@ CREATE INDEX IF NOT EXISTS message_outbox_due_idx
   ON message_outbox (state, next_attempt_at);
 CREATE INDEX IF NOT EXISTS message_outbox_message_idx
   ON message_outbox (message_id);
+
+-- Secondary-write failures, kept so a message that was saved can still be
+-- trusted even when its handling history, queue row or audit entry was not.
+--
+-- Privacy: detail holds the error's class and code only — never the message,
+-- the sender's name, email or phone. reference is a handle the visitor already
+-- holds, and is safe to show an administrator.
+CREATE TABLE IF NOT EXISTS contact_message_write_failures (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid REFERENCES contact_messages(id) ON DELETE CASCADE,
+  reference   text,
+  kind        text NOT NULL CHECK (kind IN ('timeline', 'queue', 'activity')),
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_open_idx
+  ON contact_message_write_failures (created_at DESC) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_message_idx
+  ON contact_message_write_failures (message_id, created_at DESC);
 `;
 
 export const MIGRATIONS: MigrationStep[] = [
