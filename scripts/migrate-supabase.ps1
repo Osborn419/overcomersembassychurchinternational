@@ -69,17 +69,7 @@ param(
     [string]$SiteUrl = 'https://overcomers-embassy-church.vercel.app',
 
     # Stop after the identity check, before asking for the confirmation phrase.
-    [switch]$DryRun,
-
-    # Testing only. Reads the password from standard input instead of prompting, so
-    # the unattended regression suite can exercise the runner without a console.
-    # Never use it for a real run: a value in a pipe can be read by other
-    # processes on the machine, which is exactly why the normal path prompts.
-    [switch]$PasswordFromStandardInput,
-
-    # Testing only, for the same reason and with the same warning: reads the
-    # confirmation phrase from standard input instead of prompting.
-    [switch]$ConfirmationFromStandardInput
+    [switch]$DryRun
 )
 
 Set-StrictMode -Version Latest
@@ -168,15 +158,7 @@ try {
     Write-Info "User: $DbUser"
     Write-Info 'Hidden input. Used in memory only, never printed, wiped on exit.'
 
-    if ($PasswordFromStandardInput) {
-        $stdinLine = [Console]::In.ReadLine()
-        if ($null -eq $stdinLine) { $stdinLine = '' }
-        $secure = ConvertTo-SecureString -String $stdinLine -AsPlainText -Force
-        Remove-Variable -Name stdinLine -Scope 0 -ErrorAction SilentlyContinue
-    }
-    else {
-        $secure = Read-Host -AsSecureString -Prompt 'Supabase database password'
-    }
+    $secure = Read-Host -AsSecureString -Prompt 'Supabase database password'
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
 
@@ -332,13 +314,7 @@ try {
         Write-Host '    TLS      : certificate verification ON, DB_SSL_CA applied' -ForegroundColor Green
         Write-Host ''
 
-        if ($ConfirmationFromStandardInput) {
-            $typed = [Console]::In.ReadLine()
-            if ($null -eq $typed) { $typed = '' }
-        }
-        else {
-            $typed = Read-Host "Type exactly: $ConfirmationPhrase"
-        }
+        $typed = Read-Host "Type exactly: $ConfirmationPhrase"
         if ($typed -cne $ConfirmationPhrase) {
             Write-Host ''
             Write-Fail 'confirmation phrase did not match exactly; nothing was written'
