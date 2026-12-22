@@ -10,11 +10,26 @@ source, not carried forward from the earlier revision of the runbook.
 Production migration 010 is **NO-GO** until every gate in the runbook has
 produced evidence. PR #22 stays unmerged.
 
+> ### Scope: this matrix is for the real migration only
+>
+> Everything below applies **only** when Stage 6a runs
+> `migrate-supabase.ps1` **without** `-DryRun`. `-DryRun` belongs to the earlier,
+> read-only verification step; it is not a way to run Stage 6a.
+>
+> A `-DryRun` run exits `0` and leaves the database at `0/0`, because it stops
+> before the confirmation prompt. That is the **expected no-write result**:
+>
+> - it is **not** evidence that migration 010 was applied;
+> - it must **never** be advanced to Stage 6b as a completed migration;
+> - the `0 + 0/0` row below does not describe a dry run. Read that row only for a
+>   real Stage 6a run. Calling a dry run "inconsistent" and calling it "applied"
+>   are both wrong; a dry run simply did nothing.
+
 ## What the script can return
 
 | Exit | How the script produces it | Database it implies |
 |---|---|---|
-| `0` | `-DryRun`: stops before the confirmation prompt. Or `db:migrate` returned 0 **and** the follow-up `db:preflight` returned 0. | `0/0` for a dry run; `1/1` for a completed migration |
+| `0` | `-DryRun`: stops before the confirmation prompt, writes nothing. Or `db:migrate` returned 0 **and** the follow-up `db:preflight` returned 0. | `0/0` for a dry run, which is expected and proves nothing; `1/1` only for a completed migration |
 | `1` | `db:migrate` returned non-zero. Or it returned 0 and the follow-up preflight did not. | `0/0` after a failed migration; `1/1` when only the post-flight check failed |
 | `2` | An explicit precondition exit (certificate, dependencies, Node, URL, TLS parameters, driver, preflight, identity) or the single `try/catch` that spans the whole run, including the write. | `0/0` pre-write; anything at all from the catch |
 | `3` | The confirmation phrase did not match. Raised at the prompt, before any write. | `0/0` |
@@ -33,6 +48,10 @@ The status check is read-only and runs after the script returns. The exit code
 and the database state are both preserved: neither erases the meaning of the
 other.
 
+Applies to a real Stage 6a run only. A `-DryRun` invocation is out of scope: it
+exits `0` with `0/0` by design, and no row here may be read as approval to
+verify it as a completed migration.
+
 | Exit | Database | Classification | Action |
 |---|---|---|---|
 | `0` | `1/1` | committed | Proceed to Stage 6b verification |
@@ -50,9 +69,11 @@ other.
 ## What changed from the earlier revision
 
 - **`0 + 0/0`.** The earlier note said this could be a failed migration masked by
-  a script-scope `return`. That route no longer exists. `0 + 0/0` is now a
-  genuine inconsistency: the orchestrator reported success while the schema
-  disagrees. The stop / no-retry rule is unchanged, but the explanation is not.
+  a script-scope `return`. That route no longer exists. For a real Stage 6a run,
+  `0 + 0/0` is now a genuine inconsistency: the orchestrator reported success
+  while the schema disagrees. The stop / no-retry rule is unchanged, but the
+  explanation is not. A `-DryRun` run is the one exception, and it is out of
+  scope here: it exits `0` with `0/0` on purpose, having written nothing.
 - **`1 + 0/0`.** The earlier revision treated this as unexpected, on the
   assumption that exit `1` could only follow a successful `db:migrate`. With the
   jump fixed, exit `1` is also what a **failed** `db:migrate` produces, and with

@@ -32,10 +32,16 @@
     `finally`, so it cannot leak into a later command in the same shell.
 
     Exit codes:
-      0  migrations applied and the follow-up check passed
-      1  the migration run failed (read the output)
-      2  a precondition failed; nothing was written
-      3  confirmation phrase did not match; nothing was written
+      0  -DryRun completed without writing anything, OR migrations completed and
+         the follow-up preflight reported READY.
+      1  The migration failed, OR the migration completed but the follow-up
+         verification was not READY. Read the output above the code.
+      2  A precondition failed, OR a terminating exception was caught. The catch
+         covers the whole migration process, including the write, so exit 2 does
+         NOT prove that nothing was written. Always check the database state
+         before concluding anything - see docs/runbooks/migration-010-stage6a.md.
+      3  The confirmation phrase did not match. Raised before any migration, so
+         nothing was written.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\migrate-supabase.ps1
