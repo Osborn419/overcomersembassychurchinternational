@@ -27,7 +27,13 @@ $checks   = 0
 function Assert-True {
     param([bool]$Condition, [string]$Message)
     $script:checks = $script:checks + 1
-    if (-not $Condition) { [void]$script:failures.Add($Message); Write-Host "FAIL  $Message" }
+    if (-not $Condition) {
+        [void]$script:failures.Add($Message)
+        Write-Host "FAIL  $Message"
+        # Also emitted as a GitHub annotation: the raw job log is not always
+        # retrievable, but annotations are.
+        Write-Output ("::error title=cleanup::$Message")
+    }
     else { Write-Host "ok    $Message" }
 }
 
@@ -150,8 +156,12 @@ try {
     Assert-True ($lib -match 'Test-ClusterRunning') 'the running check is used before deletion'
 }
 catch {
-    [void]$failures.Add('Unexpected error: ' + $_.Exception.Message)
-    Write-Host ('FAIL  unexpected error: ' + $_.Exception.Message)
+    $detail = $_.Exception.Message
+    $where = ''
+    if ($_.InvocationInfo) { $where = ' at line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim() }
+    [void]$failures.Add('Unexpected error: ' + $detail + $where)
+    Write-Host ('FAIL  unexpected error: ' + $detail + $where)
+    Write-Output ('::error title=cleanup-fatal::' + $detail + $where)
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
