@@ -5,8 +5,8 @@
 (`overcomers-embassy-church.vercel.app`) both stand on.
 **Source:** `d7ab2fe01ac91c9a411fb9d17037ac36b910663f` on
 `arena/db6a8615-overcomersembassychurchinterna` (the branch behind pull request #22).
-**Frozen tree:** `release/programme-publishing.patch` — the twenty-two-file change, verified below, ready
-for `git am`.
+**Frozen tree:** `release/programme-publishing.patch` on the review branch (not part of this change) —
+the twenty-two files, verified below, ready for `git am`.
 
 ## Why a separate pull request
 

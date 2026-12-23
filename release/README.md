@@ -6,7 +6,7 @@ The focused, programme-only release, verified as its own tree on the production 
 * **Base:** `c3660de` (`main`, and what production runs)
 * **Source branch:** `arena/db6a8615-overcomersembassychurchinterna` at
   `d7ab2fe01ac91c9a411fb9d17037ac36b910663f`
-***Patch commit:** `e079691` (detached worktree, never pushed)
+***Patch commit:** `4136478` (detached worktree, never pushed)
 * **Files:** 22 — 14 application files, 2 proof scripts, 1 workflow, 3 documents, plus `package.json` and `.gitignore`
 * **Verified in that tree:** `npx tsc --noEmit` clean · `npm test` 361/361 · `npm run proof:programmes`
   17/17 · `npm run build` succeeds

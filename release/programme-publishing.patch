@@ -1,4 +1,4 @@
-From e0796917a3e3eb58757676f522f3e4cf1ab2c001 Mon Sep 17 00:00:00 2001
+From 4136478c3079e03b44915371439f94040a76eced Mon Sep 17 00:00:00 2001
 From: Programme release <release@example.invalid>
 Date: Wed, 23 Dec 2026 11:11:21 +0000
 Subject: [PATCH] Programme publishing, end to end: one read model, proven
@@ -341,7 +341,7 @@ index 0000000..24527d4
 +   on the next revalidation (60 s on `/`, dynamic on `/events`).
 diff --git a/docs/PROGRAMME-PUBLISHING-RELEASE.md b/docs/PROGRAMME-PUBLISHING-RELEASE.md
 new file mode 100644
-index 0000000..0adb081
+index 0000000..2c7b4a6
 --- /dev/null
 +++ b/docs/PROGRAMME-PUBLISHING-RELEASE.md
 @@ -0,0 +1,156 @@
@@ -352,8 +352,8 @@ index 0000000..0adb081
 +(`overcomers-embassy-church.vercel.app`) both stand on.
 +**Source:** `d7ab2fe01ac91c9a411fb9d17037ac36b910663f` on
 +`arena/db6a8615-overcomersembassychurchinterna` (the branch behind pull request #22).
-+**Frozen tree:** `release/programme-publishing.patch` — the twenty-two-file change, verified below, ready
-+for `git am`.
++**Frozen tree:** `release/programme-publishing.patch` on the review branch (not part of this change) —
++the twenty-two files, verified below, ready for `git am`.
 +
 +## Why a separate pull request
 +
