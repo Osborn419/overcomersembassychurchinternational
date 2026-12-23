@@ -189,6 +189,14 @@ It runs the complete chain, end to end:
    is removed only when it is empty, and cleanup never replaces the original failure reason.
    `-KeepWork` / `-KeepArchive` keep them deliberately.
 
+   Each cluster's PostgreSQL log is written inside that cluster's own data directory, so the log
+   disappears with the directory it belongs to. A clean run therefore leaves **no**
+   `C:\oeci-stage0`, and the next run's leftover-directory preflight passes on the same default
+   path. If either cluster cannot be proven stopped and removed, cleanup reports failure, the
+   directories are kept, and the run ends with `STAGE 0 FAILED: cleanup incomplete - kept: <dirs>`
+   and exit code `1`: success is only ever reported when the dump, the restore **and** the cleanup
+   all succeeded.
+
 Every native call — `initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, `7z`, `pg_restore` — is
 followed immediately by an exit-code check; `$ErrorActionPreference = 'Stop'` alone does not catch
 native exit codes in Windows PowerShell 5.1, so the script never relies on it.

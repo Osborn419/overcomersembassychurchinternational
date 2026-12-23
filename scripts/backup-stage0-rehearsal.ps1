@@ -69,19 +69,22 @@ $sourceCluster = [pscustomobject]@{
     Name    = 'source'
     DataDir = $SourceData
     Port    = $SourcePort
-    LogFile = (Join-Path $WorkRoot 'source.log')
+    LogFile = (Join-Path $SourceData 'postgres.log')
     Started = $false
 }
 $restoreCluster = [pscustomobject]@{
     Name    = 'restore'
     DataDir = $RestoreData
     Port    = $RestorePort
-    LogFile = (Join-Path $WorkRoot 'restore.log')
+    LogFile = (Join-Path $RestoreData 'postgres.log')
     Started = $false
 }
 $clusters       = @($sourceCluster, $restoreCluster)
 $passed         = $false
 $failureMessage = $null
+# Replaced by the real result in the finally block; pessimistic until then, so a
+# crash before cleanup can never be reported as success.
+$cleanup        = [pscustomobject]@{ Ok = $false; Preserved = @() }
 
 # Stopping, verifying and removing the clusters lives in its own file so the
 # cleanup rules can be tested on their own.
@@ -327,10 +330,10 @@ SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS row
     $restoreNames = @($restoreLines | ForEach-Object { ($_ -split '\|')[0] })
 
     if (Compare-Object -ReferenceObject $sourceNames -DifferenceObject $restoreNames) {
-        throw 'The restored table set does not match the source. STAGE 0 FAILED.'
+        throw 'The restored table set does not match the source.'
     }
     if (Compare-Object -ReferenceObject $sourceLines -DifferenceObject $restoreLines) {
-        throw 'Row counts differ between the source and the restored database. STAGE 0 FAILED.'
+        throw 'Row counts differ between the source and the restored database.'
     }
 
     # ------------------------------------------------- 7. spot checks on content
@@ -364,47 +367,27 @@ catch {
 finally {
     Write-Host ''
     Write-Host 'Cleaning up the two throwaway clusters (each is stopped and verified before deletion)...'
-    foreach ($cluster in $clusters) {
-        try {
-            $removed = Remove-ScratchCluster -Name $cluster.Name -PgCtlPath $PgCtl -DataDir $cluster.DataDir -Port $cluster.Port
-            if (-not $removed) {
-                Write-Warning ("Cluster '" + $cluster.Name + "' was left in place at " + $cluster.DataDir + ". It may still be running on port " + $cluster.Port + ".")
-            }
-        }
-        catch {
-            Write-Warning ("Cleanup of cluster '" + $cluster.Name + "' failed: " + $_.Exception.Message)
-        }
+
+    try {
+        $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -Archive $Archive -KeepArchive:$KeepArchive -KeepWork:$KeepWork
+    }
+    catch {
+        Write-Warning ('Cleanup itself failed: ' + $_.Exception.Message)
+        $cleanup = [pscustomobject]@{ Ok = $false; Preserved = @($WorkRoot) }
     }
 
-    if (-not $KeepArchive -and (Test-Path -LiteralPath $Archive)) {
-        Remove-Item -LiteralPath $Archive -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath "$Archive.sha256" -Force -ErrorAction SilentlyContinue
-    }
     if ($KeepArchive -and (Test-Path -LiteralPath $Archive)) {
         Write-Host "Archive kept for inspection: $Archive"
-    }
-
-    if ($KeepWork) {
-        Write-Host "Work directory kept: $WorkRoot"
-    }
-    else {
-        $null = Remove-EmptyWorkRoot -WorkRoot $WorkRoot
     }
 
     Remove-Variable archivePass -ErrorAction SilentlyContinue
 }
 
-if ($passed) {
-    Write-Host ''
-    Write-Host 'STAGE 0 PASSED: local dump, encryption, restore and exact comparison all succeeded.'
-    exit 0
-}
+$outcome = Get-Stage0Outcome -Passed $passed -CleanupOk $cleanup.Ok -FailureMessage $failureMessage -Preserved $cleanup.Preserved
 
 Write-Host ''
-if ($failureMessage) {
-    Write-Host ('STAGE 0 FAILED: ' + $failureMessage) -ForegroundColor Red
+foreach ($line in $outcome.Lines) {
+    if ($outcome.ExitCode -eq 0) { Write-Host $line -ForegroundColor Green }
+    else { Write-Host $line -ForegroundColor Red }
 }
-else {
-    Write-Host 'STAGE 0 FAILED: the run did not complete.' -ForegroundColor Red
-}
-exit 1
+exit $outcome.ExitCode

@@ -163,3 +163,107 @@ function Remove-EmptyWorkRoot {
         return $false
     }
 }
+
+function Invoke-ClusterCleanup {
+    <#
+      Cleans up everything a run created, and reports whether it succeeded.
+      Returns Ok = $true only when every cluster was proven stopped and removed
+      and the work root is gone (unless -KeepWork / -KeepArchive asked for it to
+      be kept). Preserved lists every directory that was deliberately left
+      behind. Nothing here throws, so it cannot replace the reason a run failed.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]]$Clusters = @(),
+        [Parameter(Mandatory)][string]$PgCtlPath,
+        [Parameter(Mandatory)][string]$WorkRoot,
+        [string]$Archive = '',
+        [switch]$KeepArchive,
+        [switch]$KeepWork
+    )
+
+    $ok = $true
+    $preserved = New-Object System.Collections.ArrayList
+
+    foreach ($cluster in $Clusters) {
+        $removed = $false
+        try {
+            $removed = Remove-ScratchCluster -Name $cluster.Name -PgCtlPath $PgCtlPath -DataDir $cluster.DataDir -Port $cluster.Port
+        }
+        catch {
+            Write-Warning ('Cleaning up the ' + $cluster.Name + ' cluster failed: ' + $_.Exception.Message)
+            $removed = $false
+        }
+        if (-not $removed) {
+            $ok = $false
+            if (-not $preserved.Contains($cluster.DataDir)) { [void]$preserved.Add($cluster.DataDir) }
+        }
+    }
+
+    if (-not $KeepArchive -and $Archive -ne '' -and (Test-Path -LiteralPath $Archive)) {
+        try {
+            Remove-Item -LiteralPath $Archive -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath ($Archive + '.sha256')) {
+                Remove-Item -LiteralPath ($Archive + '.sha256') -Force -ErrorAction Stop
+            }
+        }
+        catch {
+            Write-Warning ('Could not remove the rehearsal archive ' + $Archive + ': ' + $_.Exception.Message)
+            $ok = $false
+        }
+    }
+
+    if ($KeepWork -or $KeepArchive) {
+        # Kept deliberately, so it is not a cleanup failure: the work root can
+        # never be empty here, and trying would warn about the kept archive.
+        Write-Host ('Work directory kept: ' + $WorkRoot + ' (-KeepWork / -KeepArchive)')
+    }
+    else {
+        if (-not (Remove-EmptyWorkRoot -WorkRoot $WorkRoot)) {
+            $ok = $false
+            if (-not $preserved.Contains($WorkRoot)) { [void]$preserved.Add($WorkRoot) }
+        }
+    }
+
+    return [pscustomobject]@{ Ok = $ok; Preserved = @($preserved) }
+}
+
+function Get-Stage0Outcome {
+    <#
+      The single decision point for how a Stage 0 run ends. Cleanup failure can
+      never be reported as success, and an earlier failure reason is never
+      replaced by a cleanup warning.
+    #>
+    [CmdletBinding()]
+    param(
+        [bool]$Passed = $false,
+        [bool]$CleanupOk = $false,
+        [string]$FailureMessage = '',
+        [string[]]$Preserved = @()
+    )
+
+    if ($Passed -and $CleanupOk) {
+        return [pscustomobject]@{
+            ExitCode = 0
+            Lines    = @('STAGE 0 PASSED: local dump, encryption, restore and exact comparison all succeeded.')
+        }
+    }
+
+    $lines = New-Object System.Collections.ArrayList
+
+    if ($FailureMessage) {
+        [void]$lines.Add('STAGE 0 FAILED: ' + $FailureMessage)
+    }
+    if (-not $CleanupOk) {
+        $detail = 'STAGE 0 FAILED: cleanup incomplete'
+        if ($Preserved.Count -gt 0) {
+            $detail = $detail + ' - kept: ' + ($Preserved -join '; ')
+        }
+        [void]$lines.Add($detail)
+    }
+    if ($lines.Count -eq 0) {
+        [void]$lines.Add('STAGE 0 FAILED: the run did not complete.')
+    }
+
+    return [pscustomobject]@{ ExitCode = 1; Lines = @($lines) }
+}

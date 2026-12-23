@@ -168,6 +168,99 @@ finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+    # ------------------------------- 8. the default run leaves nothing behind
+    $workRoot = Join-Path $root 'stage0'
+    $srcDir = Join-Path $workRoot 'source'
+    $rstDir = Join-Path $workRoot 'restore'
+    $null = New-Item -ItemType Directory -Force -Path $srcDir
+    $null = New-Item -ItemType Directory -Force -Path $rstDir
+    Set-Content -LiteralPath (Join-Path $srcDir 'postgres.log') -Encoding ASCII -Value 'source log'
+    Set-Content -LiteralPath (Join-Path $rstDir 'postgres.log') -Encoding ASCII -Value 'restore log'
+    $arch = Join-Path $workRoot 'stage0-rehearsal.7z'
+    Set-Content -LiteralPath $arch -Encoding ASCII -Value 'archive'
+    Set-Content -LiteralPath ($arch + '.sha256') -Encoding ASCII -Value 'hash'
+
+    $bothClusters = @(
+        [pscustomobject]@{ Name = 'source';  DataDir = $srcDir; Port = 55561 },
+        [pscustomobject]@{ Name = 'restore'; DataDir = $rstDir; Port = 55562 }
+    )
+
+    $result = Invoke-ClusterCleanup -Clusters $bothClusters -PgCtlPath $runningStub -WorkRoot $workRoot -Archive $arch
+    Assert-True ($result.Ok -eq $true) 'a normal cleanup reports success'
+    Assert-True (-not (Test-Path -LiteralPath $srcDir)) 'the source cluster directory is removed'
+    Assert-True (-not (Test-Path -LiteralPath $rstDir)) 'the restore cluster directory is removed'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $srcDir 'postgres.log'))) 'the source log goes with its directory'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $rstDir 'postgres.log'))) 'the restore log goes with its directory'
+    Assert-True (-not (Test-Path -LiteralPath $arch)) 'the rehearsal archive is removed'
+    Assert-True (-not (Test-Path -LiteralPath ($arch + '.sha256'))) 'its checksum file is removed too'
+    Assert-True (-not (Test-Path -LiteralPath $workRoot)) 'the work root itself is removed'
+
+    # --------------------------- 9. the same default work root is usable again
+    Assert-True (-not (Test-Path -LiteralPath $workRoot)) 'the leftover-directory preflight would pass on a second run'
+    $second = Invoke-ClusterCleanup -Clusters $bothClusters -PgCtlPath $runningStub -WorkRoot $workRoot -Archive $arch
+    Assert-True ($second.Ok -eq $true) 'a second cleanup of the same paths is still a success'
+
+    # ----------------------- 10. a cluster that will not stop fails the whole run
+    $workRoot2 = Join-Path $root 'stage0-stuck'
+    $stuckDir = Join-Path $workRoot2 'restore'
+    $null = New-Item -ItemType Directory -Force -Path $stuckDir
+    Set-Content -LiteralPath (Join-Path $stuckDir 'postgres.log') -Encoding ASCII -Value 'still running'
+
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 55563)
+    $listener.Start()
+    try {
+        $stuckClusters = @([pscustomobject]@{ Name = 'restore'; DataDir = $stuckDir; Port = 55563 })
+        $bad = Invoke-ClusterCleanup -Clusters $stuckClusters -PgCtlPath $stuckStub -WorkRoot $workRoot2 -Archive '' -WarningAction SilentlyContinue
+    }
+    finally {
+        $listener.Stop()
+    }
+
+    Assert-True ($bad.Ok -eq $false) 'an unremovable cluster makes cleanup fail'
+    Assert-True (Test-Path -LiteralPath $stuckDir) 'its directory is preserved'
+    Assert-True (($bad.Preserved -contains $stuckDir)) 'the preserved directory is reported'
+
+    $failedOutcome = Get-Stage0Outcome -Passed $true -CleanupOk $bad.Ok -FailureMessage '' -Preserved $bad.Preserved
+    Assert-True ($failedOutcome.ExitCode -ne 0) 'a run whose cleanup failed cannot exit 0'
+    Assert-True (-not (($failedOutcome.Lines -join ' ') -match 'STAGE 0 PASSED')) 'PASSED is never printed when cleanup failed'
+    Assert-True (($failedOutcome.Lines -join ' ') -match 'cleanup incomplete') 'the reason names incomplete cleanup'
+    Assert-True (($failedOutcome.Lines -join ' ').Contains($stuckDir)) 'the preserved directory is named in the reason'
+
+    # ------------------- 11. cleanup never replaces an earlier failure reason
+    $both = Get-Stage0Outcome -Passed $false -CleanupOk $false -FailureMessage 'pg_dump failed with exit code 1.' -Preserved @('C:\example\source')
+    $bothText = $both.Lines -join ' '
+    Assert-True ($bothText -match 'pg_dump failed with exit code 1') 'the original dump failure reason survives'
+    Assert-True ($bothText -match 'cleanup incomplete') 'cleanup is reported as well'
+    Assert-True ($both.ExitCode -ne 0) 'and the run still exits non-zero'
+
+    $runOnly = Get-Stage0Outcome -Passed $false -CleanupOk $true -FailureMessage 'the restore failed.'
+    Assert-True (($runOnly.Lines -join ' ') -match 'the restore failed') 'a run failure is reported when cleanup succeeded'
+    Assert-True ($runOnly.ExitCode -ne 0) 'with a non-zero exit'
+
+    $clean = Get-Stage0Outcome -Passed $true -CleanupOk $true
+    Assert-True ($clean.ExitCode -eq 0) 'success requires both the run and the cleanup to pass'
+    Assert-True (($clean.Lines -join ' ') -match 'STAGE 0 PASSED') 'and only then says PASSED'
+
+    # --------------------------- 12. the main script wires the pieces together
+    Assert-True ($main -match 'LogFile = \(Join-Path \$SourceData') 'the source log lives inside the source data directory'
+    Assert-True ($main -match 'LogFile = \(Join-Path \$RestoreData') 'the restore log lives inside the restore data directory'
+    Assert-True ($main -match 'Invoke-ClusterCleanup') 'cleanup goes through the tested routine'
+    Assert-True ($main -match 'Get-Stage0Outcome') 'the exit code comes from the tested decision'
+    Assert-True (-not ($main -match '(?m)^exit 0\s*$')) 'there is no unconditional exit 0 left in the main script'
+
+    # ------------- 13. keeping the archive is deliberate, not a failed cleanup
+    $workRoot3 = Join-Path $root 'stage0-keep'
+    $keepDir = Join-Path $workRoot3 'source'
+    $null = New-Item -ItemType Directory -Force -Path $keepDir
+    $keepArchive = Join-Path $workRoot3 'stage0-rehearsal.7z'
+    Set-Content -LiteralPath $keepArchive -Encoding ASCII -Value 'archive'
+    $keepClusters = @([pscustomobject]@{ Name = 'source'; DataDir = $keepDir; Port = 55564 })
+
+    $kept = Invoke-ClusterCleanup -Clusters $keepClusters -PgCtlPath $runningStub -WorkRoot $workRoot3 -Archive $keepArchive -KeepArchive
+    Assert-True ($kept.Ok -eq $true) 'keeping the archive on request is still a successful cleanup'
+    Assert-True (Test-Path -LiteralPath $keepArchive) 'the archive is kept when asked for'
+    Assert-True (-not (Test-Path -LiteralPath $keepDir)) 'but the cluster directory is still removed'
+
 Write-Host ''
 Write-Host ("Assertions: " + $checks + ", failures: " + $failures.Count)
 if ($failures.Count -gt 0) {

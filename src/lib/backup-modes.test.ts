@@ -92,9 +92,14 @@ test("the rehearsal checks every native exit code and never uses a shell pipelin
   for (const marker of ["$LASTEXITCODE", "HasExited", "WaitForExit", "Kill()"]) {
     assert.ok(SCRIPT.includes(marker), `the script must use ${marker} when cleaning up children`);
   }
-  /* A failure path exists and is not swallowed. */
-  assert.match(SCRIPT, /STAGE 0 FAILED/, "a failure must be reported");
-  assert.match(SCRIPT, /STAGE 0 PASSED/, "success is only announced on the passing path");
+  /* The verdict is computed in one tested place, never printed inline. */
+  assert.equal(
+    /STAGE 0 (PASSED|FAILED)/.test(SCRIPT),
+    false,
+    "the script must not print a verdict of its own; Get-Stage0Outcome decides",
+  );
+  assert.match(CLEANUP, /STAGE 0 PASSED/, "success is only announced on the passing path");
+  assert.match(CLEANUP, /STAGE 0 FAILED: ' \+ \$FailureMessage/, "a failure reason must be reported");
 });
 
 test("the Stage 0 section of the runbook needs no production input", () => {
@@ -176,8 +181,8 @@ test("the rehearsal script registers both clusters before it starts either", () 
   );
   assert.match(
     SCRIPT,
-    /foreach \(\$cluster in \$clusters\)/,
-    "cleanup must iterate every registered cluster, started or not",
+    /Invoke-ClusterCleanup -Clusters \$clusters/,
+    "cleanup must cover every registered cluster, started or not",
   );
   assert.equal(
     /Remove-Item -LiteralPath \$(SourceData|RestoreData)/.test(SCRIPT),
@@ -190,8 +195,45 @@ test("the rehearsal script registers both clusters before it starts either", () 
     "the original failure reason must be retained",
   );
   assert.ok(
-    SCRIPT.lastIndexOf("STAGE 0 FAILED: ' + $failureMessage") >
-      SCRIPT.lastIndexOf("finally {"),
-    "the reason must be printed after cleanup, not overwritten by it",
+    SCRIPT.lastIndexOf("Get-Stage0Outcome") > SCRIPT.lastIndexOf("finally {"),
+    "the verdict must be computed after cleanup, so cleanup cannot hide the reason",
+  );
+  assert.ok(
+    CLEANUP.indexOf("'STAGE 0 FAILED: ' + $FailureMessage") <
+      CLEANUP.indexOf("cleanup incomplete"),
+    "the original reason must be listed before the cleanup warning",
+  );
+});
+
+test("cleanup success gates the rehearsal's exit code", () => {
+  assert.match(
+    SCRIPT,
+    /LogFile\s*=\s*\(Join-Path \$SourceData 'postgres\.log'\)/,
+    "the source log must live inside the cluster directory so it is removed with it",
+  );
+  assert.match(
+    SCRIPT,
+    /LogFile\s*=\s*\(Join-Path \$RestoreData 'postgres\.log'\)/,
+    "the restore log must live inside the cluster directory too",
+  );
+  assert.match(SCRIPT, /Invoke-ClusterCleanup/, "cleanup must go through the tested routine");
+  assert.match(
+    SCRIPT,
+    /Get-Stage0Outcome -Passed \$passed -CleanupOk \$cleanup\.Ok/,
+    "the exit decision must take the cleanup result",
+  );
+  assert.match(SCRIPT, /exit \$outcome\.ExitCode/, "the script must exit with the computed code");
+  const unconditional = SCRIPT.split(/\r?\n/).some((line) => line.trim() === "exit 0");
+  assert.equal(
+    unconditional,
+    false,
+    "no unconditional exit 0 may remain anywhere in the rehearsal script",
+  );
+  assert.match(CLEANUP, /function Invoke-ClusterCleanup/, "the cleanup routine must exist");
+  assert.match(CLEANUP, /function Get-Stage0Outcome/, "the outcome decision must exist");
+  assert.match(
+    CLEANUP,
+    /if \(\$Passed -and \$CleanupOk\)/,
+    "success must require both the run and the cleanup",
   );
 });
