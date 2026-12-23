@@ -1,8 +1,8 @@
 # Programme confirmation — the second commit
 
-**Status:** built, proven against a real database and in a browser, and waiting to be added to pull
-request #23 (`release/programme-publishing`). Nothing is deployed, and no production record was
-touched.
+**Status:** built, proven against a real database and in a browser in CI (run `51335710703`: 23/23
+data checks, 41/41 browser checks), and waiting to be added to pull request #23
+(`release/programme-publishing`). Nothing is deployed, and no production record was touched.
 **On top of:** `f03172fd402ef9e994649feef03dc60b2b410278` — the head of pull request #23. This change
 does not rewrite, replace or amend anything in it.
 **Needs:** migration `011_programme_confirmation`, applied **before** the code goes live. This is the
@@ -31,8 +31,8 @@ banner, photographs, video                  banner, photographs, video
 
 | Rule | Where it lives | What a direct request gets |
 |---|---|---|
-| Only the Super Admin may publish | `saveProgrammeRecord` (`src/lib/admin/programmes.ts`) checks `events.approve` **and** refuses — it does not quietly downgrade | `403 {"message": "Only the Super Admin can put a programme on the public site."}`; the record stays pending |
-| Only the Super Admin may approve or reject | `approveProgramme` / `rejectProgramme` (`src/lib/admin/approvals.ts`) | `403`; the state does not change |
+| Only the Super Admin may publish | `saveProgrammeRecord` (`src/lib/admin/programmes.ts`) checks `events.approve` **and** refuses — it does not quietly downgrade | `403 {"message": "Only the Super Admin can publish a programme. Submit it for confirmation instead."}`; the record stays pending |
+| Only the Super Admin may approve or reject | `approveProgramme` / `rejectProgramme` (`src/lib/admin/approvals.ts`) | `403 {"message": "You do not have permission to perform this action."}`; the state does not change |
 | A waiting programme is invisible | `programmeFromEvent` (`src/lib/programmes.ts`) requires `approval_status = 'approved'` | Not found, not listed, not in the sitemap, not in the assistant's briefing |
 | A published programme is reviewed before it changes | Saving an approved programme as anyone but the approver sets `approval_status = 'pending'` and `is_published = false` in one statement | The programme comes down and waits; the Super Admin's approval puts the **same** record back (same slug, no duplicate) |
 | Media is its own permission | `authoriseMediaActor()` (`src/lib/media/guard.ts`) gates upload, chunk, complete, abort and delete; `saveEvent` gates the form | `401` with no session, `403 {"message": "You do not have permission to manage programme media."}` without `event.media.manage` |
@@ -110,15 +110,18 @@ CREATE INDEX IF NOT EXISTS events_approval_idx
 | `scripts/prove-programme-publishing.ts` | edit | 23 checks (was 17); `--seed-browser` and `--leave-published` modes |
 | `scripts/shoot-confirmation-workflow.mjs` | new | 40 browser checks across three roles, including the API bypass attempts |
 | `.github/workflows/programme-publishing.yml` | edit | Seeds the browser accounts, starts a dev server, runs the confirmation workflow, keeps the screenshots |
+| `docs/runbooks/migration-011-programme-confirmation.md` | new | The migration, the counts to record before and after, and the rollback |
 
 ## The proof
 
 | What | Result |
 |---|---|
 | `scripts/prove-programme-publishing.ts` (real database) | **23/23** — submit, invisible everywhere, direct publish refused, self-approval refused, approve, audit trail, reject with reason, correct-and-re-queue, edit-of-published withdrawn then approved (venue updated, same slug), media attached and preserved, duplicate suppressed, overlay intact, every synthetic row removed |
+| **CI run `51335710703`** | both jobs green at the same commit — `Admin to public, against a real database` 23/23 and `Administrator, Super Admin and public, in a browser` 41/41; screenshots and logs in the `programme-publishing-evidence` artifact |
 | `scripts/shoot-confirmation-workflow.mjs` (Chromium, three roles) | The event administrator's whole journey, the invisible check on list/home/sitemap, the Super Admin's queue with media, a rejection with a reason, an approval, every public surface, direct-API attempts (super `200`, events admin `200`, pastor `403`, anonymous `401`, pastor delete `403`, pastor queue redirect), the edit → withdraw → approve → new venue path, 1440 px and 390 px screenshots with sideways-scroll checks |
 | `npm test` | 437 pass, 0 fail on the branch behind #22 (361 in the focused tree — #22's own suites are not there); 12 of them are the new `approval-policy.test.ts` |
 | `npx tsc --noEmit`, `npm run build` | clean |
+| The patch, re-applied to a clean `f03172f` | `git am --3way` applies without a conflict; in that tree `tsc` is clean, `npm test` is 373/373, the proof is 23/23 and `npm run build` succeeds |
 
 Local `curl` walkthrough against the same dev server confirmed the same refusals outside the browser:
 the events administrator reaching `/admin/approvals` is sent to `/admin?denied=1`, and the media
@@ -144,17 +147,25 @@ git push origin release/programme-publishing     # one new commit, nothing rewri
 ```bash
 git switch release/programme-publishing
 git checkout origin/arena/db6a8615-overcomersembassychurchinterna -- \
-  src/lib/db/schema.ts src/lib/rbac.ts src/lib/media/guard.ts src/lib/admin \
+  src/lib/rbac.ts src/lib/media/guard.ts src/lib/admin \
   src/lib/actions/admin-extras.ts src/lib/actions/admin-approvals.ts \
   src/lib/content.ts src/lib/programmes.ts src/app/admin src/components/admin \
   scripts/prove-programme-publishing.ts scripts/shoot-confirmation-workflow.mjs \
   .github/workflows/programme-publishing.yml docs/PROGRAMMES-PIPELINE.md \
-  docs/PROGRAMME-CONFIRMATION-RELEASE.md
+  docs/PROGRAMME-CONFIRMATION-RELEASE.md docs/PROGRAMME-DELIVERY-EVIDENCE.md \
+  docs/runbooks/migration-011-programme-confirmation.md
 ```
 
-Route B also brings `src/lib/db/rls.test.ts` changes if the path is widened to `src/lib/db`; that file
-belongs to #22's security suite and is only relevant when both workstreams meet on the same branch —
-on `release/programme-publishing` there is nothing to change, because migration 010 is not there.
+Two things route B deliberately leaves out:
+
+* **`src/lib/db/schema.ts`** must not be copied whole. On the source branch that file also carries
+  migration 010 (the contact inbox), which is not part of this release. The patch carries the file
+  built on `f03172f` — migration 011 and nothing else; with route B, add the `PROGRAMME_CONFIRMATION`
+  block and its `MIGRATIONS` entry by hand, from
+  `docs/runbooks/migration-011-programme-confirmation.md`.
+* **`src/lib/db/rls.test.ts`** belongs to #22's security suite and changes only when both workstreams
+  meet on one branch — on `release/programme-publishing` there is nothing to change, because
+  migration 010 is not there.
 
 ## Release steps
 

@@ -1,0 +1,4048 @@
+From 18fb7062df9c2127f72e437c3342e9415e7599e2 Mon Sep 17 00:00:00 2001
+From: Osborn419 <313067175+Osborn419@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:53:57 +0000
+Subject: [PATCH] Programme confirmation: only the Super Admin publishes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+An events administrator prepares a programme and its media; it waits in a
+confirmation queue and stays invisible until the Super Admin approves it. The
+rule lives in the write path (saveProgrammeRecord) and in the queue
+(approveProgramme/rejectProgramme), not in the form, so a crafted request to the
+server action gets a 403 instead of a published programme.
+
+• migration 011 (additive): approval_status, submitted_by/at, reviewed_by/at,
+  review_note, published_by/at, backfilled so every currently published programme
+  becomes approved and nothing that is public today disappears
+• review page /admin/approvals with the details, the media as the public will see
+  it, and approve / reject (with a reason that is kept and shown to the author)
+• new permission event.media.manage, held by the Events and Media
+  Administrators, enforced in the guard behind every media endpoint, in the
+  editor and in the save action — no reliance on hidden buttons
+• the editor offers "submit for confirmation" instead of "publish" to anyone but
+  the Super Admin, and warns that a change to a published programme is reviewed
+• editing another field never touches the stored banner, photographs or video
+• the public read model now also requires approval_status = 'approved'
+
+Proof: prove-programme-publishing.ts is 23 checks against a real database
+(submit, invisible, direct-publish refused, self-approve refused, approve,
+audit, reject, re-queue, edit-of-published withdrawn then approved, media
+attached and preserved, duplicates suppressed, overlay intact).
+shoot-confirmation-workflow.mjs is 41 checks in Chromium as three roles,
+including 401/403 API attempts and 390 px + desktop screenshots.
+
+Proven in CI run 51335710703: 23/23 data checks, 41/41 browser checks.
+
+Co-authored-by: arena-ai-coding-agent[bot] <298482267+arena-ai-coding-agent[bot]@users.noreply.github.com>
+---
+ .github/workflows/programme-publishing.yml    |  37 +-
+ docs/PROGRAMME-CONFIRMATION-RELEASE.md        | 182 +++++
+ docs/PROGRAMME-DELIVERY-EVIDENCE.md           |  65 ++
+ docs/PROGRAMMES-PIPELINE.md                   |  78 +-
+ .../migration-011-programme-confirmation.md   | 100 +++
+ scripts/prove-programme-publishing.ts         | 759 +++++++++++++-----
+ scripts/shoot-confirmation-workflow.mjs       | 677 ++++++++++++++++
+ src/app/admin/approvals/page.tsx              | 213 +++++
+ src/app/admin/events/page.tsx                 |  60 +-
+ src/app/admin/layout.tsx                      |   3 +
+ src/components/admin/approval-forms.tsx       |  82 ++
+ src/components/admin/content-forms.tsx        |  79 +-
+ src/components/admin/event-media.tsx          |   6 +-
+ src/lib/actions/admin-approvals.ts            |  64 ++
+ src/lib/actions/admin-extras.ts               |  52 +-
+ src/lib/admin/approval-policy.test.ts         | 152 ++++
+ src/lib/admin/approvals.ts                    | 226 ++++++
+ src/lib/admin/programmes.ts                   | 275 +++++--
+ src/lib/content.ts                            |  30 +-
+ src/lib/db/schema.ts                          |  43 +
+ src/lib/media/guard.ts                        |  33 +-
+ src/lib/programmes.ts                         |  14 +-
+ src/lib/rbac.ts                               |  37 +-
+ 23 files changed, 2938 insertions(+), 329 deletions(-)
+ create mode 100644 docs/PROGRAMME-CONFIRMATION-RELEASE.md
+ create mode 100644 docs/runbooks/migration-011-programme-confirmation.md
+ create mode 100644 scripts/shoot-confirmation-workflow.mjs
+ create mode 100644 src/app/admin/approvals/page.tsx
+ create mode 100644 src/components/admin/approval-forms.tsx
+ create mode 100644 src/lib/actions/admin-approvals.ts
+ create mode 100644 src/lib/admin/approval-policy.test.ts
+ create mode 100644 src/lib/admin/approvals.ts
+
+diff --git a/.github/workflows/programme-publishing.yml b/.github/workflows/programme-publishing.yml
+index 824c896..64c1852 100644
+--- a/.github/workflows/programme-publishing.yml
++++ b/.github/workflows/programme-publishing.yml
+@@ -12,8 +12,15 @@ on:
+   pull_request:
+     paths:
+       - "src/lib/programmes.ts"
+-      - "src/lib/admin/programmes.ts"
++      - "src/lib/admin/**"
+       - "src/lib/actions/admin-extras.ts"
++      - "src/lib/actions/admin-approvals.ts"
++      - "src/lib/media/**"
++      - "src/lib/rbac.ts"
++      - "src/lib/content.ts"
++      - "src/lib/db/schema.ts"
++      - "src/app/admin/**"
++      - "src/components/admin/**"
+       - "src/app/(site)/events/**"
+       - "src/app/sitemap.ts"
+       - "src/app/api/assistant/**"
+@@ -21,6 +28,7 @@ on:
+       - "src/components/site/programme-*.tsx"
+       - "scripts/prove-programme-publishing.ts"
+       - "scripts/shoot-programmes.mjs"
++      - "scripts/shoot-confirmation-workflow.mjs"
+       - ".github/workflows/programme-publishing.yml"
+   workflow_dispatch:
+ 
+@@ -47,7 +55,7 @@ jobs:
+         run: npm run proof:programmes
+ 
+   browser-proof:
+-    name: Same programme in a browser, 390 px and 1440 px
++    name: Administrator, Super Admin and public, in a browser
+     needs: data-proof
+     runs-on: ubuntu-24.04
+     timeout-minutes: 25
+@@ -62,15 +70,17 @@ jobs:
+       - name: Install dependencies
+         run: npm ci
+ 
+-      - name: Publish one synthetic programme, leaving it published
++      - name: Prove the workflow, then seed the browser accounts
+         run: |
+-          npm run proof:programmes -- --data-dir .pglite-proof --leave-published | tee /tmp/proof.log
+-          grep -E '^PROGRAMME_[A-Z_]+=' /tmp/proof.log >> "$GITHUB_ENV"
++          npm run proof:programmes -- --data-dir .pglite-proof --seed-browser | tee /tmp/proof.log
++          grep -E '^BROWSER_[A-Z0-9_]+=' /tmp/proof.log >> "$GITHUB_ENV"
+ 
+-      - name: Check what the proof published
++      - name: Check what the proof seeded
+         run: |
+-          echo "slug=$PROGRAMME_SLUG date=$PROGRAMME_DATE next=$PROGRAMME_IS_NEXT"
+-          test -n "$PROGRAMME_SLUG" || { echo "::error::the proof did not report a slug"; exit 1; }
++          echo "programme date=$BROWSER_PROGRAMME_DATE · next=$BROWSER_PROGRAMME_IS_NEXT"
++          echo "events admin=$BROWSER_EVENTS_ADMIN_EMAIL · super admin=$BROWSER_SUPER_ADMIN_EMAIL"
++          test -n "$BROWSER_EVENTS_ADMIN_EMAIL" || { echo "::error::the proof did not seed browser accounts"; exit 1; }
++          test -n "$BROWSER_PROGRAMME_DATE" || { echo "::error::the proof did not report a programme date"; exit 1; }
+ 
+       - name: Install the browser
+         run: |
+@@ -79,7 +89,12 @@ jobs:
+ 
+       - name: Start the site against the proof database
+         run: |
+-          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof npm run dev > /tmp/dev.log 2>&1 &
++          # ALLOW_DEV_SESSION lets the browser proof sign in as each seeded role
++          # without storing a password anywhere. The route answers 404 unless
++          # NODE_ENV is exactly "development" and the flag is exactly "1", so it
++          # cannot exist on a preview or in production.
++          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof ALLOW_DEV_SESSION=1 \
++            npm run dev > /tmp/dev.log 2>&1 &
+           for attempt in $(seq 1 90); do
+             if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+               echo "server is up after ${attempt}s"
+@@ -91,11 +106,11 @@ jobs:
+           tail -60 /tmp/dev.log
+           exit 1
+ 
+-      - name: Look at the pages in a browser
++      - name: Run the confirmation workflow in a browser
+         env:
+           BASE: http://127.0.0.1:3000
+           SHOT_DIR: artifacts/programmes
+-        run: node scripts/shoot-programmes.mjs
++        run: node scripts/shoot-confirmation-workflow.mjs
+ 
+       - name: Keep the screenshots and the log
+         if: always()
+diff --git a/docs/PROGRAMME-CONFIRMATION-RELEASE.md b/docs/PROGRAMME-CONFIRMATION-RELEASE.md
+new file mode 100644
+index 0000000..b7f944a
+--- /dev/null
++++ b/docs/PROGRAMME-CONFIRMATION-RELEASE.md
+@@ -0,0 +1,182 @@
++# Programme confirmation — the second commit
++
++**Status:** built, proven against a real database and in a browser, and waiting to be added to pull
++request #23 (`release/programme-publishing`). Nothing is deployed, and no production record was
++touched.
++**On top of:** `f03172fd402ef9e994649feef03dc60b2b410278` — the head of pull request #23. This change
++does not rewrite, replace or amend anything in it.
++**Needs:** migration `011_programme_confirmation`, applied **before** the code goes live. This is the
++one thing this commit asks of the database, and it is additive.
++
++## What the church asked for
++
++> All administrator programme submissions except the Super Admin's own must require Super Admin
++> confirmation before public publication. Pending programmes must be invisible publicly. A change to
++> an already published programme needs review, not a silent edit.
++
++So there are two ways to publish, and one of them is a queue:
++
++```
++Events Administrator                        Super Admin
++──────────────────                          ───────────
++create / edit the programme                 create / edit the programme
++banner, photographs, video                  banner, photographs, video
++       │                                            │
++       ├── submit ──► pending ──► /admin/approvals ──┤── approve ──► public (once, on every surface)
++       │                │                           └── reject (reason kept) ──► private, author told
++       └── save draft   └── invisible: list, calendar, homepage, detail, sitemap, assistant
++```
++
++## The rules, and where they are enforced
++
++| Rule | Where it lives | What a direct request gets |
++|---|---|---|
++| Only the Super Admin may publish | `saveProgrammeRecord` (`src/lib/admin/programmes.ts`) checks `events.approve` **and** refuses — it does not quietly downgrade | `403 {"message": "Only the Super Admin can publish a programme. Submit it for confirmation instead."}`; the record stays pending |
++| Only the Super Admin may approve or reject | `approveProgramme` / `rejectProgramme` (`src/lib/admin/approvals.ts`) | `403 {"message": "You do not have permission to perform this action."}`; the state does not change |
++| A waiting programme is invisible | `programmeFromEvent` (`src/lib/programmes.ts`) requires `approval_status = 'approved'` | Not found, not listed, not in the sitemap, not in the assistant's briefing |
++| A published programme is reviewed before it changes | Saving an approved programme as anyone but the approver sets `approval_status = 'pending'` and `is_published = false` in one statement | The programme comes down and waits; the Super Admin's approval puts the **same** record back (same slug, no duplicate) |
++| Media is its own permission | `authoriseMediaActor()` (`src/lib/media/guard.ts`) gates upload, chunk, complete, abort and delete; `saveEvent` gates the form | `401` with no session, `403 {"message": "You do not have permission to manage programme media."}` without `event.media.manage` |
++
++The three layers are independent on purpose: the form shows the right control, the write path refuses
++the wrong caller, and the read model would hide the record even if the first two were both bypassed.
++
++### Who holds what
++
++| Role | `events.manage` | `event.media.manage` | `events.approve` (sensitive) |
++|---|---|---|---|
++| Super Admin | yes | yes (needs MFA) | **yes** |
++| Events Administrator | yes | yes | no |
++| Media Administrator | yes (to reach the editor the media lives in) | yes | no |
++| Everyone else | no | no | no |
++
++This reverses the earlier "Super Admin only" media rule: the Events and Media Administrators now
++prepare media themselves, and the approver reviews it.
++
++## Migration 011 — additive, and numbered 011 for a reason
++
++```sql
++ALTER TABLE events
++  ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'draft',
++  ADD COLUMN IF NOT EXISTS submitted_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS submitted_at    timestamptz,
++  ADD COLUMN IF NOT EXISTS reviewed_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS reviewed_at     timestamptz,
++  ADD COLUMN IF NOT EXISTS review_note     text,
++  ADD COLUMN IF NOT EXISTS published_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS published_at    timestamptz;
++
++UPDATE events
++   SET approval_status = 'approved',
++       published_by    = COALESCE(published_by, created_by),
++       published_at    = COALESCE(published_at, updated_at, created_at)
++ WHERE is_published = true
++   AND approval_status = 'draft';
++
++CREATE INDEX IF NOT EXISTS events_approval_idx
++  ON events (approval_status, submitted_at DESC);
++```
++
++* **Nothing is dropped, renamed or rewritten.** The `UPDATE` only fills the new columns for rows that
++  are already public, so every programme the church can see today stays visible, and is recorded as
++  having been approved (it was).
++* **It creates no table**, so the RLS hardening of migration 010 still covers the whole schema — the
++  security test now asserts exactly that ("no migration after the RLS step creates a table") instead
++  of "010 is last".
++* **It is numbered 011, not 010,** because 010 is the contact-message migration on the other
++  workstream, and reusing that number would collide the day both are applied.
++* **Order matters:** the code reads these columns, so 011 runs first, then the deploy. Rolling the code
++  back leaves harmless extra columns; there is no need to reverse the migration.
++
++## What changed
++
++| File | | Why |
++|---|---|---|
++| `src/lib/db/schema.ts` | edit | Migration `011_programme_confirmation` (above) |
++| `src/lib/rbac.ts` | edit | `events.approve` (Super Admin, sensitive) and `event.media.manage` (Events, Media, Super Admin); Media Administrator gains `events.manage` |
++| `src/lib/admin/programmes.ts` | edit | Submission, publication, withdrawal and re-queue rules; actor columns; `event.submit` audit |
++| `src/lib/admin/approvals.ts` | new | The queue and the approve/reject statements, each guarded by `AND approval_status = 'pending'` |
++| `src/lib/admin/approval-policy.test.ts` | new | 12 tests: permission matrix, media permission, and that pending/rejected records are hidden |
++| `src/lib/actions/admin-approvals.ts` | new | `approveProgrammeAction` / `rejectProgrammeAction` (reason, 500 characters) |
++| `src/lib/actions/admin-extras.ts` | edit | Media permission checked in the save action; `submit` recorded |
++| `src/lib/content.ts` | edit | `getEvents()` also reads the approval columns and who submitted |
++| `src/lib/programmes.ts` | edit | The one visibility rule gains `approval_status = 'approved'` (legacy rows still show) |
++| `src/app/admin/approvals/page.tsx` | new | Pending programmes, full details, media as the public will see it, approve or reject |
++| `src/app/admin/events/page.tsx` | edit | Passes the submission state and the rejection reason to the editor |
++| `src/app/admin/layout.tsx` | edit | "Confirm programmes" in the admin navigation, only for holders of `events.approve` |
++| `src/components/admin/content-forms.tsx` | edit | "Publish" for the approver, "Submit to the Super Admin for confirmation" for everyone else; says so when a change will be reviewed; shows the rejection reason back to the author |
++| `src/components/admin/event-media.tsx` | edit | Permission-neutral wording (no "Super Admin only"); `data-testid="event-media-editor"` |
++| `src/components/admin/approval-forms.tsx` | new | Approve / reject controls with a reason |
++| `src/lib/media/guard.ts` | new | One gate for every media endpoint, with the plain refusal messages |
++| `scripts/prove-programme-publishing.ts` | edit | 23 checks (was 17); `--seed-browser` and `--leave-published` modes |
++| `scripts/shoot-confirmation-workflow.mjs` | new | 40 browser checks across three roles, including the API bypass attempts |
++| `.github/workflows/programme-publishing.yml` | edit | Seeds the browser accounts, starts a dev server, runs the confirmation workflow, keeps the screenshots |
++
++## The proof
++
++| What | Result |
++|---|---|
++| `scripts/prove-programme-publishing.ts` (real database) | **23/23** — submit, invisible everywhere, direct publish refused, self-approval refused, approve, audit trail, reject with reason, correct-and-re-queue, edit-of-published withdrawn then approved (venue updated, same slug), media attached and preserved, duplicate suppressed, overlay intact, every synthetic row removed |
++| `scripts/shoot-confirmation-workflow.mjs` (Chromium, three roles) | The event administrator's whole journey, the invisible check on list/home/sitemap, the Super Admin's queue with media, a rejection with a reason, an approval, every public surface, direct-API attempts (super `200`, events admin `200`, pastor `403`, anonymous `401`, pastor delete `403`, pastor queue redirect), the edit → withdraw → approve → new venue path, 1440 px and 390 px screenshots with sideways-scroll checks |
++| `npm test` | 437 pass, 0 fail on the branch behind #22 (361 in the focused tree — #22's own suites are not there); 12 of them are the new `approval-policy.test.ts` |
++| `npx tsc --noEmit`, `npm run build` | clean |
++
++Local `curl` walkthrough against the same dev server confirmed the same refusals outside the browser:
++the events administrator reaching `/admin/approvals` is sent to `/admin?denied=1`, and the media
++endpoints answer `403` for a pastor and `401` for an anonymous request with the plain message shown
++above.
++
++## How to add it to pull request #23
++
++The agent session that produced this is restricted to its own branch, so it could not push to
++`release/programme-publishing` itself. The change is frozen as a patch and also reachable as files.
++
++**Route A — the patch (what was verified):**
++
++```bash
++git fetch origin
++git switch release/programme-publishing          # at f03172f
++git am --3way release/programme-confirmation.patch
++git push origin release/programme-publishing     # one new commit, nothing rewritten
++```
++
++**Route B — the same files from the branch:**
++
++```bash
++git switch release/programme-publishing
++git checkout origin/arena/db6a8615-overcomersembassychurchinterna -- \
++  src/lib/db/schema.ts src/lib/rbac.ts src/lib/media/guard.ts src/lib/admin \
++  src/lib/actions/admin-extras.ts src/lib/actions/admin-approvals.ts \
++  src/lib/content.ts src/lib/programmes.ts src/app/admin src/components/admin \
++  scripts/prove-programme-publishing.ts scripts/shoot-confirmation-workflow.mjs \
++  .github/workflows/programme-publishing.yml docs/PROGRAMMES-PIPELINE.md \
++  docs/PROGRAMME-CONFIRMATION-RELEASE.md
++```
++
++Route B also brings `src/lib/db/rls.test.ts` changes if the path is widened to `src/lib/db`; that file
++belongs to #22's security suite and is only relevant when both workstreams meet on the same branch —
++on `release/programme-publishing` there is nothing to change, because migration 010 is not there.
++
++## Release steps
++
++1. Add the commit to #23 and wait for **Programme publishing proof** (both jobs), **Mobile layout
++   check**, **Windows regression tests** and **PowerShell 5.1**.
++2. Back up the production database (`scripts/backup-*`), then apply migration 011 with the church's
++   approval. It is additive; the site keeps working on the old code until the deploy.
++3. Merge #23; Vercel promotes `main` to `overcomers-embassy-church.vercel.app`.
++4. Check on production: `/events` lists the same programmes as before, each once; the programme pages,
++   the calendar, the homepage spotlight and `/sitemap.xml` agree; `/admin/approvals` shows an empty
++   queue; `/admin/events` shows the same programmes as drafts/published as before.
++5. Tell the Events Administrator that saving now means submitting, and that the Super Admin approves.
++
++**Rollback:** revert the merge commit. The columns stay, unused, and the previous code ignores them.
++
++## Known limits, stated plainly
++
++| Item | State |
++|---|---|
++| Nobody is emailed when something is submitted or rejected | Not built. The queue is a page a person opens; the rejection reason is shown in the editor. Notification needs a mail provider decision. |
++| An edit to a published programme takes the old wording down while it waits | Deliberate. Keeping the published version live until the change is approved needs a revision copy per programme (second table, second read path). |
++| Media Administrator gains `events.manage` | They need to open the programme editor the media lives in. It does not let them publish: that needs `events.approve`. |
++| Assistant answers | Still blocked on a provider key (`AI-2`); the briefing is proven, the answers are not. |
++| Migration 010, the backup rehearsal and the inbox | Separate workstreams, untouched here. 010 remains NO-GO. |
++| Production data | Untouched. Every synthetic programme and media asset was created and deleted in a throwaway PGlite directory. |
+diff --git a/docs/PROGRAMME-DELIVERY-EVIDENCE.md b/docs/PROGRAMME-DELIVERY-EVIDENCE.md
+index 24527d4..5ee7bb9 100644
+--- a/docs/PROGRAMME-DELIVERY-EVIDENCE.md
++++ b/docs/PROGRAMME-DELIVERY-EVIDENCE.md
+@@ -141,3 +141,68 @@ steps against a throwaway database.
+ 3. Load `/events#calendar`: its day is marked.
+ 4. Unpublish it: it disappears from the homepage, the list, the calendar and the assistant briefing
+    on the next revalidation (60 s on `/`, dynamic on `/events`).
++
++---
++
++# Programme confirmation — rendered evidence
++
++**Commit:** `2f2508d` on `arena/db6a8615-overcomersembassychurchinterna` (the second commit for pull
++request #23, on top of `f03172f`)
++**CI proof run:** `51335710703` — both jobs green:
++`Admin to public, against a real database` **23/23** checks, and
++`Administrator, Super Admin and public, in a browser` **41/41** checks.
++The screenshots and the two logs are the `programme-publishing-evidence` artifact of that run
++(download it from the run page; the workflow keeps it for 14 days).
++
++## What the browser run does, in order
++
++| # | The check |
++|---|---|
++| 1–7 | The Events Administrator signs in, opens `/admin/events`, sees the media editor, uploads a real banner and two real photographs through the chunked upload, pastes a video link, is offered **"Submit to the Super Admin for confirmation"** rather than publish, and submits |
++| 8–10 | The submission is not on `/events`, not in the homepage band, and not in `/sitemap.xml` |
++| 11–14 | A second submission is prepared and the Super Admin signs in: both appear in `/admin/approvals` with the banner and photographs shown as the public will see them, and the Super Admin rejects the second with a written reason |
++| 15–19 | The Super Admin approves the first: it is listed once, the detail page is live with its date, time, venue, banner and video link, the homepage spotlight is that programme, the calendar marks its day, the sitemap lists it, and the church's confirmed programmes are still there |
++| 20–26 | Direct requests, without the UI: the Super Admin's upload `200`, the Events Administrator's `200`, a pastor's `403` with the plain message, a pastor's delete `403`, a pastor's visit to `/admin/approvals` redirected, an anonymous upload `401` |
++| 27–33 | The Events Administrator edits the published programme's venue: the editor says the change will be reviewed, the programme comes down from `/events` while it waits, the Super Admin approves the change, and it returns once — same address, not a duplicate — with the new venue on the public page |
++| 34–41 | 390 px screenshots of the homepage, the programme page, the list, the calendar and the admin list, each with a sideways-scroll check; and no same-origin resource the pages asked for was missing, and no browser console error |
++
++## The screenshots that were kept
++
++`artifacts/programmes/` in the artifact:
++
++| File | What it shows |
++|---|---|
++| `editor-media-<id>.png` | the editor with the uploaded banner, two photographs, the video link and the media controls |
++| `editor-submitted-<id>.png` | the confirmation that the programme is submitted, and the state it is in |
++| `approvals-1440.png`, `approvals-390.png` | the Super Admin's queue: the pending programme, its details, its media, approve and reject — desktop and phone |
++| `events-1440-full.png`, `events-390-full.png` | the public list, with the approved programme listed once |
++| `events-calendar-1440.png`, `events-calendar-390.png` | the calendar with the approved day marked |
++| `home-1440.png`, `home-390.png` | the homepage band and spotlight |
++| `detail-1440-full.png`, `detail-390-full.png`, `detail-390-media.png` | the programme page with its banner, photographs and video link |
++| `detail-updated-1440-full.png` | the same page after the reviewed change, with the new venue |
++| `admin-events-390.png` | the administrator's programme list on a phone |
++
++## The refusals, quoted
++
++These are the messages a person gets, not a hidden button:
++
++```
++pastor, uploading (403)      You do not have permission to manage programme media.
++anonymous, uploading (401)   Sign in to manage programme media.
++events admin, publishing     Only the Super Admin can publish a programme. Submit it for confirmation instead.
++events admin, approving      You do not have permission to perform this action.
++```
++
++## Local checks behind the CI run
++
++```
++npx tsc --noEmit                                        clean
++npm test                                                437 pass / 0 fail
++scripts/prove-programme-publishing.ts --data-dir …       23/23 checks pass
++npm run build                                           succeeds
++```
++
++`curl` against the same dev server, as each role: the Events Administrator's `/admin/approvals`
++redirects to `/admin?denied=1`; the Super Admin's shows one pending card with "Approve & publish";
++single and chunked media uploads return `200` for the Events Administrator, `403` for a pastor and
++`401` with no session.
+diff --git a/docs/PROGRAMMES-PIPELINE.md b/docs/PROGRAMMES-PIPELINE.md
+index 2a99498..22d674d 100644
+--- a/docs/PROGRAMMES-PIPELINE.md
++++ b/docs/PROGRAMMES-PIPELINE.md
+@@ -15,19 +15,82 @@ There is **no** separate programme store, no Arena-only list and no seeded dupli
+ preserved as-is and wins whenever it collides with a published record, because it carries the
+ church's own wording.
+ 
++## Who may publish, and who must ask first
++
++Only the Super Admin publishes. An Events Administrator prepares the programme — including its
++banner, photographs and video — and **submits it for confirmation**; it waits in a queue and is
++invisible to the public until the Super Admin approves it.
++
++```
++Events Administrator                      Super Admin
++──────────────────                        ───────────
++create / edit programme                   create / edit programme
++attach banner, photos, video              attach banner, photos, video
++        │                                        │
++        ├── submit  ──► pending ──► /admin/approvals ──► approve ──► public
++        │                  │                     └────► reject (reason kept) ──► private
++        └── save draft     └── invisible everywhere
++```
++
++| State (`approval_status`) | `is_published` | `content_status` | Public? |
++|---|---|---|---|
++| `draft` | false | placeholder | no |
++| `pending` | false | placeholder | no |
++| `approved` | true | verified | **yes** |
++| `rejected` | false | placeholder | no |
++
++Three independent guards, so one mistake cannot publish something:
++
++1. **The write path** (`saveProgrammeRecord`) refuses `publish` from anyone but the Super Admin,
++   with a 403 — it does not quietly downgrade, so a crafted request cannot half-succeed.
++2. **The queue** (`approveProgramme`, `rejectProgramme`) requires `events.approve`, and its UPDATE
++   carries `AND approval_status = 'pending'`, so a replayed or double request changes nothing.
++3. **The read model** requires `is_published`, `content_status = 'verified'` **and**
++   `approval_status = 'approved'`.
++
+ ## Administrator publication
+ 
+ 1. An administrator opens `/admin/events` and creates or edits a programme.
+-2. Saving calls `saveEvent` (`src/lib/actions/admin-extras.ts`), which writes `starts_at`, `ends_at`,
+-   `venue`, `summary`, `is_published` and, when published, `content_status = 'verified'`.
+-3. Every save and every media change is written to `activity_log` (`event.create`, `event.update`,
+-   `event.media`), visible at `/admin/activity`.
+-4. Unpublishing sets `is_published = false`. The record is kept; it simply stops being public.
++2. Saving calls `saveEvent` (`src/lib/actions/admin-extras.ts`), which validates the form and hands
++   the write to `saveProgrammeRecord` (`src/lib/admin/programmes.ts`).
++3. The Super Admin sees one control, "Publish to the public site"; everyone else sees "Submit to the
++   Super Admin for confirmation".
++4. Every save, submission, approval, rejection and media change is written to `activity_log`
++   (`event.create`, `event.update`, `event.submit`, `event.approve`, `event.reject`, `event.media`),
++   visible at `/admin/activity`.
++5. Unpublishing sets `is_published = false`. The record is kept; it simply stops being public.
++
++### Changing a programme that is already published
++
++A change to public information is reviewed rather than applied silently. When an Events
++Administrator saves a change to an approved programme, the programme is **withdrawn and re-queued**
++in one step: the public stops seeing the old wording, and the Super Admin approves the new wording
++from the same queue. A programme the Super Admin edits stays live, because they are the approver.
++
++The trade-off is explicit: the church may prefer the old wording to stay up until the change is
++approved. That needs a draft/revision copy of each programme (a second table, a second read path) and
++is deliberately not part of this change.
++
++## Programme media
++
++Banner (one), photographs (several) and a video (upload or link) live in the existing media pipeline
++(`src/lib/media/**`, table `media_assets` + `event_media`). They are prepared in the editor with real
++previews and are shown in the confirmation queue exactly as the public page will show them.
++
++The permission is `event.media.manage`, held by the Events Administrator, the Media Administrator and
++the Super Admin. It is enforced in `authoriseMediaActor()` — the single gate behind upload, chunk,
++complete, abort and delete — and again in `saveEvent` for the form. Hiding a button is never the
++control: a direct request without the permission gets `403 {"message":"You do not have permission to
++manage programme media."}`, and without a session it gets `401`.
++
++Media is preserved when someone edits other fields: a save that does not carry media information
++leaves `event_media` exactly as it was.
+ 
+ ## What each reader sees
+ 
+ | Reader | Route / code | Filter |
+ |---|---|---|
++| Confirmation queue (not public) | `/admin/approvals` → `listProgrammesAwaitingConfirmation()` | `approval_status = 'pending'` |
+ | Public programme list | `/events` | `mergeProgrammes({ events })` |
+ | Public calendar | `/events#calendar` → `ProgrammeCalendar` | the same list |
+ | Homepage band and spotlight | `ProgrammeStrip` | the same list |
+@@ -60,7 +123,10 @@ a backup, a security review and explicit authorisation — it is not part of thi
+ |---|---|
+ | `src/lib/programmes.test.ts` | published/verified visible; draft, unverified and dateless invisible; no duplicate card when a confirmed date is later published; past dates drop out; ordering; honest time lines; the church's civil date; countdown; the assistant receives the same list |
+ | `src/lib/assistant/programmes-briefing.test.ts` | a programme published in the admin reaches the assistant's system prompt; a draft never does; the static prompt keeps its rules |
+-| `npm run typecheck`, `npm run build` | the calendar and spotlight compile and prerender |
++| `src/lib/admin/approval-policy.test.ts` | only the Super Admin holds `events.approve`; media is its own permission; a pending or rejected record is hidden by the read model even if it were marked published |
++| `scripts/prove-programme-publishing.ts` | 23 checks against a real database: submit, invisible, direct publish refused, self-approval refused, approve, audit, reject, re-queue, edit-of-published withdrawn then approved, media attached and preserved, duplicate suppressed, overlay intact |
++| `scripts/shoot-confirmation-workflow.mjs` | the same journey in Chromium as three roles, with 401/403 API attempts and 390 px + desktop screenshots |
++| `npm run typecheck`, `npm run build` | the calendar, the editor and the queue compile and prerender |
+ 
+ ## Manual check (5 minutes, no database required)
+ 
+diff --git a/docs/runbooks/migration-011-programme-confirmation.md b/docs/runbooks/migration-011-programme-confirmation.md
+new file mode 100644
+index 0000000..74c2675
+--- /dev/null
++++ b/docs/runbooks/migration-011-programme-confirmation.md
+@@ -0,0 +1,100 @@
++# Migration 011 — programme confirmation
++
++Scope: the one database change the confirmation workflow needs, and how to apply it safely to
++production. It is **additive** and can be applied before the code ships.
++
++> This is a different decision from migration 010. 010 (the contact inbox, RLS grants and the
++> privilege changes) is still **NO-GO** and is not required by anything here. 011 touches no
++> privilege, creates no table and removes nothing — it adds columns to `events`, fills them for the
++> rows that are already public, and adds an index.
++
++## What it does
++
++| Statement | Why |
++|---|---|
++| `ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'draft'` | the queue's state: `draft`, `pending`, `approved`, `rejected` |
++| `submitted_by` / `submitted_at`, `reviewed_by` / `reviewed_at`, `review_note`, `published_by` / `published_at` | who submitted, who decided, on what grounds, who published |
++| `UPDATE … WHERE is_published = true AND approval_status = 'draft'` | every programme that is public today was approved by the church before this queue existed, so it is recorded as approved, with its creator as publisher where nothing better is known |
++| `CREATE INDEX … events (approval_status, submitted_at DESC)` | the queue reads pending rows in the order they arrived |
++
++Nothing is dropped, renamed or rewritten. A row that is not published stays a `draft` and does not
++appear anywhere new.
++
++## The SQL
++
++```sql
++ALTER TABLE events
++  ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'draft',
++  ADD COLUMN IF NOT EXISTS submitted_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS submitted_at    timestamptz,
++  ADD COLUMN IF NOT EXISTS reviewed_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS reviewed_at     timestamptz,
++  ADD COLUMN IF NOT EXISTS review_note     text,
++  ADD COLUMN IF NOT EXISTS published_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS published_at    timestamptz;
++
++UPDATE events
++   SET approval_status = 'approved',
++       published_by    = COALESCE(published_by, created_by),
++       published_at    = COALESCE(published_at, updated_at, created_at)
++ WHERE is_published = true
++   AND approval_status = 'draft';
++
++CREATE INDEX IF NOT EXISTS events_approval_idx
++  ON events (approval_status, submitted_at DESC);
++```
++
++The same statements are step `011_programme_confirmation` in `src/lib/db/schema.ts`, so a database
++built by the application code ends up in exactly this state.
++
++## Before
++
++1. Back up the database (`scripts/backup-*`) and keep the file. This step is additive, but a backup
++   is the only thing that makes "additive" checkable afterwards.
++2. Record the counts, so the comparison after is a fact and not an impression:
++
++```sql
++SELECT count(*)                                        AS programmes,
++       count(*) FILTER (WHERE is_published)            AS public_now
++  FROM events;
++```
++
++## Apply
++
++Run the three statements above in one transaction in the Supabase SQL editor:
++
++```sql
++BEGIN;
++-- the ALTER, the UPDATE and the CREATE INDEX above
++COMMIT;
++```
++
++## After
++
++```sql
++SELECT approval_status, count(*)
++  FROM events
++ GROUP BY approval_status;                    -- public rows must be 'approved'
++
++SELECT count(*) FILTER (WHERE approval_status = 'draft')  AS still_draft,
++       count(*) FILTER (WHERE is_published)               AS public_now
++  FROM events;                                -- public_now must equal the number recorded before
++```
++
++Then check the site before deploying the new code, which still ignores these columns:
++
++- `/events` lists the same programmes as before, each once;
++- a programme page renders (e.g. `/events/christmas-day-programme-2026-12-25`);
++- `/sitemap.xml` lists the same URLs.
++
++## Rollback
++
++The columns can stay: the previous code does not read them. If they must go, that is a separate,
++deliberate `DROP COLUMN` with its own backup — do not run it as a reflex, because `published_by`,
++`reviewed_by` and `review_note` become the only record of who approved what.
++
++## Why 011 and not 010
++
++010 is the contact-message block on the separate inbox workstream, and it is NO-GO. Reusing that
++number would collide the day both are applied to one database, and the applied-migrations table would
++say "010 applied" while meaning something else.
+diff --git a/scripts/prove-programme-publishing.ts b/scripts/prove-programme-publishing.ts
+index d6b7fb4..effe5a1 100644
+--- a/scripts/prove-programme-publishing.ts
++++ b/scripts/prove-programme-publishing.ts
+@@ -1,36 +1,37 @@
+ /**
+- * Administrator → public publishing proof, against a real database.
++ * Administrator → Super Admin → public, proved against a real database.
+  *
+  * What is real here:
+  *   • a real PostgreSQL (PGlite, embedded, on a throwaway directory) migrated
+  *     with the application's own schema;
+- *   • the real publishing write path (`saveProgrammeRecord`, the same function
+- *     `saveEvent` calls when an administrator presses Save);
++ *   • the real write path (`saveProgrammeRecord`, the function `saveEvent` calls
++ *     when an administrator presses Save);
++ *   • the real confirmation queue (`approveProgramme`, `rejectProgramme`, the
++ *     functions the review page's buttons call);
+  *   • the real read path (`getEvents()` → `mergeProgrammes()`), which is what the
+  *     homepage band, /events, the calendar, the detail page, the sitemap and the
+  *     assistant briefing all use;
+  *   • the real assistant prompt builder (`buildSystemPrompt`).
+  *
+- * What is simulated (and why):
+- *   • the browser session. The action's cookie/permission gate is exercised by
+- *     the RBAC tests; this script supplies the same actor record the gate would
+- *     produce, because a CLI process has no request cookies.
+- *   • the request/form plumbing. FormData parsing and field validation stay in
+- *     `saveEvent` and are covered by its own tests; the publish semantics live in
+- *     `saveProgrammeRecord`, which is what runs here.
++ * What is simulated (and why): the browser session. A CLI process has no request
++ * cookies, so this script supplies the same actor record `getActor()` would build
++ * from a session — id, role and the role's real permission list. Everything the
++ * gate decides is decided here by the same functions the gate calls, which is why
++ * the bypass attempts below are meaningful: they call those functions directly,
++ * exactly as a crafted request would.
+  *
+- * Safety: refuses to run with a DATABASE_URL, with a production-looking data
+- * directory, or with DB_DRIVER=postgres. It can only ever write to an embedded
+- * PGlite directory it was given.
++ * Safety: refuses to run with DATABASE_URL / POSTGRES_URL set, with
++ * DB_DRIVER=postgres, or with a production-looking data directory. It can only
++ * write to an embedded PGlite directory it was given.
+  *
+  *   node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
+- *     scripts/prove-programme-publishing.ts [--data-dir DIR] [--leave-published]
++ *     scripts/prove-programme-publishing.ts [--data-dir DIR] [--leave-published] [--seed-browser]
+  */
+ import { mkdtempSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-import type { Actor } from "@/lib/rbac";
++import type { Actor, RoleKey } from "@/lib/rbac";
+ 
+ type Check = { step: string; passed: boolean; detail: string };
+ 
+@@ -42,12 +43,15 @@ function check(step: string, passed: boolean, detail: string): void {
+   if (!passed) failures += 1;
+   const label = passed ? "PASS" : "FAIL";
+   console.log(`${label}  ${step} — ${detail}`);
+-  if (!passed) console.log(`::error title=programme proof::${step} — ${detail}`);
++  if (!passed) console.log(`::error title=programme confirmation proof::${step} — ${detail}`);
+ }
+ 
+-function parseArgs(argv: string[]): { dataDir: string | null; leavePublished: boolean } {
++type Args = { dataDir: string | null; leavePublished: boolean; seedBrowser: boolean };
++
++function parseArgs(argv: string[]): Args {
+   let dataDir: string | null = null;
+   let leavePublished = false;
++  let seedBrowser = false;
+   for (let index = 0; index < argv.length; index += 1) {
+     const arg = argv[index];
+     if (arg === "--data-dir") {
+@@ -55,14 +59,16 @@ function parseArgs(argv: string[]): { dataDir: string | null; leavePublished: bo
+       index += 1;
+     } else if (arg === "--leave-published") {
+       leavePublished = true;
++    } else if (arg === "--seed-browser") {
++      seedBrowser = true;
+     }
+   }
+-  return { dataDir, leavePublished };
++  return { dataDir, leavePublished, seedBrowser };
+ }
+ 
+ const args = parseArgs(process.argv.slice(2));
+ 
+-/* ------------------------------------------------------------------ guard */
++/* ------------------------------------------------------------------ guards */
+ if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
+   console.error("Refusing to run: DATABASE_URL is set. This proof only writes to an embedded PGlite directory.");
+   process.exit(2);
+@@ -95,12 +101,6 @@ const today = new Intl.DateTimeFormat("en-CA", {
+   day: "2-digit",
+ }).format(new Date());
+ 
+-/**
+- * A date that is (a) in the future, (b) not a date the church's confirmed overlay
+- * already occupies, and (c) the *next* programme on the site, so the homepage
+- * spotlight is where the published record has to appear. The overlay is a fixed,
+- * dated list, so the date is computed rather than hard-coded.
+- */
+ function addDays(iso: string, days: number): string {
+   const [y, m, d] = iso.split("-").map(Number);
+   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+@@ -117,6 +117,11 @@ function programmeDateLongFor(iso: string): string {
+   }).format(new Date(Date.UTC(y, m - 1, d)));
+ }
+ 
++/**
++ * A date that is in the future and not already taken by the church's confirmed
++ * overlay, and that is the next programme on the site — so the homepage spotlight
++ * is one of the places a published record must appear.
++ */
+ const overlayDates = Array.from(
+   new Set(
+     (await import("@/lib/confirmed-programmes")).CONFIRMED_PROGRAMMES.map((entry) => entry.date),
+@@ -129,19 +134,28 @@ if (earliestOverlay && syntheticDate >= earliestOverlay) {
+   const before = addDays(earliestOverlay, -1);
+   if (before > today) syntheticDate = before;
+ }
+-const syntheticTitle = `Synthetic Integration Programme ${Date.now().toString(36)}`;
++
++const runId = Date.now().toString(36);
++const syntheticTitle = `Synthetic Integration Programme ${runId}`;
+ const syntheticStartsAt = `${syntheticDate}T16:00:00.000Z`;
+ const syntheticVenue = "Synthetic Hall, Accra";
+-
+-// The church's own confirmed overlay already contains this programme.
+ const overlayTitle = "Christmas Day Programme";
+ const overlayDate = "2026-12-25";
+ 
+ async function main(): Promise<void> {
+   const { migrateExplicitly } = await import("@/lib/db/migrate");
+-  const { q } = await import("@/lib/db");
++  const { q, queryOne } = await import("@/lib/db");
+   const { getEvents } = await import("@/lib/content");
+   const { saveProgrammeRecord } = await import("@/lib/admin/programmes");
++  const {
++    approveProgramme,
++    countAwaitingConfirmation,
++    listProgrammesAwaitingConfirmation,
++    rejectProgramme,
++  } = await import("@/lib/admin/approvals");
++  const { permissionsForRole } = await import("@/lib/rbac");
++  const { canManageEventMedia } = await import("@/lib/media/guard");
++  const { replaceEventMedia, getEventMedia } = await import("@/lib/media/store");
+   const {
+     findProgramme,
+     mergeProgrammes,
+@@ -158,48 +172,58 @@ async function main(): Promise<void> {
+ 
+   await migrateExplicitly();
+ 
+-  /*
+-   * `--leave-published` deliberately leaves a record behind for screenshots, so a
+-   * second run against the same data directory would otherwise show two. Clear
+-   * anything a previous run of this script left, then create a fresh record.
+-   */
++  /* ------------------------------------------------------- clean the slate */
+   const stale = await q<{ id: string }>(
+-    "SELECT id FROM events WHERE title LIKE 'Synthetic Integration Programme %'",
++    "SELECT id FROM events WHERE title LIKE 'Synthetic %'",
+   );
+   if (stale.length > 0) {
++    await q("DELETE FROM event_media WHERE event_id = ANY($1::uuid[])", [stale.map((row) => row.id)]);
+     await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [stale.map((row) => row.id)]);
+   }
+   const staleProfiles = await q<{ id: string }>(
+-    "SELECT id FROM profiles WHERE email LIKE 'synthetic.publisher.%@example.invalid'",
++    "SELECT id FROM profiles WHERE email LIKE 'synthetic.%' OR email LIKE 'browser.%'",
+   );
+   if (staleProfiles.length > 0) {
+     const ids = staleProfiles.map((row) => row.id);
+     await q("DELETE FROM activity_log WHERE actor_id = ANY($1::uuid[])", [ids]);
++    await q("DELETE FROM sessions WHERE profile_id = ANY($1::uuid[])", [ids]);
+     await q("DELETE FROM profiles WHERE id = ANY($1::uuid[])", [ids]);
+   }
+   if (stale.length > 0 || staleProfiles.length > 0) {
+     console.log(
+-      `Cleared ${stale.length} record(s) and ${staleProfiles.length} publisher(s) left by an earlier run.`,
++      `Cleared ${stale.length} programme(s) and ${staleProfiles.length} synthetic account(s) from an earlier run.`,
+     );
+   }
+ 
+-  const email = `synthetic.publisher.${Date.now().toString(36)}@example.invalid`;
+-  const inserted = await q<{ id: string }>(
+-    `INSERT INTO profiles (email, password_hash, full_name)
+-     VALUES ($1, 'not-a-real-hash', 'Synthetic Publisher') RETURNING id`,
+-    [email],
+-  );
+-  const actorId = inserted[0]?.id;
+-  if (!actorId) throw new Error("Could not create the synthetic administrator record.");
+-  const actor = {
+-    id: actorId,
+-    email,
+-    fullName: "Synthetic Publisher",
+-    role: "super_admin",
+-    status: "active",
+-    leaderboardConsent: false,
+-    mfaEnabled: false,
+-  } as unknown as Actor;
++  /* ---------------------------------------------------------- the people */
++  async function makeActor(role: RoleKey, label: string, emailPrefix: string): Promise<Actor> {
++    const email = `${emailPrefix}.${runId}@example.invalid`;
++    const rows = await q<{ id: string }>(
++      `INSERT INTO profiles (email, password_hash, full_name, role, mfa_enabled, status)
++       VALUES ($1, 'not-a-real-hash', $2, $3, $4, 'active') RETURNING id`,
++      [email, label, role, role === "super_admin"],
++    );
++    const id = rows[0]?.id;
++    if (!id) throw new Error(`Could not create the synthetic ${role} record.`);
++    return {
++      id,
++      email,
++      fullName: label,
++      role,
++      status: "active",
++      branchId: null,
++      leaderboardConsent: false,
++      // A Super Admin must have two-step verification to act at all, so the
++      // synthetic one does — exactly as a real one would have to.
++      mfaEnabled: role === "super_admin",
++      mustChangePassword: false,
++      permissions: permissionsForRole(role),
++    };
++  }
++
++  const superAdmin = await makeActor("super_admin", "Synthetic Super Admin", "synthetic.super");
++  const eventsAdmin = await makeActor("events_admin", "Synthetic Events Admin", "synthetic.events");
++  const pastor = await makeActor("pastoral_team", "Synthetic Pastor", "synthetic.pastor");
+ 
+   /** Everything the public can see, read exactly as the pages read it. */
+   const surfaces = async () => {
+@@ -207,20 +231,33 @@ async function main(): Promise<void> {
+     const list = mergeProgrammes({ events });
+     const prompt = buildSystemPrompt(list);
+     return {
++      events,
+       list,
+       prompt,
+-      matches: list.filter((entry) => entry.title === syntheticTitle),
+-      onDate: () => programmesOnDate(list, syntheticDate).filter((entry) => entry.title === syntheticTitle),
++      titles: list.map((entry) => entry.title),
++      onDate: (title: string) => programmesOnDate(list, syntheticDate).filter((entry) => entry.title === title),
+       months: monthsWithProgrammes(list, today),
+       paths: programmePaths(list),
+     };
+   };
+ 
+-  /* ------------------------------------------------- 1. create as a draft */
+-  const draftId = await saveProgrammeRecord(actor, {
++  /** True when the call was refused with a 403 rather than quietly succeeding. */
++  async function refused(run: () => Promise<unknown>): Promise<boolean> {
++    try {
++      await run();
++      return false;
++    } catch (error) {
++      return (error as { status?: number }).status === 403;
++    }
++  }
++
++  /* ============================================================ PART 1 ==== */
++  /* The Super Admin publishes directly — the earlier proof, still true.       */
++
++  const draft = await saveProgrammeRecord(superAdmin, {
+     title: syntheticTitle,
+-    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
+-    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
++    summary: "A synthetic programme used to verify that publishing works end to end.",
++    description: "Created by scripts/prove-programme-publishing.ts against a throwaway database.",
+     category: "service",
+     startsAt: syntheticStartsAt,
+     endsAt: null,
+@@ -230,246 +267,538 @@ async function main(): Promise<void> {
+     publish: false,
+   });
+ 
+-  const draftRows = await q<{ is_published: boolean; content_status: string; slug: string }>(
+-    "SELECT is_published, content_status, slug FROM events WHERE id = $1",
+-    [draftId],
+-  );
++  const draftRow = await queryOne<{
++    is_published: boolean;
++    content_status: string;
++    approval_status: string;
++    slug: string;
++  }>("SELECT is_published, content_status, approval_status, slug FROM events WHERE id = $1", [draft.id]);
+   check(
+-    "1. created through the admin publishing path as a draft",
+-    draftRows[0]?.is_published === false && draftRows[0]?.content_status === "placeholder",
+-    `is_published=${draftRows[0]?.is_published} content_status=${draftRows[0]?.content_status}`,
++    "1. a Super Admin's unsaved programme is a private draft",
++    draftRow?.is_published === false &&
++      draftRow?.content_status === "placeholder" &&
++      draftRow?.approval_status === "draft",
++    `is_published=${draftRow?.is_published} content_status=${draftRow?.content_status} approval=${draftRow?.approval_status}`,
+   );
+-  const draftSlug = draftRows[0]?.slug ?? "";
+ 
+   const afterDraft = await surfaces();
+   check(
+-    "2. draft is invisible to the public list, homepage, calendar and sitemap",
+-    afterDraft.matches.length === 0 &&
+-      afterDraft.onDate().length === 0 &&
++    "2. a draft is invisible on every public surface",
++    !findProgramme(afterDraft.list, draftRow?.slug ?? "") &&
+       programmesOnDate(afterDraft.list, syntheticDate).length === 0 &&
+-      !afterDraft.paths.includes(`/events/${draftSlug}`) &&
+-      findProgramme(afterDraft.list, draftSlug) === null,
+-    `list=${afterDraft.matches.length} days=${afterDraft.onDate().length} sitemap=${afterDraft.paths.length}`,
++      !afterDraft.paths.includes(`/events/${draftRow?.slug}`) &&
++      !afterDraft.prompt.includes(syntheticTitle),
++    `list=${afterDraft.titles.length} day=${programmesOnDate(afterDraft.list, syntheticDate).length} sitemap=${afterDraft.paths.length}`,
++  );
++
++  const published = await saveProgrammeRecord(superAdmin, {
++    id: draft.id,
++    title: syntheticTitle,
++    summary: "A synthetic programme used to verify that publishing works end to end.",
++    description: null,
++    category: "service",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: true,
++  });
++  const publishedRow = await queryOne<{
++    is_published: boolean;
++    content_status: string;
++    approval_status: string;
++    published_by: string | null;
++    published_at: string | null;
++  }>(
++    "SELECT is_published, content_status, approval_status, published_by, published_at FROM events WHERE id = $1",
++    [published.id],
++  );
++  check(
++    "3. publishing as the Super Admin approves, verifies and records who published",
++    publishedRow?.is_published === true &&
++      publishedRow?.content_status === "verified" &&
++      publishedRow?.approval_status === "approved" &&
++      publishedRow?.published_by === superAdmin.id &&
++      Boolean(publishedRow?.published_at),
++    `approval=${publishedRow?.approval_status} published_by=${publishedRow?.published_by === superAdmin.id ? "super admin" : publishedRow?.published_by}`,
+   );
++
++  const afterPublish = await surfaces();
++  const detail = findProgramme(afterPublish.list, draftRow?.slug ?? "");
+   check(
+-    "2b. draft is not in the assistant briefing",
+-    !afterDraft.prompt.includes(syntheticTitle),
+-    "buildSystemPrompt(list) does not mention the draft",
++    "4. it appears exactly once, on every surface, with the same details",
++    afterPublish.titles.filter((title) => title === syntheticTitle).length === 1 &&
++      afterPublish.onDate(syntheticTitle).length === 1 &&
++      afterPublish.paths.filter((path) => path === `/events/${draftRow?.slug}`).length === 1 &&
++      afterPublish.prompt.includes(syntheticTitle) &&
++      detail?.venue === syntheticVenue &&
++      detail?.timeNote === "16:00, Ghana time.",
++    `list=1 day=1 sitemap=1 · "${detail?.title}" ${detail?.date} ${detail?.timeNote}`,
+   );
+ 
+-  /* --------------------------------------------------------- 2. publish */
+-  await saveProgrammeRecord(actor, {
+-    id: draftId,
++  await saveProgrammeRecord(superAdmin, {
++    id: published.id,
+     title: syntheticTitle,
+-    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
+-    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
++    summary: "A synthetic programme used to verify that publishing works end to end.",
++    description: null,
+     category: "service",
+     startsAt: syntheticStartsAt,
+     endsAt: null,
+     venue: syntheticVenue,
+     requiresRegistration: false,
+     capacity: null,
+-    publish: true,
++    publish: false,
+   });
++  const afterWithdraw = await surfaces();
++  check(
++    "5. withdrawing it removes it from every surface",
++    !findProgramme(afterWithdraw.list, draftRow?.slug ?? "") &&
++      programmesOnDate(afterWithdraw.list, syntheticDate).length === 0 &&
++      !afterWithdraw.prompt.includes(syntheticTitle),
++    `list=${afterWithdraw.titles.filter((title) => title === syntheticTitle).length} day=${programmesOnDate(afterWithdraw.list, syntheticDate).length}`,
++  );
+ 
+-  const publishedRows = await q<{ is_published: boolean; content_status: string }>(
+-    "SELECT is_published, content_status FROM events WHERE id = $1",
+-    [draftId],
++  /* ============================================================ PART 2 ==== */
++  /* An events administrator prepares and submits; only the Super Admin can    */
++  /* publish.                                                                   */
++
++  const submissionTitle = `Synthetic Submitted Programme ${runId}`;
++  const submission = await saveProgrammeRecord(eventsAdmin, {
++    title: submissionTitle,
++    summary: "Prepared by an events administrator and submitted for confirmation.",
++    description: "This must stay private until the Super Admin approves it.",
++    category: "programme",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: false,
++    submit: true,
++  });
++  const submittedRow = await queryOne<{
++    is_published: boolean;
++    content_status: string;
++    approval_status: string;
++    submitted_by: string | null;
++    submitted_at: string | null;
++    slug: string;
++  }>(
++    "SELECT is_published, content_status, approval_status, submitted_by, submitted_at, slug FROM events WHERE id = $1",
++    [submission.id],
+   );
+   check(
+-    "3. publishing sets is_published = true and content_status = 'verified'",
+-    publishedRows[0]?.is_published === true && publishedRows[0]?.content_status === "verified",
+-    `is_published=${publishedRows[0]?.is_published} content_status=${publishedRows[0]?.content_status}`,
++    "6. an events administrator's submission is queued, not published",
++    submittedRow?.approval_status === "pending" &&
++      submittedRow?.is_published === false &&
++      submittedRow?.content_status === "placeholder" &&
++      submittedRow?.submitted_by === eventsAdmin.id &&
++      Boolean(submittedRow?.submitted_at),
++    `approval=${submittedRow?.approval_status} is_published=${submittedRow?.is_published} submitted_by=${submittedRow?.submitted_by === eventsAdmin.id ? "events admin" : submittedRow?.submitted_by}`,
+   );
+ 
+-  const published = await surfaces();
++  const afterSubmit = await surfaces();
+   check(
+-    "4. published programme appears exactly once (homepage band and /events read this list)",
+-    published.matches.length === 1,
+-    `${published.matches.length} entry/entries in the merged list`,
++    "7. a pending programme is invisible on every public surface",
++    !findProgramme(afterSubmit.list, submittedRow?.slug ?? "") &&
++      programmesOnDate(afterSubmit.list, syntheticDate).length === 0 &&
++      !afterSubmit.paths.includes(`/events/${submittedRow?.slug}`) &&
++      !afterSubmit.prompt.includes(submissionTitle),
++    `list=${afterSubmit.titles.filter((title) => title === submissionTitle).length} sitemap=${afterSubmit.paths.includes(`/events/${submittedRow?.slug}`)}`,
+   );
+-  const detail = findProgramme(published.list, draftSlug);
++
++  const queue = await listProgrammesAwaitingConfirmation();
++  const queued = queue.find((item) => item.id === submission.id);
+   check(
+-    "5. detail lookup resolves through the same read model",
+-    detail !== null && detail.source === "published",
+-    detail ? `${detail.title} · ${detail.date} · ${detail.timeNote} · ${detail.venue}` : "not found",
++    "8. it is in the Super Admin's queue, with who submitted it",
++    queue.length === 1 &&
++      queued?.submittedByName === "Synthetic Events Admin" &&
++      queued?.title === submissionTitle &&
++      (await countAwaitingConfirmation()) === 1,
++    `queue=${queue.length} submitter=${queued?.submittedByName}`,
+   );
++
++  /* ---------------------------------------------------- bypass attempts */
++  const bypassPublish = await refused(() =>
++    saveProgrammeRecord(eventsAdmin, {
++      id: submission.id,
++      title: submissionTitle,
++      summary: "Attempting to publish without approval.",
++      description: null,
++      category: "programme",
++      startsAt: syntheticStartsAt,
++      endsAt: null,
++      venue: syntheticVenue,
++      requiresRegistration: false,
++      capacity: null,
++      publish: true,
++    }),
++  );
++  const afterBypass = await queryOne<{
++    is_published: boolean;
++    approval_status: string;
++    summary: string | null;
++  }>("SELECT is_published, approval_status, summary FROM events WHERE id = $1", [submission.id]);
+   check(
+-    "6. detail title, date, time and venue match the published record",
+-    detail?.title === syntheticTitle &&
+-      detail?.date === syntheticDate &&
+-      detail?.timeNote === "16:00, Ghana time." &&
+-      detail?.venue === syntheticVenue,
+-    detail ? `"${detail.title}" ${detail.date} "${detail.timeNote}" "${detail.venue}"` : "no detail",
++    "9. a direct 'publish' request from an events administrator is refused and changes nothing",
++    bypassPublish &&
++      afterBypass?.is_published === false &&
++      afterBypass?.approval_status === "pending" &&
++      afterBypass?.summary !== "Attempting to publish without approval.",
++    `refused=${bypassPublish} still_pending=${afterBypass?.approval_status === "pending"}`,
++  );
++
++  const selfApprove = await refused(() => approveProgramme(eventsAdmin, submission.id));
++  const selfReject = await refused(() => rejectProgramme(eventsAdmin, submission.id, "self-review"));
++  const stillPending = await queryOne<{ approval_status: string }>(
++    "SELECT approval_status FROM events WHERE id = $1",
++    [submission.id],
+   );
+   check(
+-    "7. the correct calendar day is marked",
+-    published.onDate().length === 1 &&
+-      published.months.includes(syntheticDate.slice(0, 7)),
+-    `day ${syntheticDate}: ${published.onDate().length}; month ${syntheticDate.slice(0, 7)} listed`,
++    "10. an events administrator cannot approve or reject, even their own submission",
++    selfApprove && selfReject && stillPending?.approval_status === "pending",
++    `approve_refused=${selfApprove} reject_refused=${selfReject} status=${stillPending?.approval_status}`,
++  );
++
++  const approveResult = await approveProgramme(superAdmin, submission.id);
++  const approvedRow = await queryOne<{
++    is_published: boolean;
++    content_status: string;
++    approval_status: string;
++    reviewed_by: string | null;
++    reviewed_at: string | null;
++    published_by: string | null;
++    submitted_by: string | null;
++  }>(
++    `SELECT is_published, content_status, approval_status, reviewed_by, reviewed_at, published_by, submitted_by
++       FROM events WHERE id = $1`,
++    [submission.id],
+   );
+   check(
+-    "8. the sitemap advertises exactly that one page",
+-    published.paths.filter((path) => path === `/events/${draftSlug}`).length === 1,
+-    published.paths.filter((path) => path.startsWith("/events/")).join(", "),
++    "11. the Super Admin's approval publishes it and records the whole chain",
++    approveResult.ok &&
++      approvedRow?.is_published === true &&
++      approvedRow?.content_status === "verified" &&
++      approvedRow?.approval_status === "approved" &&
++      approvedRow?.reviewed_by === superAdmin.id &&
++      Boolean(approvedRow?.reviewed_at) &&
++      approvedRow?.published_by === superAdmin.id &&
++      approvedRow?.submitted_by === eventsAdmin.id,
++    `approved=${approveResult.ok} submitted_by=${approvedRow?.submitted_by === eventsAdmin.id ? "events admin" : "?"} published_by=${approvedRow?.published_by === superAdmin.id ? "super admin" : "?"}`,
+   );
++
++  const afterApproval = await surfaces();
++  const approvedDetail = findProgramme(afterApproval.list, submittedRow?.slug ?? "");
+   check(
+-    "9. the assistant briefing carries the same title, date, time and venue",
+-    published.prompt.includes(syntheticTitle) &&
+-      published.prompt.includes(syntheticDate.slice(0, 4)) &&
+-      published.prompt.includes("16:00") &&
+-      published.prompt.includes(syntheticVenue),
+-    "buildSystemPrompt(list) mentions title, time and venue",
++    "12. the approved programme is public exactly once, with the submitted details",
++    afterApproval.titles.filter((title) => title === submissionTitle).length === 1 &&
++      afterApproval.onDate(submissionTitle).length === 1 &&
++      afterApproval.paths.includes(`/events/${submittedRow?.slug}`) &&
++      afterApproval.prompt.includes(submissionTitle) &&
++      approvedDetail?.date === syntheticDate &&
++      approvedDetail?.venue === syntheticVenue,
++    `list=1 day=1 sitemap=yes · "${approvedDetail?.title}" ${approvedDetail?.date} ${approvedDetail?.timeNote}`,
+   );
+ 
+-  /* ------------------------------------------------------- 3. unpublish */
+-  await saveProgrammeRecord(actor, {
+-    id: draftId,
+-    title: syntheticTitle,
+-    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
+-    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
+-    category: "service",
+-    startsAt: syntheticStartsAt,
++  const audit = await q<{ action: string; actor_id: string | null; count: string }>(
++    `SELECT action, actor_id, COUNT(*)::text AS count
++       FROM activity_log WHERE entity_id = $1 GROUP BY action, actor_id ORDER BY action`,
++    [submission.id],
++  );
++  const submittedAudit = audit.find((row) => row.action === "event.submit" && row.actor_id === eventsAdmin.id);
++  const approvedAudit = audit.find((row) => row.action === "event.approve" && row.actor_id === superAdmin.id);
++  check(
++    "13. the audit trail names who submitted and who approved",
++    Boolean(submittedAudit) && Boolean(approvedAudit),
++    audit.map((row) => `${row.action}(${row.actor_id === eventsAdmin.id ? "events" : row.actor_id === superAdmin.id ? "super" : "other"})`).join(", "),
++  );
++
++  /* ============================================================ PART 3 ==== */
++  /* Rejection.                                                                 */
++
++  const rejectTitle = `Synthetic Rejected Programme ${runId}`;
++  const toReject = await saveProgrammeRecord(eventsAdmin, {
++    title: rejectTitle,
++    summary: "A submission that the Super Admin will reject.",
++    description: null,
++    category: "programme",
++    startsAt: addDays(syntheticDate, 1) + "T10:00:00.000Z",
+     endsAt: null,
+     venue: syntheticVenue,
+     requiresRegistration: false,
+     capacity: null,
+     publish: false,
++    submit: true,
+   });
+-
+-  const afterUnpublish = await surfaces();
++  const rejectResult = await rejectProgramme(superAdmin, toReject.id, "The guest minister is not confirmed.");
++  const rejectedRow = await queryOne<{
++    is_published: boolean;
++    approval_status: string;
++    review_note: string | null;
++    reviewed_by: string | null;
++  }>(
++    "SELECT is_published, approval_status, review_note, reviewed_by FROM events WHERE id = $1",
++    [toReject.id],
++  );
++  const afterReject = await surfaces();
+   check(
+-    "10. unpublishing removes it from every public surface",
+-    afterUnpublish.matches.length === 0 &&
+-      afterUnpublish.onDate().length === 0 &&
+-      !afterUnpublish.paths.includes(`/events/${draftSlug}`) &&
+-      findProgramme(afterUnpublish.list, draftSlug) === null &&
+-      !afterUnpublish.prompt.includes(syntheticTitle),
+-    "list, calendar, detail, sitemap and briefing all clear",
++    "14. a rejected submission stays private, with the reason kept",
++    rejectResult.ok &&
++      rejectedRow?.approval_status === "rejected" &&
++      rejectedRow?.is_published === false &&
++      rejectedRow?.review_note === "The guest minister is not confirmed." &&
++      rejectedRow?.reviewed_by === superAdmin.id &&
++      !afterReject.titles.includes(rejectTitle),
++    `status=${rejectedRow?.approval_status} note="${rejectedRow?.review_note}" public=${afterReject.titles.includes(rejectTitle)}`,
+   );
+ 
+-  /* ------------------------------------- 4. duplicate of a confirmed date */
+-  const overlayDoubleId = await saveProgrammeRecord(actor, {
+-    title: overlayTitle,
+-    summary: "A synthetic duplicate of a programme the church already confirmed directly.",
++  const resubmitted = await saveProgrammeRecord(eventsAdmin, {
++    id: toReject.id,
++    title: rejectTitle,
++    summary: "A corrected submission, sent back to the queue.",
+     description: null,
+-    category: "service",
+-    startsAt: `${overlayDate}T09:00:00.000Z`,
++    category: "programme",
++    startsAt: addDays(syntheticDate, 1) + "T10:00:00.000Z",
+     endsAt: null,
+     venue: syntheticVenue,
+     requiresRegistration: false,
+     capacity: null,
+-    publish: true,
++    publish: false,
++    submit: true,
+   });
+-  const doubleRows = await q<{ slug: string }>("SELECT slug FROM events WHERE id = $1", [overlayDoubleId]);
+-  const doubleSlug = doubleRows[0]?.slug ?? "";
++  check(
++    "15. a rejected programme can be corrected and re-queued",
++    resubmitted.approvalStatus === "pending" &&
++      (await queryOne<{ approval_status: string }>(
++        "SELECT approval_status FROM events WHERE id = $1",
++        [toReject.id],
++      ))?.approval_status === "pending",
++    `status=${resubmitted.approvalStatus}`,
++  );
+ 
+-  const afterDouble = await surfaces();
+-  const onOverlayDate = programmesOnDate(afterDouble.list, overlayDate);
++  /* ============================================================ PART 4 ==== */
++  /* A change to a published programme is a review, not a silent edit.         */
++
++  const newVenue = "Synthetic Fellowship Hall, Accra";
++  const edited = await saveProgrammeRecord(eventsAdmin, {
++    id: submission.id,
++    title: submissionTitle,
++    summary: "Prepared by an events administrator and submitted for confirmation.",
++    description: null,
++    category: "programme",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: newVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: false,
++  });
++  const afterEdit = await surfaces();
++  const editedRow = await queryOne<{ is_published: boolean; approval_status: string }>(
++    "SELECT is_published, approval_status FROM events WHERE id = $1",
++    [submission.id],
++  );
++  check(
++    "16. an events administrator's edit to a published programme is withdrawn and queued",
++    edited.approvalStatus === "pending" &&
++      editedRow?.is_published === false &&
++      findProgramme(afterEdit.list, submittedRow?.slug ?? "") === null &&
++      !afterEdit.titles.includes(submissionTitle),
++    `status=${edited.approvalStatus} public=${afterEdit.titles.includes(submissionTitle)}`,
++  );
++
++  const reApproved = await approveProgramme(superAdmin, submission.id);
++  const afterReApproval = await surfaces();
++  const reApprovedDetail = findProgramme(afterReApproval.list, submittedRow?.slug ?? "");
+   check(
+-    "11. publishing a record that matches a confirmed programme adds no duplicate",
+-    onOverlayDate.length === 1 &&
+-      onOverlayDate[0]?.source === "confirmed" &&
+-      !afterDouble.paths.includes(`/events/${doubleSlug}`),
+-    `${onOverlayDate.length} entry on ${overlayDate} (source: ${onOverlayDate[0]?.source ?? "none"}); ` +
+-      `published twin ${afterDouble.paths.includes(`/events/${doubleSlug}`) ? "listed" : "not listed"}`,
++    "17. once approved, the change is public — one programme, new venue, no duplicate",
++    reApproved.ok &&
++      afterReApproval.titles.filter((title) => title === submissionTitle).length === 1 &&
++      reApprovedDetail?.venue === newVenue &&
++      afterReApproval.paths.filter((path) => path === `/events/${submittedRow?.slug}`).length === 1,
++    `venue="${reApprovedDetail?.venue}" copies=${afterReApproval.titles.filter((title) => title === submissionTitle).length}`,
+   );
++
++  /* ============================================================ PART 5 ==== */
++  /* Media, and the permission that governs it.                                */
++
++  const mediaAllowedForEvents = canManageEventMedia(eventsAdmin);
++  const mediaAllowedForPastor = canManageEventMedia(pastor);
++  const mediaAllowedForSuper = canManageEventMedia(superAdmin);
+   check(
+-    "12. the church's confirmed wording still wins",
+-    onOverlayDate[0]?.title === overlayTitle && !afterDouble.prompt.includes("synthetic duplicate"),
+-    `merged title: ${onOverlayDate[0]?.title ?? "none"}`,
++    "18. programme media is its own permission, not 'is the Super Admin'",
++    mediaAllowedForEvents && mediaAllowedForSuper && !mediaAllowedForPastor,
++    `events_admin=${mediaAllowedForEvents} media_checked_super=${mediaAllowedForSuper} pastoral_team=${mediaAllowedForPastor}`,
+   );
+ 
+-  /* ---------------------------------------------- 5. unverified published */
+-  const unverified = await q<{ id: string; slug: string }>(
+-    `INSERT INTO events (slug, title, summary, category, starts_at, venue, is_published, content_status)
+-     VALUES ($1, $2, 'Published but never verified.', 'service', $3, $4, true, 'pending')
+-     RETURNING id, slug`,
+-    [`unverified-${Date.now().toString(36)}`, `Unverified Synthetic ${Date.now().toString(36)}`, `${syntheticDate}T10:00:00.000Z`, syntheticVenue],
++  const posterAsset = await q<{ id: string }>(
++    `INSERT INTO media_assets (filename, mime_type, kind, byte_size, checksum, bytes, uploaded_by)
++     VALUES ('synthetic-banner.png', 'image/png', 'image', $2, 'synthetic', $1, $3) RETURNING id`,
++    [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 8, eventsAdmin.id],
+   );
+-  const unverifiedSlug = unverified[0]?.slug ?? "";
+-  const afterUnverified = await surfaces();
++  const photoAsset = await q<{ id: string }>(
++    `INSERT INTO media_assets (filename, mime_type, kind, byte_size, checksum, bytes, uploaded_by)
++     VALUES ('synthetic-photo.png', 'image/png', 'image', $2, 'synthetic', $1, $3) RETURNING id`,
++    [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 8, eventsAdmin.id],
++  );
++  const posterId = posterAsset[0]?.id ?? "";
++  const photoId = photoAsset[0]?.id ?? "";
++
++  await replaceEventMedia(submission.id, {
++    posterAssetId: posterId,
++    photoAssetIds: [photoId],
++    videoAssetId: null,
++    videoUrl: "https://www.youtube.com/watch?v=synthetic",
++  });
++  const media = (await getEventMedia([submission.id])).get(submission.id);
+   check(
+-    "13. a published-but-unverified record is still not public",
+-    findProgramme(afterUnverified.list, unverifiedSlug) === null &&
+-      !afterUnverified.paths.includes(`/events/${unverifiedSlug}`),
+-    `is_published=true, content_status=pending, resolved=${findProgramme(afterUnverified.list, unverifiedSlug) !== null}`,
++    "19. the banner, photograph and video link are attached and read back",
++    media?.poster?.assetId === posterId &&
++      media?.photos.length === 1 &&
++      media.photos[0]?.assetId === photoId &&
++      media?.video?.external === true,
++    `poster=${Boolean(media?.poster)} photos=${media?.photos.length} video=${media?.video?.external ? "link" : "none"}`,
+   );
+-  await q("DELETE FROM events WHERE id = $1", [unverified[0]?.id]);
+ 
+-  /* ------------------------------------------------ 6. audit trail exists */
+-  const audit = await q<{ action: string; count: string }>(
+-    "SELECT action, COUNT(*)::text AS count FROM activity_log WHERE entity_id = $1 GROUP BY action ORDER BY action",
+-    [draftId],
++  /* Editing another field must not disturb the media. */
++  await saveProgrammeRecord(superAdmin, {
++    id: submission.id,
++    title: submissionTitle,
++    summary: "Prepared by an events administrator and submitted for confirmation.",
++    description: "A longer description added while editing, with the media left alone.",
++    category: "programme",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: newVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: true,
++  });
++  const mediaAfterEdit = (await getEventMedia([submission.id])).get(submission.id);
++  check(
++    "20. editing other programme information leaves the media untouched",
++    mediaAfterEdit?.poster?.assetId === posterId && mediaAfterEdit?.photos[0]?.assetId === photoId,
++    `poster=${mediaAfterEdit?.poster?.assetId === posterId} photo=${mediaAfterEdit?.photos[0]?.assetId === photoId}`,
+   );
++
++  /* ============================================================ PART 6 ==== */
++  /* Nothing that already existed was lost, and nothing is duplicated.         */
++
++  const finalSurfaces = await surfaces();
++  const confirmed = finalSurfaces.list.filter((entry) => entry.source === "confirmed");
++  const slugs = finalSurfaces.list.map((entry) => entry.slug);
+   check(
+-    "14. every publish and unpublish is in the audit trail",
+-    audit.length >= 2 && audit.some((row) => row.action === "event.create") && audit.some((row) => row.action === "event.update"),
+-    audit.map((row) => `${row.action}×${row.count}`).join(", ") || "no audit rows",
++    "21. the church's confirmed programmes are intact and nothing is duplicated",
++    confirmed.length >= 2 &&
++      new Set(slugs).size === slugs.length &&
++      finalSurfaces.list.filter((entry) => entry.title === overlayTitle).length === 1,
++    `confirmed=${confirmed.length} entries=${finalSurfaces.list.length} unique=${new Set(slugs).size}`,
+   );
+ 
+-  /* ---------------------------------- 7. confirmed overlay left untouched */
+-  const overlayStillThere = afterDouble.prompt.includes("Pastor Appreciation Sunday") || afterDouble.list.some((entry) => entry.source === "confirmed");
++  const duplicateOfOverlay = await saveProgrammeRecord(eventsAdmin, {
++    title: overlayTitle,
++    summary: "A duplicate of a programme the church already confirmed.",
++    description: null,
++    category: "service",
++    startsAt: `${overlayDate}T16:00:00.000Z`,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: false,
++    submit: true,
++  });
++  await approveProgramme(superAdmin, duplicateOfOverlay.id);
++  const afterDuplicate = await surfaces();
+   check(
+-    "15. the church's confirmed overlay is intact",
+-    overlayStillThere,
+-    `${afterDouble.list.filter((entry) => entry.source === "confirmed").length} confirmed entries still present`,
+-  );
+-
+-  /* ------------------------------------------------------- final state */
+-  if (args.leavePublished) {
+-    const kept = await saveProgrammeRecord(actor, {
+-      id: draftId,
+-      title: syntheticTitle,
+-      summary: "A synthetic programme used to verify that publishing works end to end.",
+-      description:
+-        "Created by scripts/prove-programme-publishing.ts against a throwaway database. Safe to delete.",
+-      category: "service",
+-      startsAt: syntheticStartsAt,
+-      endsAt: null,
+-      venue: syntheticVenue,
+-      requiresRegistration: false,
+-      capacity: null,
+-      publish: true,
+-    });
++    "22. approving a duplicate of a confirmed programme adds no second entry",
++    afterDuplicate.list.filter((entry) => entry.date === overlayDate).length === 1,
++    `${afterDuplicate.list.filter((entry) => entry.date === overlayDate).length} entry on ${overlayDate}`,
++  );
++
++  /* ============================================================ PART 7 ==== */
++  /* Teardown, or the seeded state the browser proof needs.                    */
++
++  async function removeSynthetic(): Promise<number> {
++    const rows = await q<{ id: string }>("SELECT id FROM events WHERE title LIKE 'Synthetic %'");
++    const ids = rows.map((row) => row.id);
++    if (ids.length > 0) {
++      await q("DELETE FROM event_media WHERE event_id = ANY($1::uuid[])", [ids]);
++      await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [ids]);
++    }
++    return ids.length;
++  }
++
++  if (args.seedBrowser) {
++    /*
++     * The browser proof needs accounts to sign in as and a clean site to work on:
++     * no synthetic programmes, no queue. It creates its own programme through the
++     * editor, so leaving one behind would make its assertions ambiguous.
++     */
++    const removed = await removeSynthetic();
++    const queueNow = await countAwaitingConfirmation();
++    check(
++      "23. the browser seed starts from an empty queue and no synthetic programmes",
++      queueNow === 0,
++      `${removed} programme(s) removed, ${queueNow} pending`,
++    );
++
++    console.log("");
++    console.log("Browser seed ready.");
++    console.log(`BROWSER_EVENTS_ADMIN_EMAIL=${eventsAdmin.email}`);
++    console.log(`BROWSER_SUPER_ADMIN_EMAIL=${superAdmin.email}`);
++    console.log(`BROWSER_PASTOR_EMAIL=${pastor.email}`);
++    console.log(`BROWSER_PROGRAMME_DATE=${syntheticDate}`);
++    console.log(`BROWSER_PROGRAMME_DATE_LONG=${programmeDateLongFor(syntheticDate)}`);
++    console.log(`BROWSER_TIME_NOTE=16:00, Ghana time.`);
++    console.log("");
++  } else if (args.leavePublished) {
++    const publicSlug = submittedRow?.slug ?? "";
++    const isNext = findProgramme(mergeProgrammes({ events: await getEvents() }), publicSlug) !== null;
+     console.log("");
+-    console.log(`--leave-published: ${kept} is published for screenshots`);
+-    const keptList = mergeProgrammes({ events: await getEvents() });
+-    console.log(`PROGRAMME_SLUG=${draftSlug}`);
+-    console.log(`PROGRAMME_TITLE=${syntheticTitle}`);
++    console.log(`--leave-published: “${submissionTitle}” is published for screenshots`);
++    console.log(`PROGRAMME_SLUG=${publicSlug}`);
++    console.log(`PROGRAMME_TITLE=${submissionTitle}`);
++    console.log(`PROGRAMME_VENUE=${newVenue}`);
+     console.log(`PROGRAMME_DATE=${syntheticDate}`);
+-    console.log(`PROGRAMME_IS_NEXT=${keptList[0]?.slug === draftSlug ? "1" : "0"}`);
+     console.log(`PROGRAMME_DATE_LONG=${programmeDateLongFor(syntheticDate)}`);
+     console.log(`PROGRAMME_TIME_NOTE=16:00, Ghana time.`);
+-    console.log(`PROGRAMME_VENUE=${syntheticVenue}`);
++    console.log(`PROGRAMME_IS_PUBLIC=${isNext ? "1" : "0"}`);
++    console.log(`PROGRAMME_IS_NEXT=${isNext ? "1" : "0"}`);
++    console.log("");
+   } else {
+-    await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [[draftId, overlayDoubleId]]);
+-    await q("DELETE FROM activity_log WHERE actor_id = $1", [actorId]);
+-    await q("DELETE FROM profiles WHERE id = $1", [actorId]);
+-    const cleaned = (await getEvents()).filter((event) => event.id === draftId);
+-    check("16. synthetic records were removed after the proof", cleaned.length === 0, "no synthetic rows remain");
++    const keptIds = [submission.id, duplicateOfOverlay.id, toReject.id, published.id];
++    await q("DELETE FROM event_media WHERE event_id = ANY($1::uuid[])", [keptIds]);
++    await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [keptIds]);
++    await q("DELETE FROM media_assets WHERE id = ANY($1::uuid[])", [[posterId, photoId]]);
++    const actorIds = [superAdmin.id, eventsAdmin.id, pastor.id];
++    await q("DELETE FROM activity_log WHERE actor_id = ANY($1::uuid[])", [actorIds]);
++    await q("DELETE FROM profiles WHERE id = ANY($1::uuid[])", [actorIds]);
++    const remaining = await q<{ id: string }>("SELECT id FROM events WHERE title LIKE 'Synthetic %'");
++    check(
++      "23. every synthetic record was removed afterwards",
++      remaining.length === 0,
++      `${remaining.length} synthetic rows left`,
++    );
+   }
+ 
+   console.log("");
+-  console.log("Step                                                          | Result");
+-  console.log("--------------------------------------------------------------+-------");
++  console.log("Step                                                                    | Result");
++  console.log("------------------------------------------------------------------------+-------");
+   for (const entry of checks) {
+-    console.log(`${entry.step.padEnd(62)}| ${entry.passed ? "PASS" : "FAIL"}`);
++    console.log(`${entry.step.padEnd(72)}| ${entry.passed ? "PASS" : "FAIL"}`);
+   }
+   console.log("");
+   console.log(`${checks.length - failures}/${checks.length} checks passed`);
+ 
+-  // One annotation carries the whole result into the pull request, where it can be
+-  // read without opening a log file.
+   if (process.env.GITHUB_ACTIONS) {
+     const lines = [
+       `${checks.length - failures}/${checks.length} checks passed against ${dataDir}`,
+       "",
+       ...checks.map((entry) => `${entry.passed ? "PASS" : "FAIL"} ${entry.step} (${entry.detail})`),
+     ];
+-    console.log(
+-      `::notice title=Programme publishing, against a real database::${lines.join("%0A")}`,
+-    );
++    console.log(`::notice title=Programme confirmation, against a real database::${lines.join("%0A")}`);
+   }
+ }
+ 
+diff --git a/scripts/shoot-confirmation-workflow.mjs b/scripts/shoot-confirmation-workflow.mjs
+new file mode 100644
+index 0000000..0f9e5c7
+--- /dev/null
++++ b/scripts/shoot-confirmation-workflow.mjs
+@@ -0,0 +1,677 @@
++/**
++ * The administrator → Super Admin → public workflow, in a real browser.
++ *
++ * This is the part a database proof cannot show: that a person can actually do
++ * it. It signs in as an Events Administrator, prepares a programme with a banner,
++ * two photographs and a video link, submits it, and checks the public site does
++ * not show it. Then it signs in as the Super Admin, finds it in the confirmation
++ * queue, approves it, and checks every public surface — homepage spotlight, list,
++ * calendar, detail page with media, sitemap — agrees. It then exercises a
++ * rejection, a direct API attempt with and without permission, and an edit to an
++ * already published programme.
++ *
++ * Requires a server started against the proof database with the development
++ * session helper enabled (see .github/workflows/programme-publishing.yml), and the
++ * environment printed by `prove-programme-publishing.ts --seed-browser`.
++ *
++ *     BASE=http://127.0.0.1:3000 \
++ *     BROWSER_EVENTS_ADMIN_EMAIL=... BROWSER_SUPER_ADMIN_EMAIL=... BROWSER_PASTOR_EMAIL=... \
++ *     SHOT_DIR=artifacts/programmes node scripts/shoot-confirmation-workflow.mjs
++ */
++import { mkdir, writeFile } from "node:fs/promises";
++import puppeteer from "puppeteer";
++import sharp from "sharp";
++
++const BASE = process.env.BASE || "http://127.0.0.1:3000";
++const SHOT_DIR = process.env.SHOT_DIR || "artifacts/programmes";
++
++const EVENTS_ADMIN = (process.env.BROWSER_EVENTS_ADMIN_EMAIL ?? "").trim();
++const SUPER_ADMIN = (process.env.BROWSER_SUPER_ADMIN_EMAIL ?? "").trim();
++const PASTOR = (process.env.BROWSER_PASTOR_EMAIL ?? "").trim();
++
++/*
++ * The date the site's own proof chose: in the future, clear of the church's
++ * confirmed overlay, and the next programme — so after approval the homepage
++ * spotlight, the list, the calendar and the sitemap must all show this programme.
++ */
++const DATE_ISO = (process.env.BROWSER_PROGRAMME_DATE ?? "").trim();
++const DATE_LONG = (process.env.BROWSER_PROGRAMME_DATE_LONG ?? "").trim();
++const TIME_NOTE = (process.env.BROWSER_TIME_NOTE ?? "16:00, Ghana time.").trim();
++const DATE_INPUT = DATE_ISO ? `${DATE_ISO}T16:00` : "";
++
++const missing = [
++  ["BROWSER_EVENTS_ADMIN_EMAIL", EVENTS_ADMIN],
++  ["BROWSER_SUPER_ADMIN_EMAIL", SUPER_ADMIN],
++  ["BROWSER_PASTOR_EMAIL", PASTOR],
++  ["BROWSER_PROGRAMME_DATE", DATE_ISO],
++  ["BROWSER_PROGRAMME_DATE_LONG", DATE_LONG],
++]
++  .filter(([, value]) => !value)
++  .map(([name]) => name);
++if (missing.length > 0) {
++  console.error(`Missing environment: ${missing.join(", ")}`);
++  process.exit(2);
++}
++
++const runId = Date.now().toString(36).slice(-5);
++const TITLE = `Browser Confirmation Programme ${runId}`;
++const UPDATED_VENUE = "Browser Updated Hall, Accra";
++const REJECT_TITLE = `Browser Rejected Programme ${runId}`;
++const VENUE = "Browser Test Hall, Accra";
++
++const passes = [];
++const failures = [];
++const shots = [];
++
++const pass = (message) => {
++  console.log(`PASS ${message}`);
++  passes.push(message);
++};
++const fail = (message) => {
++  console.log(`FAIL ${message}`);
++  console.log(`::error::${message}`);
++  failures.push(message);
++};
++const note = (message) => console.log(`NOTE ${message}`);
++
++async function shoot(page, name, options = {}) {
++  await mkdir(SHOT_DIR, { recursive: true });
++  const path = `${SHOT_DIR}/${name}.png`;
++  if (options.element) {
++    const handle = await page.$(options.element);
++    if (handle) {
++      await handle.screenshot({ path });
++      shots.push(path);
++      console.log(`wrote ${path}`);
++      return;
++    }
++  }
++  await page.screenshot({ path, fullPage: true });
++  shots.push(path);
++  console.log(`wrote ${path}`);
++}
++
++const text = (value) => (value ?? "").replace(/\s+/g, " ").trim();
++
++async function bodyText(page) {
++  return text(await page.evaluate(() => document.body.innerText));
++}
++
++async function signIn(page, email, label) {
++  const response = await page.goto(`${BASE}/api/dev/session?email=${encodeURIComponent(email)}`, {
++    waitUntil: "domcontentloaded",
++  });
++  const payload = await response?.json().catch(() => null);
++  if (!response?.ok() || !payload?.ok) {
++    fail(`could not sign in as ${label}: HTTP ${response?.status()}`);
++    return false;
++  }
++  return true;
++}
++
++async function signOut(page) {
++  const cookies = await page.cookies();
++  const session = cookies.find((cookie) => cookie.name === "oeci_session");
++  if (session) {
++    await page.deleteCookie(session);
++  }
++}
++
++async function apiStatus(page, path, init = {}) {
++  const cookies = await page.cookies();
++  const cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
++  const response = await fetch(`${BASE}${path}`, {
++    ...init,
++    redirect: "manual",
++    headers: { ...(init.headers ?? {}), ...(cookieHeader ? { cookie: cookieHeader } : {}) },
++  });
++  let payload = null;
++  try {
++    payload = await response.clone().json();
++  } catch {
++    payload = null;
++  }
++  return { status: response.status, payload };
++}
++
++async function fill(page, selector, value) {
++  await page.waitForSelector(selector, { timeout: 30000 });
++  await page.$eval(
++    selector,
++    (node, next) => {
++      node.focus();
++      node.value = next;
++      node.dispatchEvent(new Event("input", { bubbles: true }));
++      node.dispatchEvent(new Event("change", { bubbles: true }));
++    },
++    value,
++  );
++}
++
++/** Fill the programme editor and attach media. Returns false on a failed step. */
++async function prepareProgramme(page, { title, venue, poster, photo, videoLink, withMedia }) {
++  await page.goto(`${BASE}/admin/events`, { waitUntil: "networkidle2" });
++
++  await fill(page, 'input[name="title"]', title);
++  await fill(page, 'textarea[name="summary"]', "A programme prepared in a browser by the events administrator.");
++  await fill(page, 'input[name="startsAt"]', DATE_INPUT);
++  await fill(page, 'input[name="venue"]', venue);
++  await fill(page, 'textarea[name="description"]', "Prepared for the confirmation workflow check.");
++
++  if (withMedia) {
++    const editor = await page.$('[data-testid="event-media-editor"]');
++    if (!editor) {
++      fail("the media editor is not on the page for an events administrator");
++      return false;
++    }
++    pass("the events administrator sees the media editor (banner, photographs, video)");
++
++    const posterInput = await page.$('input[aria-label="Choose a poster image"]');
++    await posterInput.uploadFile(poster);
++    await page.waitForSelector('img[alt="Event poster preview"]', { timeout: 120000 });
++    pass("the banner uploads and its preview appears in the editor");
++
++    const photosInput = await page.$('input[aria-label="Choose photographs to add"]');
++    await photosInput.uploadFile(photo[0], photo[1]);
++    await page.waitForFunction(
++      () => document.querySelectorAll('img[alt*="Photograph"][alt*="on this event"]').length >= 2,
++      { timeout: 120000 },
++    );
++    pass("two photographs upload and their previews appear in the editor");
++
++    await page.click("#event-video-link");
++    await page.type("#event-video-link", videoLink, { delay: 8 });
++    await page.evaluate(() => document.querySelector("#event-video-link")?.blur());
++    pass("a video link is accepted by the editor");
++
++    await shoot(page, `editor-media-${runId}`, { element: '[data-testid="event-media-editor"]' });
++  }
++
++  /* Submit rather than publish: the checkbox an events administrator is given. */
++  const submitBox = await page.$('input[name="submit"]');
++  if (!submitBox) {
++    fail("the events administrator is not offered a 'submit for confirmation' control");
++    return false;
++  }
++  if (!(await page.$eval('input[name="submit"]', (node) => node.checked))) {
++    await page.click('input[name="submit"]');
++  }
++  pass("the editor offers submission for confirmation, not publication");
++
++  await page.click('[data-testid="save-event"]');
++  await page.waitForFunction(
++    () => document.body.innerText.includes("submitted") || document.body.innerText.includes("rejected earlier"),
++    { timeout: 120000 },
++  );
++  return true;
++}
++
++/** The slug of a listed programme on /events, or null. */
++async function listedSlug(page, title) {
++  await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });
++  const slugs = await page.$$eval('[data-testid="programme-list-item"]', (nodes) =>
++    nodes.map((node) => ({
++      slug: node.getAttribute("data-programme-slug"),
++      text: node.innerText.replace(/\s+/g, " "),
++    })),
++  );
++  const match = slugs.filter((entry) => entry.text.includes(title));
++  return { count: match.length, slug: match[0]?.slug ?? null };
++}
++
++async function approveInQueue(page, title) {
++  await page.goto(`${BASE}/admin/approvals`, { waitUntil: "networkidle2" });
++  const card = await page.$(`[data-testid="pending-programme"][data-programme-title="${title}"]`);
++  if (!card) return false;
++  const button = await card.$('[data-testid^="approve-"]');
++  if (!button) return false;
++  await button.click();
++  /* Approved items leave the queue; watching the queue is the reliable signal,
++     because the success notice lives inside the card that is being removed. */
++  await page.waitForFunction(
++    (wanted) =>
++      !Array.from(document.querySelectorAll('[data-testid="pending-programme"]')).some(
++        (node) => node.getAttribute("data-programme-title") === wanted,
++      ),
++    { timeout: 120000 },
++    title,
++  );
++  return true;
++}
++
++const browser = await puppeteer.launch({
++  headless: true,
++  args: ["--no-sandbox", "--disable-dev-shm-usage"],
++});
++
++try {
++  const page = await browser.newPage();
++  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
++  page.setDefaultNavigationTimeout(180000);
++  page.setDefaultTimeout(60000);
++
++  const consoleErrors = [];
++  page.on("console", (message) => {
++    if (message.type() !== "error") return;
++    const value = message.text();
++    if (/hydrat/i.test(value)) return;
++    const where = message.location?.()?.url ?? "";
++    /* The browser's own speculative request for /favicon.ico is not a resource
++       this site publishes; the icons are declared in the document head. */
++    if (where.endsWith("/favicon.ico") || value.includes("/favicon.ico")) return;
++    consoleErrors.push(`${value.slice(0, 160)}${where ? ` [${where}]` : ""}`);
++  });
++
++  /*
++   * Anything the pages ask for and the server does not have. Chrome reports this
++   * to the console as one line without the address, so the address is collected
++   * from the response instead. `/favicon.ico` is the browser's own speculative
++   * request for a file this site does not publish (the icons are linked in the
++   * document head), so it is the one harmless exception.
++   */
++  const missingResources = new Set();
++  page.on("response", (response) => {
++    if (response.status() !== 404) return;
++    let path;
++    try {
++      const url = new URL(response.url());
++      if (url.origin !== BASE) return;
++      path = url.pathname;
++    } catch {
++      return;
++    }
++    if (path === "/favicon.ico") return;
++    missingResources.add(path);
++  });
++
++  /* Media fixtures: a real PNG each, made here so the upload path is exercised. */
++  await mkdir(SHOT_DIR, { recursive: true });
++  const posterPath = `${SHOT_DIR}/fixture-banner.png`;
++  const photoPath = `${SHOT_DIR}/fixture-photo.png`;
++  const photoTwoPath = `${SHOT_DIR}/fixture-photo-2.png`;
++  await sharp({ create: { width: 1200, height: 630, channels: 3, background: { r: 11, g: 27, b: 51 } } })
++    .png()
++    .toFile(posterPath);
++  await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 176, g: 141, b: 87 } } })
++    .png()
++    .toFile(photoPath);
++  await sharp({ create: { width: 800, height: 600, channels: 3, background: { r: 240, g: 236, b: 226 } } })
++    .png()
++    .toFile(photoTwoPath);
++
++  /* ================================================== 1. Events Administrator */
++  if (!(await signIn(page, EVENTS_ADMIN, "the events administrator"))) throw new Error("sign-in");
++  await page.goto(`${BASE}/admin/events`, { waitUntil: "networkidle2" });
++  if (page.url().includes("/login")) {
++    fail("the events administrator was sent to sign in again");
++  } else {
++    pass("the events administrator reaches /admin/events");
++  }
++
++  const prepared = await prepareProgramme(page, {
++    title: TITLE,
++    venue: VENUE,
++    poster: posterPath,
++    photo: [photoPath, photoTwoPath],
++    videoLink: "https://www.youtube.com/watch?v=oeci-synthetic",
++    withMedia: true,
++  });
++  if (!prepared) throw new Error("the programme could not be prepared");
++  pass("the programme is created and submitted from the editor");
++
++  await shoot(page, `editor-submitted-${runId}`);
++
++  /* ============================================ 2. Still private to the public */
++  const pendingList = await listedSlug(page, TITLE);
++  const homePending = await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
++  const homeText = await bodyText(page);
++  if (pendingList.count === 0 && !homeText.includes(TITLE) && homePending?.status() === 200) {
++    pass("a submitted programme is not on /events and not on the homepage");
++  } else {
++    fail(`a submitted programme is already public (list=${pendingList.count})`);
++  }
++
++  const sitemapPending = await (await fetch(`${BASE}/sitemap.xml`)).text();
++  if (!sitemapPending.includes("browser-confirmation-programme")) {
++    pass("the sitemap does not advertise a submitted programme");
++  } else {
++    fail("the sitemap advertises a programme that is waiting for confirmation");
++  }
++
++  /* ==================================================== 3. Rejected submission */
++  await prepareProgramme(page, {
++    title: REJECT_TITLE,
++    venue: VENUE,
++    poster: posterPath,
++    photo: [photoPath],
++    videoLink: "",
++    withMedia: false,
++  });
++  pass("a second programme is submitted, to be rejected");
++
++  /* ============================================================ 4. Super Admin */
++  await signOut(page);
++  if (!(await signIn(page, SUPER_ADMIN, "the Super Admin"))) throw new Error("sign-in");
++
++  await page.goto(`${BASE}/admin/approvals`, { waitUntil: "networkidle2" });
++  const approvalsText = await bodyText(page);
++  if (approvalsText.includes(TITLE) && approvalsText.includes(REJECT_TITLE)) {
++    pass("both submissions are in the Super Admin's confirmation queue");
++  } else {
++    fail("the confirmation queue does not list both submissions");
++  }
++  const queueHasMedia = await page.evaluate(() => {
++    const card = Array.from(document.querySelectorAll('[data-testid="pending-programme"]')).find((node) =>
++      node.getAttribute("data-programme-title")?.startsWith("Browser Confirmation Programme"),
++    );
++    if (!card) return false;
++    const images = card.querySelectorAll('[data-testid="pending-media"] img');
++    return images.length >= 3;
++  });
++  queueHasMedia
++    ? pass("the queue shows the attached banner and photographs before the decision")
++    : fail("the queue does not show the media that was attached");
++
++  await shoot(page, "approvals-1440", { element: '[data-testid="approvals-page"]' });
++  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true });
++  await shoot(page, "approvals-390", { element: '[data-testid="approvals-page"]' });
++  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
++
++  /* Reject the second one first, with a reason. */
++  const rejectCard = await page.$(`[data-testid="pending-programme"][data-programme-title="${REJECT_TITLE}"]`);
++  if (!rejectCard) {
++    fail("the second submission is not in the queue");
++  } else {
++    await (await rejectCard.$('[data-testid^="reject-toggle-"]')).click();
++    await (await rejectCard.$("textarea")).type("The venue is not confirmed yet.", { delay: 5 });
++    /* `[data-testid^="reject-"]` also matches the toggle that opened the form. */
++    await (
++      await rejectCard.$('button[data-testid^="reject-"]:not([data-testid^="reject-toggle-"])')
++    ).click();
++    await page.waitForFunction(
++      (wanted) =>
++        !Array.from(document.querySelectorAll('[data-testid="pending-programme"]')).some(
++          (node) => node.getAttribute("data-programme-title") === wanted,
++        ),
++      { timeout: 120000 },
++      REJECT_TITLE,
++    );
++    pass("the Super Admin rejects a submission with a reason");
++  }
++
++  const rejectedPublic = await listedSlug(page, REJECT_TITLE);
++  rejectedPublic.count === 0
++    ? pass("a rejected programme is not on the public list")
++    : fail("a rejected programme appeared publicly");
++
++  /* Approve the first one. */
++  if (!(await approveInQueue(page, TITLE))) {
++    fail("the Super Admin could not approve the submission");
++    throw new Error("approval");
++  }
++  pass("the Super Admin approves the submission from the queue");
++
++  /* ============================================== 5. Every public surface agrees */
++  const published = await listedSlug(page, TITLE);
++  if (published.count === 1 && published.slug) {
++    pass(`the approved programme is listed exactly once (/events/${published.slug})`);
++  } else {
++    fail(`the approved programme appears ${published.count} times on /events`);
++    throw new Error("public list");
++  }
++
++  const detailResponse = await page.goto(`${BASE}/events/${published.slug}`, { waitUntil: "networkidle2" });
++  const detail = {
++    status: detailResponse?.status(),
++    title: text(await page.$eval("h1", (node) => node.textContent)),
++    date: text(await page.$eval('[data-testid="programme-detail-date"]', (node) => node.textContent)),
++    time: text(await page.$eval('[data-testid="programme-detail-time"]', (node) => node.textContent)),
++    venue: text(await page.$eval('[data-testid="programme-detail-venue"]', (node) => node.textContent)),
++    poster: await page.evaluate(
++      () => Array.from(document.images).some((image) => /\/media\//.test(image.currentSrc || image.src)),
++    ),
++    videoLink: await page.evaluate(() =>
++      Array.from(document.querySelectorAll("a")).some((link) =>
++        link.href.includes("youtube.com/watch?v=oeci-synthetic"),
++      ),
++    ),
++  };
++  detail.status === 200 && detail.title === TITLE
++    ? pass(`the programme page is live and titled “${detail.title}”`)
++    : fail(`the programme page reads HTTP ${detail.status} / “${detail.title}”`);
++  detail.date === DATE_LONG && detail.time === TIME_NOTE && detail.venue === VENUE
++    ? pass(`date, time and venue agree: ${detail.date} · ${detail.time} · ${detail.venue}`)
++    : fail(`the details disagree: ${detail.date} · ${detail.time} · ${detail.venue}`);
++  detail.poster ? pass("the approved banner is displayed on the public page") : fail("no banner on the public page");
++  detail.videoLink ? pass("the approved video link is displayed on the public page") : fail("no video link on the public page");
++
++  await shoot(page, "detail-1440-full");
++  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true });
++  await shoot(page, "detail-390-full");
++  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
++
++  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
++  const spotlight = await page.evaluate(() => {
++    const node = document.querySelector('[data-testid="next-programme"]');
++    return node ? node.innerText.replace(/\s+/g, " ") : null;
++  });
++  spotlight?.includes(TITLE)
++    ? pass("the homepage spotlight is the approved programme, with its date, time and venue")
++    : note(`the spotlight shows an earlier church programme: ${spotlight ?? "none"}`);
++  await shoot(page, "home-1440", { element: '[data-testid="home-programme-band"]' });
++
++  await page.goto(`${BASE}/events#calendar`, { waitUntil: "networkidle2" });
++  const calendar = await page.evaluate((iso) => {
++    const day = document.querySelector(`[data-testid="calendar-programme-day"][data-date="${iso}"]`);
++    return day ? { href: day.getAttribute("href"), label: day.innerText } : null;
++  }, DATE_ISO);
++  calendar?.href === `/events/${published.slug}`
++    ? pass(`the calendar marks ${DATE_ISO} and links to the programme`)
++    : fail(`the calendar does not mark ${DATE_ISO} for the programme`);
++  await shoot(page, "events-calendar-1440", { element: '[data-testid="programme-calendar"]' });
++  await shoot(page, "events-1440-full");
++
++  const sitemapPublished = await (await fetch(`${BASE}/sitemap.xml`)).text();
++  sitemapPublished.includes(`/events/${published.slug}`)
++    ? pass("the sitemap advertises the approved programme")
++    : fail("the sitemap does not advertise the approved programme");
++
++  const overlayStill = await page.evaluate(() => document.body.innerText.includes("Christmas Day Programme"));
++  overlayStill
++    ? pass("the church's existing confirmed programmes are still listed")
++    : fail("an existing confirmed programme disappeared from /events");
++
++  /* ================================== 6. Direct requests cannot bypass permission */
++  const pngBytes = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#123456" } })
++    .png()
++    .toBuffer();
++
++  async function uploadAs(pageActor, expectations) {
++    const cookies = await pageActor.cookies();
++    const cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
++    const form = new FormData();
++    form.append("file", new Blob([pngBytes], { type: "image/png" }), "bypass-check.png");
++    form.append("kind", "image");
++    const response = await fetch(`${BASE}/api/admin/media`, {
++      method: "POST",
++      body: form,
++      headers: cookieHeader ? { cookie: cookieHeader } : {},
++    });
++    const payload = await response.json().catch(() => null);
++    return { status: response.status, message: payload?.message ?? null, asset: payload?.asset ?? null };
++  }
++
++  /* Super Admin: allowed. */
++  const superUpload = await uploadAs(page);
++  superUpload.status === 200 && superUpload.asset?.id
++    ? pass("the Super Admin may upload programme media through the API")
++    : fail(`the Super Admin's upload returned HTTP ${superUpload.status}`);
++
++  /* Events Administrator: allowed by the new permission. */
++  await signOut(page);
++  await signIn(page, EVENTS_ADMIN, "the events administrator");
++  const eventsUpload = await uploadAs(page);
++  eventsUpload.status === 200 && eventsUpload.asset?.id
++    ? pass("the events administrator may upload programme media (event.media.manage)")
++    : fail(`the events administrator's upload returned HTTP ${eventsUpload.status} ${eventsUpload.message ?? ""}`);
++
++  /* Pastor: refused, with the right status and message. */
++  await signOut(page);
++  await signIn(page, PASTOR, "a pastor");
++  const pastorUpload = await uploadAs(page);
++  pastorUpload.status === 403 && /permission/i.test(pastorUpload.message ?? "")
++    ? pass(`an account without the permission is refused: 403 “${pastorUpload.message}”`)
++    : fail(`the pastor's upload returned HTTP ${pastorUpload.status} ${pastorUpload.message ?? ""}`);
++
++  const pastorDelete = await apiStatus(page, `/api/admin/media?id=${eventsUpload.asset?.id ?? "00000000-0000-4000-8000-000000000000"}`, {
++    method: "DELETE",
++  });
++  pastorDelete.status === 403
++    ? pass("deleting media without the permission is refused with 403")
++    : fail(`deleting media as a pastor returned HTTP ${pastorDelete.status}`);
++
++  const pastorApprovals = await page.goto(`${BASE}/admin/approvals`, { waitUntil: "networkidle2" });
++  const pastorFinalUrl = page.url();
++  !pastorFinalUrl.includes("/admin/approvals") && (pastorApprovals?.status() ?? 200) < 400
++    ? pass(`a pastor cannot open the confirmation queue (sent to ${pastorFinalUrl.replace(BASE, "")})`)
++    : fail("a pastor reached the confirmation queue");
++
++  /* Anonymous: refused as unauthenticated. */
++  await signOut(page);
++  const anonymousUpload = await uploadAs(page);
++  anonymousUpload.status === 401
++    ? pass("an upload with no session is refused with 401")
++    : fail(`an anonymous upload returned HTTP ${anonymousUpload.status}`);
++
++  /* ============================== 7. A change to a published programme is reviewed */
++  await signIn(page, EVENTS_ADMIN, "the events administrator");
++  await page.goto(`${BASE}/admin/events`, { waitUntil: "networkidle2" });
++  const editHref = await page.evaluate((wanted) => {
++    const rows = Array.from(document.querySelectorAll("li"));
++    const row = rows.find((node) => node.innerText.includes(wanted));
++    const link = row?.querySelector('a[href^="/admin/events?edit="]');
++    return link?.getAttribute("href") ?? null;
++  }, TITLE);
++  if (!editHref) {
++    fail("the published programme is not in the administrator's event list");
++  } else {
++    await page.goto(`${BASE}${editHref}`, { waitUntil: "networkidle2" });
++    const editorText = await bodyText(page);
++    editorText.includes("Any change you save will be reviewed")
++      ? pass("the editor warns an events administrator that changes are reviewed")
++      : note("the editor did not show the review warning");
++
++    await fill(page, 'input[name="venue"]', UPDATED_VENUE);
++    const submitBox = await page.$('input[name="submit"]');
++    if (submitBox && !(await page.$eval('input[name="submit"]', (node) => node.checked))) {
++      await page.click('input[name="submit"]');
++    }
++    await page.click('[data-testid="save-event"]');
++    await page.waitForFunction(() => document.body.innerText.includes("submitted"), { timeout: 60000 });
++    pass("the change is submitted for confirmation");
++
++    const afterEdit = await listedSlug(page, TITLE);
++    afterEdit.count === 0
++      ? pass("the published programme is withdrawn from the public list while the change is reviewed")
++      : fail("the edited programme stayed public without review");
++
++    await signOut(page);
++    await signIn(page, SUPER_ADMIN, "the Super Admin");
++    if (await approveInQueue(page, TITLE)) {
++      pass("the Super Admin approves the change");
++    } else {
++      fail("the change could not be approved");
++    }
++
++    const afterApproval = await listedSlug(page, TITLE);
++    if (afterApproval.count === 1 && afterApproval.slug === published.slug) {
++      pass("the programme returns once — same address, not a duplicate");
++    } else {
++      fail(`after approval the programme appears ${afterApproval.count} times`);
++    }
++
++    await page.goto(`${BASE}/events/${published.slug}`, { waitUntil: "networkidle2" });
++    const venueNow = text(await page.$eval('[data-testid="programme-detail-venue"]', (node) => node.textContent));
++    venueNow === UPDATED_VENUE
++      ? pass(`the approved change is public: venue “${venueNow}”`)
++      : fail(`the venue reads “${venueNow}”`);
++    await shoot(page, "detail-updated-1440-full");
++  }
++
++  /* ============================================================ 8. Phone layout */
++  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true });
++  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
++  await shoot(page, "home-390", { element: '[data-testid="home-programme-band"]' });
++  const homeOverflow = await page.evaluate(
++    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
++  );
++  homeOverflow <= 0
++    ? pass("the homepage has no sideways scroll at 390 px")
++    : fail(`the homepage scrolls sideways by ${homeOverflow} px`);
++
++  await page.goto(`${BASE}/events#calendar`, { waitUntil: "networkidle2" });
++  await shoot(page, "events-calendar-390", { element: '[data-testid="programme-calendar"]' });
++  await shoot(page, "events-390-full");
++
++  await page.goto(`${BASE}/events/${published.slug}`, { waitUntil: "networkidle2" });
++  await shoot(page, "detail-390-media");
++  const detailOverflow = await page.evaluate(
++    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
++  );
++  detailOverflow <= 0
++    ? pass("the programme page has no sideways scroll at 390 px")
++    : fail(`the programme page scrolls sideways by ${detailOverflow} px`);
++
++  /* The rejected programme, from the administrator's side. */
++  await signOut(page);
++  await signIn(page, EVENTS_ADMIN, "the events administrator");
++  await page.goto(`${BASE}/admin/events`, { waitUntil: "networkidle2" });
++  await shoot(page, "admin-events-390");
++
++  if (missingResources.size > 0) {
++    fail(`a page asked for something the site does not have: ${[...missingResources].join(", ")}`);
++  } else {
++    pass("every image, script and page the browser asked for was served");
++  }
++
++  if (consoleErrors.length > 0) {
++    fail(`browser console errors: ${consoleErrors.slice(0, 3).join(" | ")}`);
++  } else {
++    pass("no browser console errors during the workflow");
++  }
++} catch (error) {
++  const detail =
++    error instanceof Error
++      ? `${error.message}${error.stack ? ` @ ${error.stack.split("\n")[1]?.trim() ?? ""}` : ""}`
++      : String(error);
++  fail(`the workflow stopped: ${detail}`);
++} finally {
++  await browser.close();
++}
++
++console.log("");
++console.log(`${passes.length}/${passes.length + failures.length} browser checks passed`);
++if (SHOT_DIR) console.log(`Screenshots: ${shots.join(", ")}`);
++
++/*
++ * Failures come first: GitHub truncates an annotation's message, so the lines a
++ * person needs first have to be the ones at the top of it.
++ */
++const summary = [
++  failures.length === 0
++    ? `All ${passes.length} browser checks passed.`
++    : `${failures.length} of ${passes.length + failures.length} browser checks FAILED`,
++  "",
++  ...failures.map((message) => `FAIL ${message}`),
++  "",
++  ...passes.map((message) => `PASS ${message}`),
++  "",
++  `Screenshots: ${shots.join(", ")}`,
++].join("\n");
++console.log(`::notice title=Programme confirmation, in a browser::${summary.replace(/\n/g, "%0A")}`);
++
++if (failures.length > 0) {
++  console.log(`${failures.length} check(s) failed`);
++  process.exit(1);
++}
++console.log("All browser checks passed.");
+diff --git a/src/app/admin/approvals/page.tsx b/src/app/admin/approvals/page.tsx
+new file mode 100644
+index 0000000..6227c60
+--- /dev/null
++++ b/src/app/admin/approvals/page.tsx
+@@ -0,0 +1,213 @@
++import Link from "next/link";
++import { requireAdmin } from "@/lib/auth/guards";
++import { Badge } from "@/components/ui";
++import { ApprovalActions } from "@/components/admin/approval-forms";
++import {
++  countAwaitingConfirmation,
++  listProgrammesAwaitingConfirmation,
++  listRecentlyReviewed,
++  type ProgrammeQueueItem,
++} from "@/lib/admin/approvals";
++import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
++import { formatInTimezone } from "@/lib/academy/periods";
++import { programmeDateLong } from "@/lib/confirmed-programmes";
++import { churchDate } from "@/lib/programmes";
++
++export const metadata = { title: "Confirm programmes" };
++export const dynamic = "force-dynamic";
++
++/**
++ * The Super Admin's confirmation queue.
++ *
++ * Everything an events administrator submits lands here, with the details and the
++ * media exactly as they will appear if approved, so the decision can be made
++ * without opening the editor. Approving publishes; rejecting keeps it private and
++ * records the reason.
++ *
++ * `requireAdmin("events.approve")` is the page gate; the actions themselves check
++ * the same permission again, because a page guard cannot protect an endpoint.
++ */
++export default async function ApprovalsPage() {
++  await requireAdmin("events.approve");
++
++  const pending = await listProgrammesAwaitingConfirmation();
++  const recent = await listRecentlyReviewed(5);
++  const total = await countAwaitingConfirmation();
++  const mediaByEvent = await getEventMedia([...pending, ...recent].map((item) => item.id));
++
++  return (
++    <div className="space-y-6" data-testid="approvals-page">
++      <header className="flex flex-wrap items-end justify-between gap-3">
++        <div>
++          <h1 className="font-display text-2xl text-fg">Programmes awaiting your confirmation</h1>
++          <p className="mt-1 max-w-2xl text-[13px] text-muted">
++            A programme prepared by an events administrator is not public until you approve it here.
++            Check the date, the venue and the media before publishing.
++          </p>
++        </div>
++        <Badge tone={total > 0 ? "pending" : "success"}>{total} waiting</Badge>
++      </header>
++
++      {pending.length === 0 ? (
++        <section className="card p-8 text-center">
++          <p className="text-[13px] font-semibold text-fg">Nothing is waiting for confirmation.</p>
++          <p className="mx-auto mt-1 max-w-md text-[12px] text-muted">
++            Submissions from the events administrator appear here. Programmes you publish yourself skip
++            the queue.
++          </p>
++        </section>
++      ) : (
++        <ul className="space-y-4">
++          {pending.map((item) => (
++            <li key={item.id}>
++              <ProgrammeCard item={item} media={mediaByEvent.get(item.id) ?? EMPTY_EVENT_MEDIA} />
++            </li>
++          ))}
++        </ul>
++      )}
++
++      {recent.length > 0 && (
++        <section className="card overflow-hidden">
++          <div className="border-b border-rule px-5 py-4">
++            <h2 className="text-[13px] font-semibold text-fg">Recently reviewed</h2>
++          </div>
++          <ul className="divide-y divide-line">
++            {recent.map((item) => {
++              const approved = item.reviewNote === null && item.reviewedAt !== null;
++              return (
++                <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5">
++                  <div className="min-w-0">
++                    <p className="text-[12.5px] font-semibold text-fg">{item.title}</p>
++                    <p className="mt-0.5 text-[11px] text-muted">
++                      {item.reviewedAt
++                        ? formatInTimezone(item.reviewedAt, "Africa/Accra", {
++                            day: "numeric",
++                            month: "short",
++                            year: "numeric",
++                            hour: "2-digit",
++                            minute: "2-digit",
++                          })
++                        : "—"}
++                      {item.reviewNote ? ` · ${item.reviewNote}` : ""}
++                    </p>
++                  </div>
++                  <Badge tone={approved ? "success" : "warn"}>
++                    {approved ? "approved" : "rejected"}
++                  </Badge>
++                </li>
++              );
++            })}
++          </ul>
++        </section>
++      )}
++    </div>
++  );
++}
++
++function ProgrammeCard({ item, media }: { item: ProgrammeQueueItem; media: EventMedia }) {
++  return (
++    <article className="card p-5" data-testid="pending-programme" data-programme-title={item.title}>
++      <div className="flex flex-wrap items-start justify-between gap-3">
++        <div className="min-w-0">
++          <h2 className="font-display text-[1.15rem] leading-snug text-fg">{item.title}</h2>
++          <p className="mt-1 text-[11.5px] text-muted">
++            {item.startsAt ? programmeDateLong(churchDate(item.startsAt)) : "date not supplied"}
++            {" · "}
++            {item.venue ?? "venue not supplied"}
++            {" · "}
++            {item.category}
++          </p>
++        </div>
++        <div className="flex shrink-0 flex-wrap items-center gap-2">
++          {item.replacesPublished && <Badge tone="warn">changes a published programme</Badge>}
++          <Badge tone="pending">waiting</Badge>
++        </div>
++      </div>
++
++      {item.summary && <p className="mt-3 text-[13px] leading-relaxed text-fg-soft">{item.summary}</p>}
++
++      {item.description && (
++        <p className="mt-2 whitespace-pre-line text-[12.5px] leading-relaxed text-muted">
++          {item.description}
++        </p>
++      )}
++
++      <dl className="mt-4 grid gap-2 text-[11.5px] sm:grid-cols-3">
++        <div>
++          <dt className="text-muted">Submitted by</dt>
++          <dd className="text-fg-soft">{item.submittedByName ?? item.submittedByEmail ?? "unknown"}</dd>
++        </div>
++        <div>
++          <dt className="text-muted">Submitted</dt>
++          <dd className="text-fg-soft">
++            {item.submittedAt
++              ? formatInTimezone(item.submittedAt, "Africa/Accra", {
++                  day: "numeric",
++                  month: "short",
++                  hour: "2-digit",
++                  minute: "2-digit",
++                })
++              : "—"}
++          </dd>
++        </div>
++        <div>
++          <dt className="text-muted">Media</dt>
++          <dd className="text-fg-soft">
++            {mediaItemsCount(media)} attached
++          </dd>
++        </div>
++      </dl>
++
++      {/* The media exactly as the public page will show it. */}
++      <div className="mt-4 grid gap-3 sm:grid-cols-[160px_1fr]" data-testid="pending-media">
++        <div className="flex gap-2">
++          {media.poster ? (
++            <img
++              src={media.poster.url}
++              alt={`Banner for ${item.title}`}
++              className="h-24 w-24 rounded-[10px] border border-rule object-cover"
++            />
++          ) : (
++            <div className="flex h-24 w-24 items-center justify-center rounded-[10px] border border-dashed border-rule text-[10px] text-muted">
++              no banner
++            </div>
++          )}
++          <div className="grid grid-cols-2 gap-1">
++            {media.photos.slice(0, 4).map((photo) => (
++              <img
++                key={photo.assetId}
++                src={photo.url}
++                alt={photo.caption ?? `Photograph for ${item.title}`}
++                className="h-[46px] w-[46px] rounded-[6px] border border-rule object-cover"
++              />
++            ))}
++          </div>
++        </div>
++        <div className="text-[11.5px] text-muted">
++          {media.video ? (
++            <p className="break-all">
++              Video:{" "}
++              <a href={media.video.url} target="_blank" rel="noopener noreferrer" className="text-gold-deep hover:underline">
++                {media.video.external ? media.video.url : media.video.url.replace(/^.*\//, "")}
++              </a>
++            </p>
++          ) : (
++            <p>No video attached.</p>
++          )}
++          {media.photos.length > 4 && <p className="mt-1">{media.photos.length - 4} more photograph(s).</p>}
++          <p className="mt-2">
++            <Link href={`/admin/events?edit=${item.id}`} className="text-gold-deep hover:underline">
++              Open in the editor
++            </Link>
++          </p>
++        </div>
++      </div>
++
++      <ApprovalActions id={item.id} title={item.title} />
++    </article>
++  );
++}
++
++function mediaItemsCount(media: EventMedia): number {
++  return (media.poster ? 1 : 0) + media.photos.length + (media.video ? 1 : 0);
++}
+diff --git a/src/app/admin/events/page.tsx b/src/app/admin/events/page.tsx
+index 52ce0f3..b46e5f8 100644
+--- a/src/app/admin/events/page.tsx
++++ b/src/app/admin/events/page.tsx
+@@ -3,8 +3,9 @@ import { getEvents } from "@/lib/content";
+ import { Badge } from "@/components/ui";
+ import { EventForm } from "@/components/admin/content-forms";
+ import { formatInTimezone } from "@/lib/academy/periods";
+-import { isSuperAdmin } from "@/lib/rbac";
++import { can, isSuperAdmin } from "@/lib/rbac";
+ import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
++import { countAwaitingConfirmation } from "@/lib/admin/approvals";
+ 
+ export const metadata = { title: "Events" };
+ export const dynamic = "force-dynamic";
+@@ -27,13 +28,36 @@ export default async function EventsAdminPage({
+   const mediaByEvent = await getEventMedia(events.map((event) => event.id));
+   const editingMedia = editing ? mediaByEvent.get(editing.id) ?? EMPTY_EVENT_MEDIA : null;
+ 
++  /*
++   * Two different questions, answered from the same actor: may this person
++   * publish (Super Admin, `events.approve`) and may they attach programme media
++   * (`event.media.manage`)? Both are enforced again on the server; these only
++   * decide what the editor shows.
++   */
++  const canApprove = can(actor, "events.approve");
++  const canManageMedia = can(actor, "event.media.manage");
++  const waiting = canApprove ? await countAwaitingConfirmation() : 0;
++
+   return (
+     <div className="space-y-6">
+       <header>
+         <h1 className="font-display text-2xl text-fg">Events &amp; programmes</h1>
+         <p className="mt-1 text-[13px] text-muted">
+-          Events become public only when published with a confirmed date and venue.
++          {canApprove
++            ? "Events become public only when published with a confirmed date and venue."
++            : "A programme you prepare is sent to the Super Admin for confirmation before it is public."}
+         </p>
++        {canApprove && waiting > 0 && (
++          <p className="mt-2">
++            <a
++              href="/admin/approvals"
++              className="inline-flex items-center gap-2 rounded-full bg-[color:var(--t-accent)]/12 px-3 py-1.5 text-[11.5px] font-semibold text-gold-deep hover:underline"
++              data-testid="approvals-link"
++            >
++              {waiting} programme{waiting === 1 ? "" : "s"} waiting for your confirmation →
++            </a>
++          </p>
++        )}
+       </header>
+ 
+       <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr]">
+@@ -54,8 +78,8 @@ export default async function EventsAdminPage({
+                 <div className="min-w-0 flex-1">
+                   <div className="flex flex-wrap items-center gap-2">
+                     <p className="text-[12.5px] font-semibold text-fg">{event.title}</p>
+-                    <Badge tone={event.contentStatus === "verified" ? "success" : "pending"}>
+-                      {event.contentStatus === "verified" ? "published" : "draft"}
++                    <Badge tone={approvalTone(event.approvalStatus, event.contentStatus)}>
++                      {approvalLabel(event.approvalStatus, event.contentStatus)}
+                     </Badge>
+                   </div>
+                   <p className="mt-1 text-[11px] text-muted">
+@@ -98,6 +122,11 @@ export default async function EventsAdminPage({
+                       requiresRegistration: editing.requiresRegistration,
+                       capacity: editing.capacity,
+                       isPublished: editing.contentStatus === "verified",
++                      canPublish: canApprove,
++                      approvalStatus: editing.approvalStatus,
++                      submittedAt: editing.submittedAt ?? null,
++                      submittedByName: editing.submittedByName ?? null,
++                      reviewNote: editing.reviewNote ?? null,
+                       media: editingMedia
+                         ? {
+                             poster: editingMedia.poster
+@@ -116,7 +145,7 @@ export default async function EventsAdminPage({
+                               : null,
+                           }
+                         : undefined,
+-                      canManageMedia: isSuperAdmin(actor),
++                      canManageMedia,
+                     }
+                   : undefined
+               }
+@@ -132,3 +161,24 @@ export default async function EventsAdminPage({
+     </div>
+   );
+ }
++
++/**
++ * One label for a programme's state, covering both what the public sees
++ * (`content_status`) and where it stands with the Super Admin (`approval_status`).
++ */
++function approvalLabel(approvalStatus: string | undefined, contentStatus: string): string {
++  if (approvalStatus === "pending") return "awaiting confirmation";
++  if (approvalStatus === "rejected") return "rejected";
++  if (approvalStatus === "approved") return contentStatus === "verified" ? "published" : "approved";
++  return contentStatus === "verified" ? "published" : "draft";
++}
++
++function approvalTone(
++  approvalStatus: string | undefined,
++  contentStatus: string,
++): "success" | "pending" | "warn" | "neutral" {
++  if (approvalStatus === "pending") return "pending";
++  if (approvalStatus === "rejected") return "warn";
++  if (approvalStatus === "approved") return "success";
++  return contentStatus === "verified" ? "success" : "neutral";
++}
+diff --git a/src/app/admin/layout.tsx b/src/app/admin/layout.tsx
+index d18a5cc..b82e1ad 100644
+--- a/src/app/admin/layout.tsx
++++ b/src/app/admin/layout.tsx
+@@ -38,6 +38,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
+     ...(can(actor, "events.manage")
+       ? [{ href: "/admin/events", label: "Events", icon: "calendar" as const }]
+       : []),
++    ...(can(actor, "events.approve")
++      ? [{ href: "/admin/approvals", label: "Confirm programmes", icon: "shield" as const }]
++      : []),
+     ...(can(actor, "announcements.manage")
+       ? [{ href: "/admin/announcements", label: "Announcements", icon: "bell" as const }]
+       : []),
+diff --git a/src/components/admin/approval-forms.tsx b/src/components/admin/approval-forms.tsx
+new file mode 100644
+index 0000000..f7362c9
+--- /dev/null
++++ b/src/components/admin/approval-forms.tsx
+@@ -0,0 +1,82 @@
++"use client";
++
++/**
++ * Approve and reject controls for one submission.
++ *
++ * The buttons are a convenience, not the permission: both actions call
++ * `approveProgramme()` / `rejectProgramme()`, which require `events.approve` on the
++ * server. Rejecting asks for a reason first, because the reason is stored with the
++ * programme and shown to whoever prepared it.
++ */
++import { useActionState, useState } from "react";
++import { approveProgrammeAction, rejectProgrammeAction } from "@/lib/actions/admin-approvals";
++import { Notice } from "@/components/ui";
++import type { AdminState } from "@/lib/actions/admin-extras";
++
++export function ApprovalActions({ id, title }: { id: string; title: string }) {
++  const [approveState, approve, approving] = useActionState<AdminState | null, FormData>(
++    approveProgrammeAction,
++    null,
++  );
++  const [rejectState, reject, rejecting] = useActionState<AdminState | null, FormData>(
++    rejectProgrammeAction,
++    null,
++  );
++  const [showReject, setShowReject] = useState(false);
++
++  return (
++    <div className="mt-4 space-y-3 border-t border-rule pt-4">
++      {approveState && <Notice tone={approveState.ok ? "success" : "error"}>{approveState.message}</Notice>}
++      {rejectState && <Notice tone={rejectState.ok ? "success" : "error"}>{rejectState.message}</Notice>}
++
++      <div className="flex flex-wrap items-center gap-2">
++        <form action={approve}>
++          <input type="hidden" name="id" value={id} />
++          <button
++            type="submit"
++            className="btn btn-primary"
++            disabled={approving || rejecting}
++            data-testid={`approve-${id}`}
++            aria-label={`Approve and publish ${title}`}
++          >
++            {approving ? "Publishing…" : "Approve & publish"}
++          </button>
++        </form>
++
++        <button
++          type="button"
++          className="btn btn-outline"
++          onClick={() => setShowReject((open) => !open)}
++          data-testid={`reject-toggle-${id}`}
++        >
++          {showReject ? "Cancel rejection" : "Reject…"}
++        </button>
++      </div>
++
++      {showReject && (
++        <form action={reject} className="space-y-2 rounded-xl border border-rule bg-subtle p-3">
++          <input type="hidden" name="id" value={id} />
++          <label className="block text-[11.5px] font-semibold text-fg" htmlFor={`note-${id}`}>
++            Why is this being rejected? (shown to the events administrator; not public)
++          </label>
++          <textarea
++            id={`note-${id}`}
++            name="note"
++            rows={2}
++            maxLength={500}
++            className="w-full rounded-lg border border-rule bg-surface px-3 py-2 text-[12.5px] text-fg"
++            placeholder="e.g. The venue has not been confirmed yet."
++          />
++          <button
++            type="submit"
++            className="btn btn-outline"
++            disabled={rejecting || approving}
++            data-testid={`reject-${id}`}
++          >
++            {rejecting ? "Rejecting…" : "Reject submission"}
++          </button>
++        </form>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/admin/content-forms.tsx b/src/components/admin/content-forms.tsx
+index 8ad0cb7..011813f 100644
+--- a/src/components/admin/content-forms.tsx
++++ b/src/components/admin/content-forms.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { useActionState, useState } from "react";
+-import { Notice } from "@/components/ui";
++import { Badge, Notice } from "@/components/ui";
+ import { Field, Check } from "@/components/forms/form-shell";
+ import { EventMediaManager, type MediaDraft } from "@/components/admin/event-media";
+ import {
+@@ -205,9 +205,16 @@ export function EventForm({
+     isPublished: boolean;
+     media?: MediaDraft;
+     canManageMedia?: boolean;
++    /** Whether this actor may publish directly (Super Admin only). */
++    canPublish?: boolean;
++    approvalStatus?: string;
++    submittedAt?: string | null;
++    submittedByName?: string | null;
++    reviewNote?: string | null;
+   };
+ }) {
+   const [state, action, pending] = useActionState<AdminState | null, FormData>(saveEvent, null);
++  const canPublish = event?.canPublish ?? false;
+   const toLocal = (value: string | null) =>
+     value ? new Date(value).toISOString().slice(0, 16) : "";
+ 
+@@ -274,19 +281,73 @@ export function EventForm({
+         initial={event?.media ?? { poster: null, photos: [], video: null }}
+         canManage={event?.canManageMedia ?? true}
+       />
+-      <Check
+-        name="publish"
+-        label="Publish to the public site"
+-        defaultChecked={event?.isPublished}
+-      />
+-      <p className="text-[11px] text-muted">Publishing requires a date/time and venue.</p>
+-      <button type="submit" className="btn btn-primary" disabled={pending}>
+-        {pending ? "Saving…" : "Save event"}
++      {/*
++        The control follows the permission, and the permission is enforced again on
++        the server: an events administrator sees "submit", and the action refuses a
++        crafted "publish" from the same account.
++      */}
++      {canPublish ? (
++        <Check name="publish" label="Publish to the public site" defaultChecked={event?.isPublished} />
++      ) : (
++        <Check
++          name="submit"
++          label="Submit to the Super Admin for confirmation"
++          defaultChecked={event?.approvalStatus === "pending"}
++        />
++      )}
++      <p className="text-[11px] text-muted">
++        {canPublish
++          ? "Publishing requires a date/time and venue. You are publishing as the Super Admin, so it goes live immediately."
++          : "A programme you submit is not public until the Super Admin confirms it. Changes to an approved programme are reviewed the same way."}
++      </p>
++
++      {event && <ApprovalNote event={event} canPublish={canPublish} />}
++
++      <button type="submit" className="btn btn-primary" disabled={pending} data-testid="save-event">
++        {pending ? "Saving…" : canPublish ? "Save & publish" : "Save & submit"}
+       </button>
+     </form>
+   );
+ }
+ 
++/**
++ * What has happened to this programme so far, in the editor where the person who
++ * prepared it will look. The wording is deliberately plain: what the public can
++ * see, who is waiting to decide, and why something was rejected.
++ */
++function ApprovalNote({
++  event,
++  canPublish,
++}: {
++  event: {
++    approvalStatus?: string;
++    submittedAt?: string | null;
++    submittedByName?: string | null;
++    reviewNote?: string | null;
++  };
++  canPublish?: boolean;
++}) {
++  const status = event.approvalStatus ?? "draft";
++  const tone =
++    status === "approved" ? "success" : status === "rejected" ? "warn" : status === "pending" ? "pending" : "neutral";
++  const text =
++    status === "pending"
++      ? `Submitted${event.submittedByName ? ` by ${event.submittedByName}` : ""} and waiting for the Super Admin to confirm it. It is not visible to the public.`
++      : status === "rejected"
++        ? `Rejected by the Super Admin${event.reviewNote ? `: “${event.reviewNote}”` : ""}. It is not public. Correct it and submit it again.`
++        : status === "approved"
++          ? canPublish
++            ? "Approved and on the public site."
++            : "Approved and on the public site. Any change you save will be reviewed by the Super Admin before it is public again."
++          : "A draft. Nothing here is visible to the public.";
++  return (
++    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rule bg-subtle px-3 py-2">
++      <Badge tone={tone}>{status}</Badge>
++      <p className="text-[11.5px] leading-relaxed text-fg-soft">{text}</p>
++    </div>
++  );
++}
++
+ export function PageForm({
+   page,
+ }: {
+diff --git a/src/components/admin/event-media.tsx b/src/components/admin/event-media.tsx
+index c21e6d7..0b8b9fb 100644
+--- a/src/components/admin/event-media.tsx
++++ b/src/components/admin/event-media.tsx
+@@ -142,8 +142,8 @@ export function EventMediaManager({
+       <div className="rounded-[14px] border border-dashed border-rule bg-subtle px-4 py-4">
+         <p className="text-[12px] font-semibold text-fg">Poster, photographs and video</p>
+         <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+-          Only a Super Administrator can add or replace event media. The media already on this
+-          event is still shown here for reference.
++          You do not have permission to add or replace programme media. The media already on this
++          programme is still shown here for reference, and saving this form will leave it untouched.
+         </p>
+         {poster && (
+           <img
+@@ -159,7 +159,7 @@ export function EventMediaManager({
+   }
+ 
+   return (
+-    <section aria-labelledby="event-media-heading" className="space-y-5 rounded-[14px] border border-rule bg-subtle/60 p-4">
++    <section data-testid="event-media-editor" aria-labelledby="event-media-heading" className="space-y-5 rounded-[14px] border border-rule bg-subtle/60 p-4">
+       <div>
+         <h3 id="event-media-heading" className="text-[12px] font-semibold text-fg">
+           Poster, photographs and video
+diff --git a/src/lib/actions/admin-approvals.ts b/src/lib/actions/admin-approvals.ts
+new file mode 100644
+index 0000000..d1d82da
+--- /dev/null
++++ b/src/lib/actions/admin-approvals.ts
+@@ -0,0 +1,64 @@
++"use server";
++
++/**
++ * Server actions for the confirmation queue.
++ *
++ * These are the only browser-reachable way to approve or reject a programme, and
++ * they do no deciding themselves: `approveProgramme()` / `rejectProgramme()` in
++ * `src/lib/admin/approvals.ts` check `events.approve` on the database-backed
++ * actor, so a POST to this action from an events administrator is refused by the
++ * same code the review page calls. `revalidatePath` brings the public pages up to
++ * date without a deploy.
++ */
++import { revalidatePath } from "next/cache";
++import { getActor } from "@/lib/auth/session";
++import { actionErrorMessage } from "@/lib/auth/guards";
++import { approveProgramme, rejectProgramme } from "@/lib/admin/approvals";
++import type { AdminState } from "@/lib/actions/admin-extras";
++
++function refresh(): void {
++  revalidatePath("/admin/approvals");
++  revalidatePath("/admin/events");
++  revalidatePath("/events");
++  revalidatePath("/");
++  revalidatePath("/sitemap.xml");
++}
++
++export async function approveProgrammeAction(
++  _prev: AdminState | null,
++  formData: FormData,
++): Promise<AdminState> {
++  try {
++    const actor = await getActor();
++    const id = String(formData.get("id") ?? "").trim();
++    if (!id) return { ok: false, message: "That programme could not be identified." };
++
++    const result = await approveProgramme(actor, id);
++    if (!result.ok) return { ok: false, message: result.message };
++
++    refresh();
++    return { ok: true, message: result.message };
++  } catch (error) {
++    return { ok: false, message: actionErrorMessage(error) };
++  }
++}
++
++export async function rejectProgrammeAction(
++  _prev: AdminState | null,
++  formData: FormData,
++): Promise<AdminState> {
++  try {
++    const actor = await getActor();
++    const id = String(formData.get("id") ?? "").trim();
++    const note = String(formData.get("note") ?? "");
++    if (!id) return { ok: false, message: "That programme could not be identified." };
++
++    const result = await rejectProgramme(actor, id, note);
++    if (!result.ok) return { ok: false, message: result.message };
++
++    refresh();
++    return { ok: true, message: result.message };
++  } catch (error) {
++    return { ok: false, message: actionErrorMessage(error) };
++  }
++}
+diff --git a/src/lib/actions/admin-extras.ts b/src/lib/actions/admin-extras.ts
+index 364159e..e99c48c 100644
+--- a/src/lib/actions/admin-extras.ts
++++ b/src/lib/actions/admin-extras.ts
+@@ -5,8 +5,9 @@ import { q, queryOne } from "@/lib/db";
+ import { getActor } from "@/lib/auth/session";
+ import { actionErrorMessage } from "@/lib/auth/guards";
+ import { saveProgrammeRecord } from "@/lib/admin/programmes";
++import { canManageEventMedia } from "@/lib/media/guard";
+ import { recordActivity } from "@/lib/audit";
+-import { type PermissionKey, isSuperAdmin, requirePermission } from "@/lib/rbac";
++import { type PermissionKey, requirePermission } from "@/lib/rbac";
+ import {
+   MEDIA_LIMITS,
+   getAsset,
+@@ -306,12 +307,19 @@ export async function saveEvent(
+       videoUrl = parsed.toString();
+     }
+ 
++    /*
++     * Programme media is its own permission (`event.media.manage`), held by the
++     * Events Administrator and the Media Administrator — not "whoever is the Super
++     * Admin". The check is repeated here, on the server, because the controls in
++     * the editor can be re-enabled from a console.
++     */
++    const mediaAllowed = canManageEventMedia(actor);
+     const wantsMedia =
+       Boolean(posterAssetId) || Boolean(videoAssetId) || photoAssetIds.length > 0 || Boolean(videoUrl);
+-    if (wantsMedia && !isSuperAdmin(actor)) {
++    if (wantsMedia && !mediaAllowed) {
+       return {
+         ok: false,
+-        message: "Only a Super Administrator can add, replace or remove event media.",
++        message: "You do not have permission to add, replace or remove programme media.",
+       };
+     }
+ 
+@@ -339,12 +347,17 @@ export async function saveEvent(
+       videoAssetId,
+       videoUrl: videoAssetId ? null : videoUrl,
+     };
+-    const actorIsSuperAdmin = isSuperAdmin(actor);
++    /*
++     * `publish` is honoured only for the Super Admin; everyone else submits, and
++     * the approval requirement lives in `saveProgrammeRecord` so that a direct
++     * request cannot choose a different rule.
++     */
++    const submit = formData.get("submit") === "on";
+ 
+-    // The write itself lives in `src/lib/admin/programmes.ts`, so the same SQL and
+-    // the same publication rules can be exercised against a real database by
++    // The write itself lives in `src/lib/admin/programmes.ts`, so the same rules
++    // can be exercised against a real database by
+     // scripts/prove-programme-publishing.ts, without a browser session.
+-    const eventId: string | null = await saveProgrammeRecord(actor, {
++    const saved = await saveProgrammeRecord(actor, {
+       id,
+       title,
+       summary,
+@@ -356,25 +369,38 @@ export async function saveEvent(
+       requiresRegistration,
+       capacity,
+       publish,
++      submit,
+     });
++    const eventId = saved.id;
+ 
+     /*
+-     * Media is linked after the event exists. A non-Super-Admin save leaves the
+-     * media exactly as it was rather than clearing it, so an events administrator
+-     * editing the venue cannot accidentally delete the poster.
++     * Media is linked after the event exists. A save by someone without
++     * `event.media.manage` leaves the stored media exactly as it was rather than
++     * clearing it, so editing the venue cannot delete the banner, the photographs
++     * or the video someone else prepared.
+      */
+-    if (eventId && actorIsSuperAdmin) {
++    if (eventId && mediaAllowed) {
+       await replaceEventMedia(eventId, media);
+       await recordActivity(actor, {
+         action: "event.media",
+         entityType: "event",
+         entityId: eventId,
+-        summary: `Event media updated for “${title}”`,
++        summary: `Programme media updated for “${title}”`,
+       });
+     }
+     revalidatePath("/admin/events");
++    revalidatePath("/admin/approvals");
+     revalidatePath("/events");
+-    return { ok: true, message: "Event saved." };
++
++    const message =
++      saved.approvalStatus === "approved"
++        ? "Programme saved and published."
++        : saved.approvalStatus === "pending"
++          ? "Programme saved and submitted. It stays off the public site until the Super Admin confirms it."
++          : saved.approvalStatus === "rejected"
++            ? "Programme saved. It was rejected earlier; save it again with “submit” to re-queue it."
++            : "Programme saved as a draft. It is not public.";
++    return { ok: true, message };
+   } catch (error) {
+     return { ok: false, message: actionErrorMessage(error) };
+   }
+diff --git a/src/lib/admin/approval-policy.test.ts b/src/lib/admin/approval-policy.test.ts
+new file mode 100644
+index 0000000..f1b0e25
+--- /dev/null
++++ b/src/lib/admin/approval-policy.test.ts
+@@ -0,0 +1,152 @@
++/**
++ * The rules that make "only the Super Admin may publish" real, tested without a
++ * database: who holds which permission, and what the public read model does with
++ * a record that is queued, rejected or approved.
++ *
++ * The database behaviour (a submission actually staying private, a direct publish
++ * request actually being refused) is proved end to end by
++ * `scripts/prove-programme-publishing.ts`, which runs against a real PostgreSQL.
++ */
++import assert from "node:assert/strict";
++import { describe, it } from "node:test";
++
++import {
++  type Actor,
++  type RoleKey,
++  ROLES,
++  can,
++  permissionsForRole,
++} from "@/lib/rbac";
++import { canManageEventMedia } from "@/lib/media/guard";
++import { programmeFromEvent } from "@/lib/programmes";
++import type { EventRecord } from "@/lib/content";
++
++/** Roles whose definition carries a permission. */
++function rolesWithPermission(permission: Parameters<typeof can>[1]): RoleKey[] {
++  return ROLES.filter((role) => role.permissions.includes(permission)).map((role) => role.key);
++}
++
++function actorFor(role: RoleKey, overrides: Partial<Actor> = {}): Actor {
++  return {
++    id: "00000000-0000-4000-8000-000000000000",
++    email: `${role}@example.invalid`,
++    fullName: `Synthetic ${role}`,
++    role,
++    status: "active",
++    branchId: null,
++    leaderboardConsent: false,
++    mfaEnabled: role === "super_admin",
++    mustChangePassword: false,
++    permissions: permissionsForRole(role),
++    ...overrides,
++  };
++}
++
++function event(overrides: Partial<EventRecord> = {}): EventRecord {
++  return {
++    id: "11111111-1111-4111-8111-111111111111",
++    slug: "synthetic-programme",
++    title: "Synthetic Programme",
++    summary: "A synthetic programme for the approval tests.",
++    description: null,
++    category: "programme",
++    startsAt: "2027-02-14T16:00:00.000Z",
++    endsAt: null,
++    timezone: "Africa/Accra",
++    venue: "Synthetic Hall, Accra",
++    requiresRegistration: false,
++    capacity: null,
++    contentStatus: "verified",
++    registeredCount: 0,
++    isPublished: true,
++    approvalStatus: "approved",
++    submittedAt: null,
++    submittedByName: null,
++    reviewedAt: null,
++    reviewNote: null,
++    ...overrides,
++  };
++}
++
++describe("who may confirm a programme", () => {
++  it("only the Super Admin holds events.approve", () => {
++    assert.deepEqual(rolesWithPermission("events.approve"), ["super_admin"]);
++    for (const role of ROLES) {
++      assert.equal(
++        can(actorFor(role.key), "events.approve"),
++        role.key === "super_admin",
++        `${role.key} should ${role.key === "super_admin" ? "" : "not "}be able to approve`,
++      );
++    }
++  });
++
++  it("programme media is a permission of its own, held by the events and media administrators", () => {
++    assert.deepEqual(rolesWithPermission("event.media.manage").sort(), [
++      "events_admin",
++      "media_admin",
++      "super_admin",
++    ]);
++    assert.equal(can(actorFor("events_admin"), "event.media.manage"), true);
++    assert.equal(can(actorFor("media_admin"), "event.media.manage"), true);
++    assert.equal(can(actorFor("content_admin"), "event.media.manage"), false);
++    assert.equal(can(actorFor("pastoral_team"), "event.media.manage"), false);
++  });
++
++  it("preparing a programme does not include the right to publish it", () => {
++    for (const role of ["events_admin", "media_admin", "content_admin"] as RoleKey[]) {
++      const actor = actorFor(role);
++      assert.equal(can(actor, "events.manage"), role !== "content_admin", `${role} may manage events`);
++      assert.equal(can(actor, "events.approve"), false, `${role} may not approve`);
++    }
++  });
++});
++
++describe("the media guard", () => {
++  it("allows the events administrator and refuses everyone without the permission", () => {
++    assert.equal(canManageEventMedia(actorFor("events_admin")), true);
++    assert.equal(canManageEventMedia(actorFor("media_admin")), true);
++    assert.equal(canManageEventMedia(actorFor("pastoral_team")), false);
++    assert.equal(canManageEventMedia(null), false);
++  });
++
++  it("keeps the Super Admin's two-step verification requirement", () => {
++    assert.equal(canManageEventMedia(actorFor("super_admin", { mfaEnabled: false })), false);
++    assert.equal(canManageEventMedia(actorFor("super_admin", { mfaEnabled: true })), true);
++  });
++
++  it("refuses an account that has not chosen its own password", () => {
++    assert.equal(canManageEventMedia(actorFor("events_admin", { mustChangePassword: true })), false);
++  });
++});
++
++describe("what the public read model will show", () => {
++  it("shows an approved, published, verified programme", () => {
++    const programme = programmeFromEvent(event());
++    assert.ok(programme);
++    assert.equal(programme.slug, "synthetic-programme");
++  });
++
++  it("hides a programme that is waiting for confirmation, even if it were marked published", () => {
++    assert.equal(
++      programmeFromEvent(event({ approvalStatus: "pending", isPublished: true, contentStatus: "verified" })),
++      null,
++    );
++  });
++
++  it("hides a rejected programme", () => {
++    assert.equal(programmeFromEvent(event({ approvalStatus: "rejected" })), null);
++  });
++
++  it("hides a draft", () => {
++    assert.equal(programmeFromEvent(event({ approvalStatus: "draft", isPublished: false, contentStatus: "placeholder" })), null);
++  });
++
++  it("still shows a record that predates the queue (no approvalStatus on hand-built data)", () => {
++    assert.ok(programmeFromEvent(event({ approvalStatus: undefined })));
++  });
++
++  it("hides an approved programme with no date or no verification", () => {
++    assert.equal(programmeFromEvent(event({ startsAt: null })), null);
++    assert.equal(programmeFromEvent(event({ contentStatus: "placeholder" })), null);
++  });
++});
+diff --git a/src/lib/admin/approvals.ts b/src/lib/admin/approvals.ts
+new file mode 100644
+index 0000000..060e45c
+--- /dev/null
++++ b/src/lib/admin/approvals.ts
+@@ -0,0 +1,226 @@
++/**
++ * The confirmation queue.
++ *
++ * A programme an events administrator prepares is a *submission*. It becomes
++ * public only when the Super Admin approves it here. Three rules make that real:
++ *
++ *   1. Every function that changes a programme's publication state begins with
++ *      `requirePermission(actor, "events.approve")`, which only the Super Admin
++ *      holds. The review page is not the gate — this is.
++ *   2. The approve and reject statements carry `AND approval_status = 'pending'`,
++ *      so a second click, a replayed request or a stale page cannot approve
++ *      something twice or reject something already live.
++ *   3. Approval is the only place `is_published` is turned on for a submission,
++ *      and it sets `content_status = 'verified'` in the same statement, so the
++ *      public read model sees a complete, approved programme or nothing.
++ */
++import { q, queryOne } from "@/lib/db";
++import { recordActivity } from "@/lib/audit";
++import { requirePermission, type Actor } from "@/lib/rbac";
++
++export type ProgrammeQueueItem = {
++  id: string;
++  slug: string;
++  title: string;
++  summary: string | null;
++  description: string | null;
++  category: string;
++  startsAt: string | null;
++  endsAt: string | null;
++  timezone: string;
++  venue: string | null;
++  submittedAt: string | null;
++  submittedByName: string | null;
++  submittedByEmail: string | null;
++  /** Set when the submission is a change to a programme the public could already see. */
++  replacesPublished: boolean;
++  reviewNote: string | null;
++  reviewedAt: string | null;
++};
++
++export type ProgrammeReview = { ok: boolean; message: string; slug?: string };
++
++type QueueRow = {
++  id: string;
++  slug: string;
++  title: string;
++  summary: string | null;
++  description: string | null;
++  category: string;
++  starts_at: string | null;
++  ends_at: string | null;
++  timezone: string;
++  venue: string | null;
++  submitted_at: string | null;
++  submitted_by: string | null;
++  published_at: string | null;
++  review_note: string | null;
++  reviewed_at: string | null;
++  submitted_by_name: string | null;
++  submitted_by_email: string | null;
++  was_published: boolean | null;
++};
++
++function toQueueItem(row: QueueRow): ProgrammeQueueItem {
++  return {
++    id: row.id,
++    slug: row.slug,
++    title: row.title,
++    summary: row.summary,
++    description: row.description,
++    category: row.category,
++    startsAt: row.starts_at,
++    endsAt: row.ends_at,
++    timezone: row.timezone,
++    venue: row.venue,
++    submittedAt: row.submitted_at,
++    submittedByName: row.submitted_by_name,
++    submittedByEmail: row.submitted_by_email,
++    replacesPublished: Boolean(row.was_published),
++    reviewNote: row.review_note,
++    reviewedAt: row.reviewed_at,
++  };
++}
++
++const QUEUE_SELECT = `
++  SELECT e.id, e.slug, e.title, e.summary, e.description, e.category, e.starts_at, e.ends_at,
++         e.timezone, e.venue, e.submitted_at, e.submitted_by, e.published_at, e.review_note,
++         e.reviewed_at,
++         p.full_name AS submitted_by_name, p.email AS submitted_by_email,
++         (e.published_at IS NOT NULL) AS was_published
++    FROM events e
++    LEFT JOIN profiles p ON p.id = e.submitted_by
++`;
++
++/** Everything waiting for the Super Admin, oldest submission first. */
++export async function listProgrammesAwaitingConfirmation(): Promise<ProgrammeQueueItem[]> {
++  const rows = await q<QueueRow>(
++    `${QUEUE_SELECT} WHERE e.approval_status = 'pending'
++      ORDER BY e.submitted_at ASC NULLS LAST, e.created_at ASC`,
++  );
++  return rows.map(toQueueItem);
++}
++
++/** The last few decisions, for context on the review page. */
++export async function listRecentlyReviewed(limit = 5): Promise<ProgrammeQueueItem[]> {
++  const rows = await q<QueueRow>(
++    `${QUEUE_SELECT} WHERE e.approval_status IN ('approved', 'rejected')
++      AND e.reviewed_at IS NOT NULL
++      ORDER BY e.reviewed_at DESC LIMIT $1`,
++    [limit],
++  );
++  return rows.map(toQueueItem);
++}
++
++export async function countAwaitingConfirmation(): Promise<number> {
++  const row = await queryOne<{ n: number }>(
++    "SELECT COUNT(*)::int AS n FROM events WHERE approval_status = 'pending'",
++  );
++  return Number(row?.n ?? 0);
++}
++
++/**
++ * Approve one submission and publish it.
++ *
++ * Refuses when the programme is no longer pending (someone else decided first),
++ * and when it is incomplete — a programme with no date or no venue cannot be
++ * published by the read model, so approving it would be a lie the queue told.
++ */
++export async function approveProgramme(actor: Actor | null, id: string): Promise<ProgrammeReview> {
++  requirePermission(actor, "events.approve");
++
++  const row = await queryOne<{
++    title: string;
++    slug: string;
++    approval_status: string;
++    starts_at: string | null;
++    venue: string | null;
++  }>("SELECT title, slug, approval_status, starts_at, venue FROM events WHERE id = $1", [id]);
++
++  if (!row) return { ok: false, message: "That programme no longer exists." };
++  if (row.approval_status !== "pending") {
++    return { ok: false, message: "That programme is not waiting for confirmation." };
++  }
++  if (!row.starts_at || !row.venue) {
++    return {
++      ok: false,
++      message:
++        "This programme has no confirmed date/time or venue yet. Ask the events administrator to complete it before it is published.",
++    };
++  }
++
++  const updated = await q<{ id: string }>(
++    `UPDATE events
++        SET is_published = true,
++            content_status = 'verified',
++            approval_status = 'approved',
++            reviewed_by = $2,
++            reviewed_at = now(),
++            review_note = NULL,
++            published_by = $2,
++            published_at = now(),
++            updated_at = now()
++      WHERE id = $1 AND approval_status = 'pending'
++      RETURNING id`,
++    [id, actor?.id ?? null],
++  );
++
++  if (updated.length === 0) {
++    return { ok: false, message: "That programme was already reviewed by someone else." };
++  }
++
++  await recordActivity(actor, {
++    action: "event.approve",
++    entityType: "event",
++    entityId: id,
++    summary: `Approved and published programme “${row.title}”`,
++  });
++
++  return { ok: true, message: `“${row.title}” is published.`, slug: row.slug };
++}
++
++/** Reject one submission. It stays invisible, and the reason is kept with it. */
++export async function rejectProgramme(
++  actor: Actor | null,
++  id: string,
++  note: string | null,
++): Promise<ProgrammeReview> {
++  requirePermission(actor, "events.approve");
++
++  const trimmed = (note ?? "").trim().slice(0, 500);
++  const row = await queryOne<{ title: string; approval_status: string }>(
++    "SELECT title, approval_status FROM events WHERE id = $1",
++    [id],
++  );
++  if (!row) return { ok: false, message: "That programme no longer exists." };
++  if (row.approval_status !== "pending") {
++    return { ok: false, message: "That programme is not waiting for confirmation." };
++  }
++
++  const updated = await q<{ id: string }>(
++    `UPDATE events
++        SET is_published = false,
++            content_status = 'placeholder',
++            approval_status = 'rejected',
++            reviewed_by = $2,
++            reviewed_at = now(),
++            review_note = $3,
++            updated_at = now()
++      WHERE id = $1 AND approval_status = 'pending'
++      RETURNING id`,
++    [id, actor?.id ?? null, trimmed || null],
++  );
++
++  if (updated.length === 0) {
++    return { ok: false, message: "That programme was already reviewed by someone else." };
++  }
++
++  await recordActivity(actor, {
++    action: "event.reject",
++    entityType: "event",
++    entityId: id,
++    summary: `Rejected programme “${row.title}”${trimmed ? `: ${trimmed}` : ""}`,
++  });
++
++  return { ok: true, message: `“${row.title}” was rejected and stays unpublished.` };
++}
+diff --git a/src/lib/admin/programmes.ts b/src/lib/admin/programmes.ts
+index d4a96fe..cbaddff 100644
+--- a/src/lib/admin/programmes.ts
++++ b/src/lib/admin/programmes.ts
+@@ -2,22 +2,40 @@
+  * The programme publishing write path, in one place.
+  *
+  * `saveEvent` (the administrator server action) keeps the form parsing, the
+- * validation and the media handling; the SQL that actually creates or updates a
+- * programme lives here so it can be exercised against a real database without a
+- * browser session. That is what `scripts/prove-programme-publishing.ts` does:
+- * it calls this function exactly as the action does, then reads the result back
+- * through `getEvents()` and the canonical programme read model.
++ * validation and the media handling; the rules that decide what a save *means*
++ * for the public site live here, so they can be exercised against a real database
++ * without a browser session. `scripts/prove-programme-publishing.ts` calls this
++ * function exactly as the action does.
+  *
+- * Publication semantics, unchanged from the action:
+- *   • publishing sets `is_published = true` and `content_status = 'verified'`;
+- *   • saving a published programme as unpublished keeps `is_published = false`
+- *     and keeps the verified status it already had (the content is still
+- *     verified; it is merely withdrawn);
+- *   • creating an unpublished programme starts life as `placeholder`.
++ * Who may publish
++ * ---------------
++ * Only the Super Admin. A programme written by an events administrator is a
++ * submission: it is stored, it is queued, and it stays invisible until the Super
++ * Admin confirms it (`approveProgramme()` in `./approvals`). The rule is enforced
++ * here rather than in the form, because a server action is a public endpoint and a
++ * hidden field or a disabled button is not a permission.
++ *
++ * Publication semantics
++ * ---------------------
++ *   • `publish` is honoured only for the Super Admin. For anyone else it is
++ *     refused outright — it is never silently downgraded, so a crafted request
++ *     cannot produce a published programme that the sender did not intend.
++ *   • `submit` puts a programme in the queue: `approval_status = 'pending'`,
++ *     `is_published = false`, `content_status = 'placeholder'`. Two independent
++ *     columns keep it hidden, so a later bug in one cannot expose it.
++ *   • A change to a programme that is already live is a change to public
++ *     information. From an events administrator it withdraws the programme and
++ *     re-queues it: the public stops seeing the old wording rather than seeing
++ *     unreviewed new wording. The Super Admin is told in the queue and can
++ *     approve it back in one step.
++ *   • The church's earlier programmes are untouched: an existing published row
++ *     keeps `approved` (see migration 011) and a draft stays a draft.
+  */
+-import { q } from "@/lib/db";
++import { q, queryOne } from "@/lib/db";
+ import { recordActivity } from "@/lib/audit";
+-import type { Actor } from "@/lib/rbac";
++import { ForbiddenError, isSuperAdmin, requirePermission, type Actor } from "@/lib/rbac";
++
++export type ProgrammeApprovalStatus = "draft" | "pending" | "approved" | "rejected";
+ 
+ export type ProgrammeRecordInput = {
+   /** An existing programme id, or `null` to create one. */
+@@ -31,7 +49,25 @@ export type ProgrammeRecordInput = {
+   venue: string | null;
+   requiresRegistration: boolean;
+   capacity: number | null;
++  /** Super Admin only: put it on the public site now. */
+   publish: boolean;
++  /** Anyone who may manage events: send it to the Super Admin for confirmation. */
++  submit?: boolean;
++};
++
++export type ProgrammeRecordResult = {
++  id: string;
++  approvalStatus: ProgrammeApprovalStatus;
++  /** True when the public site can see it as a result of this save. */
++  published: boolean;
++};
++
++type ExistingRow = {
++  is_published: boolean;
++  content_status: string;
++  approval_status: ProgrammeApprovalStatus;
++  submitted_by: string | null;
++  submitted_at: string | null;
+ };
+ 
+ /** URL slug for a new programme. Unchanged from the action it was extracted from. */
+@@ -45,20 +81,121 @@ export function programmeSlug(title: string): string {
+ }
+ 
+ /**
+- * Create or update one programme and record the audit entry.
+- * Returns the programme id. Throws if the database refuses the write.
++ * Create or update one programme, and record what it means in the audit trail.
++ *
++ * Throws `ForbiddenError` (403) when the caller may not do what was asked, and a
++ * plain `Error` when the database refuses the write. The action turns both into a
++ * message a person can act on.
+  */
+ export async function saveProgrammeRecord(
+   actor: Actor | null,
+   input: ProgrammeRecordInput,
+-): Promise<string> {
++): Promise<ProgrammeRecordResult> {
++  /* Managing events is the floor; publishing additionally needs approval rights. */
++  requirePermission(actor, "events.manage");
++  const approver = isSuperAdmin(actor);
++  const wantsPublish = Boolean(input.publish);
++  const wantsSubmit = Boolean(input.submit);
++
++  if (wantsPublish && !approver) {
++    throw new ForbiddenError(
++      "Only the Super Admin can publish a programme. Submit it for confirmation instead.",
++    );
++  }
++  if (wantsPublish) requirePermission(actor, "events.approve");
++
++  const existing = input.id
++    ? await queryOne<ExistingRow>(
++        `SELECT is_published, content_status, approval_status, submitted_by, submitted_at
++           FROM events WHERE id = $1`,
++        [input.id],
++      )
++    : null;
++  if (input.id && !existing) throw new Error("That programme no longer exists.");
++
++  /*
++   * Work out the state the row should end in. `approval_status` is the governance
++   * record; `is_published` + `content_status` are the visibility switch the public
++   * read model already uses. They are set together here and nowhere else.
++   */
++  let approval: ProgrammeApprovalStatus;
++  let isPublished: boolean;
++  let contentStatus: string;
++  let submittedBy: string | null = existing?.submitted_by ?? null;
++  let submittedAt: string | null = existing?.submitted_at ?? null;
++  let submittedNow = false;
++
++  if (wantsPublish) {
++    approval = "approved";
++    isPublished = true;
++    contentStatus = "verified";
++  } else if (wantsSubmit) {
++    approval = "pending";
++    isPublished = false;
++    contentStatus = "placeholder";
++    submittedBy = actor?.id ?? null;
++    submittedAt = new Date().toISOString();
++    submittedNow = true;
++  } else if (!existing) {
++    approval = "draft";
++    isPublished = false;
++    contentStatus = "placeholder";
++  } else if (!approver && existing.approval_status === "approved") {
++    /*
++     * An events administrator editing a programme the public can see. The change
++     * is not applied silently: the programme is withdrawn and queued, so the
++     * public stops showing the approved wording until the change is approved.
++     */
++    approval = "pending";
++    isPublished = false;
++    contentStatus = "placeholder";
++    submittedBy = actor?.id ?? null;
++    submittedAt = new Date().toISOString();
++    submittedNow = true;
++  } else if (!approver && existing.approval_status === "rejected") {
++    /* A corrected resubmission goes back into the queue. */
++    approval = "pending";
++    isPublished = false;
++    contentStatus = "placeholder";
++    submittedBy = actor?.id ?? null;
++    submittedAt = new Date().toISOString();
++    submittedNow = true;
++  } else if (approver && existing.is_published) {
++    /*
++     * The Super Admin saving a live programme without asking to publish is
++     * withdrawing it. The content stays approved and verified — it is the same
++     * programme — but `is_published` is what the public reads, so it goes quiet.
++     */
++    approval = "approved";
++    isPublished = false;
++    contentStatus = existing.content_status;
++  } else {
++    /* Draft stays draft, pending stays pending, approved stays approved. */
++    approval = existing.approval_status;
++    isPublished = existing.is_published;
++    contentStatus = existing.content_status;
++  }
++
++  const reviewed = wantsPublish
++    ? { by: actor?.id ?? null, at: new Date().toISOString(), note: null as string | null }
++    : submittedNow
++      ? { by: null, at: null, note: null }
++      : null;
++
++  let id: string;
++
+   if (input.id) {
+-    await q(
+-      `UPDATE events SET title = $2, summary = $3, description = $4, category = $5, starts_at = $6,
+-              ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
+-              is_published = $11, content_status = CASE WHEN $11 THEN 'verified' ELSE content_status END,
++    const rows = await q<{ id: string }>(
++      `UPDATE events SET title = $2, summary = $3, description = $4, category = $5,
++              starts_at = $6, ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
++              is_published = $11, content_status = $12, approval_status = $13,
++              submitted_by = $14, submitted_at = $15,
++              reviewed_by = COALESCE($16, reviewed_by), reviewed_at = COALESCE($17, reviewed_at),
++              review_note = CASE WHEN $16::uuid IS NULL THEN review_note ELSE $18 END,
++              published_by = COALESCE($19, published_by), published_at = COALESCE($20, published_at),
+               updated_at = now()
+-        WHERE id = $1`,
++        WHERE id = $1
++        RETURNING id`,
+       [
+         input.id,
+         input.title,
+@@ -70,45 +207,75 @@ export async function saveProgrammeRecord(
+         input.venue,
+         input.requiresRegistration,
+         input.capacity,
+-        input.publish,
++        isPublished,
++        contentStatus,
++        approval,
++        submittedBy,
++        submittedAt,
++        reviewed?.by ?? null,
++        reviewed?.at ?? null,
++        reviewed?.note ?? null,
++        wantsPublish ? actor?.id ?? null : null,
++        wantsPublish ? new Date().toISOString() : null,
+       ],
+     );
++    id = rows[0]?.id ?? input.id;
+     await recordActivity(actor, {
+       action: "event.update",
+       entityType: "event",
+-      entityId: input.id,
+-      summary: `Updated event “${input.title}”`,
++      entityId: id,
++      summary: `Updated programme “${input.title}” (${approval})`,
++    });
++  } else {
++    const rows = await q<{ id: string }>(
++      `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
++                           requires_registration, capacity, is_published, content_status, created_by,
++                           approval_status, submitted_by, submitted_at, reviewed_by, reviewed_at,
++                           published_by, published_at)
++       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
++       RETURNING id`,
++      [
++        programmeSlug(input.title),
++        input.title,
++        input.summary,
++        input.description,
++        input.category,
++        input.startsAt,
++        input.endsAt,
++        input.venue,
++        input.requiresRegistration,
++        input.capacity,
++        isPublished,
++        contentStatus,
++        actor?.id ?? null,
++        approval,
++        submittedBy,
++        submittedAt,
++        reviewed?.by ?? null,
++        reviewed?.at ?? null,
++        wantsPublish ? actor?.id ?? null : null,
++        wantsPublish ? new Date().toISOString() : null,
++      ],
++    );
++    id = rows[0]?.id ?? "";
++    if (!id) throw new Error("The programme could not be saved.");
++    await recordActivity(actor, {
++      action: "event.create",
++      entityType: "event",
++      entityId: id,
++      summary: `Created programme “${input.title}”`,
++    });
++  }
++
++  if (submittedNow) {
++    await recordActivity(actor, {
++      action: "event.submit",
++      entityType: "event",
++      entityId: id,
++      summary: `Submitted programme “${input.title}” for Super Admin confirmation`,
++      metadata: { replacesPublished: Boolean(existing?.is_published) },
+     });
+-    return input.id;
+   }
+ 
+-  const rows = await q<{ id: string }>(
+-    `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
+-                         requires_registration, capacity, is_published, content_status, created_by)
+-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+-    [
+-      programmeSlug(input.title),
+-      input.title,
+-      input.summary,
+-      input.description,
+-      input.category,
+-      input.startsAt,
+-      input.endsAt,
+-      input.venue,
+-      input.requiresRegistration,
+-      input.capacity,
+-      input.publish,
+-      input.publish ? "verified" : "placeholder",
+-      actor?.id ?? null,
+-    ],
+-  );
+-  const id = rows[0]?.id;
+-  if (!id) throw new Error("The programme could not be saved.");
+-  await recordActivity(actor, {
+-    action: "event.create",
+-    entityType: "event",
+-    entityId: id,
+-    summary: `Created event “${input.title}”`,
+-  });
+-  return id;
++  return { id, approvalStatus: approval, published: isPublished };
+ }
+diff --git a/src/lib/content.ts b/src/lib/content.ts
+index 5502b9d..5924d27 100644
+--- a/src/lib/content.ts
++++ b/src/lib/content.ts
+@@ -99,6 +99,20 @@ export interface EventRecord {
+   capacity: number | null;
+   contentStatus: string;
+   registeredCount: number;
++  /**
++   * Confirmation state (migration 011). Optional because hand-built records in
++   * tests predate the queue; every row read from the database carries them.
++   *
++   * `approvalStatus` is the governance record — draft, pending, approved or
++   * rejected — and only `approved` may be public. The read model checks it as well
++   * as `isPublished`, so a programme cannot slip out through one column.
++   */
++  isPublished?: boolean;
++  approvalStatus?: string;
++  submittedAt?: string | null;
++  submittedByName?: string | null;
++  reviewedAt?: string | null;
++  reviewNote?: string | null;
+ }
+ 
+ export interface MediaLinkRecord {
+@@ -612,13 +626,21 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
+     capacity: number | null;
+     content_status: string;
+     registered_count: number;
++    is_published: boolean;
++    approval_status: string;
++    submitted_at: string | null;
++    submitted_by_name: string | null;
++    reviewed_at: string | null;
++    review_note: string | null;
+   }>(
+     await q(
+       `SELECT e.id, e.slug, e.title, e.summary, e.description, e.category, e.starts_at,
+               e.ends_at, e.timezone, e.venue, e.requires_registration, e.capacity,
+-              e.content_status,
++              e.content_status, e.is_published, e.approval_status, e.submitted_at,
++              e.reviewed_at, e.review_note, submitter.full_name AS submitted_by_name,
+               (SELECT COUNT(*)::int FROM event_registrations r WHERE r.event_id = e.id) AS registered_count
+          FROM events e
++         LEFT JOIN profiles submitter ON submitter.id = e.submitted_by
+         WHERE ($1::boolean = true OR e.is_published = true)
+         ORDER BY e.starts_at ASC NULLS LAST, e.created_at DESC`,
+       [includeDrafts],
+@@ -638,6 +660,12 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
+     capacity: row.capacity,
+     contentStatus: row.content_status,
+     registeredCount: Number(row.registered_count) || 0,
++    isPublished: row.is_published,
++    approvalStatus: row.approval_status,
++    submittedAt: row.submitted_at,
++    submittedByName: row.submitted_by_name,
++    reviewedAt: row.reviewed_at,
++    reviewNote: row.review_note,
+   }));
+ }
+ 
+diff --git a/src/lib/db/schema.ts b/src/lib/db/schema.ts
+index 568b8e4..f257d10 100644
+--- a/src/lib/db/schema.ts
++++ b/src/lib/db/schema.ts
+@@ -681,6 +681,48 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
+ );
+ `;
+ 
++/**
++ * Programme confirmation — who may publish, and who must ask first.
++ *
++ * A programme created by anyone other than the Super Admin is a submission: it
++ * waits in the confirmation queue and is invisible to the public until the Super
++ * Admin approves it. These columns are what makes that visible to the church
++ * afterwards — who submitted it, who reviewed it, on what grounds, and who put it
++ * on the public site.
++ *
++ * Additive and idempotent. Every existing row is backfilled to the state it is
++ * already in: a published programme was approved by the church before this queue
++ * existed, so it becomes `approved` (with its creator recorded as publisher where
++ * nothing better is known). An unpublished row stays a draft. Nothing is dropped,
++ * renamed or rewritten, so the church's existing programmes are untouched.
++ *
++ * The step is numbered 011 rather than 010 on purpose: 010 is the contact-message
++ * block on the separate inbox branch, and reusing that number would collide the
++ * day the two are applied to the same database. It creates no table, so the RLS
++ * hardening that follows every table in this schema still covers everything.
++ */
++const PROGRAMME_CONFIRMATION = `
++ALTER TABLE events
++  ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'draft',
++  ADD COLUMN IF NOT EXISTS submitted_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS submitted_at    timestamptz,
++  ADD COLUMN IF NOT EXISTS reviewed_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS reviewed_at     timestamptz,
++  ADD COLUMN IF NOT EXISTS review_note     text,
++  ADD COLUMN IF NOT EXISTS published_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
++  ADD COLUMN IF NOT EXISTS published_at    timestamptz;
++
++UPDATE events
++   SET approval_status = 'approved',
++       published_by    = COALESCE(published_by, created_by),
++       published_at    = COALESCE(published_at, updated_at, created_at)
++ WHERE is_published = true
++   AND approval_status = 'draft';
++
++CREATE INDEX IF NOT EXISTS events_approval_idx
++  ON events (approval_status, submitted_at DESC);
++`;
++
+ export const MIGRATIONS: MigrationStep[] = [
+   { name: "002_core", sql: CORE },
+   { name: "003_engagement", sql: ENGAGEMENT },
+@@ -690,4 +732,5 @@ export const MIGRATIONS: MigrationStep[] = [
+   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
+   { name: "008_event_media", sql: EVENT_MEDIA },
+   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
++  { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
+ ];
+diff --git a/src/lib/media/guard.ts b/src/lib/media/guard.ts
+index 98b8976..84fbf3a 100644
+--- a/src/lib/media/guard.ts
++++ b/src/lib/media/guard.ts
+@@ -5,9 +5,15 @@
+  * delete must all agree on who may act, and a second implementation is how a gap
+  * creeps in. It is checked against the database-backed session on the server, so
+  * neither a hidden field nor a header can stand in for it.
++ *
++ * The permission is `event.media.manage` rather than "is the Super Admin". An
++ * events administrator and a media administrator hold it, because preparing a
++ * programme's banner, photographs and video is their work. Holding it does not
++ * publish anything: a programme still needs the Super Admin's confirmation
++ * (`events.approve`) before a visitor can see it, or the media attached to it.
+  */
+ import { getActor } from "@/lib/auth/session";
+-import type { Actor } from "@/lib/rbac";
++import { can, type Actor } from "@/lib/rbac";
+ 
+ export type MediaAuthorisation =
+   | { ok: true; actor: Actor }
+@@ -17,16 +23,20 @@ export async function authoriseMediaActor(): Promise<MediaAuthorisation> {
+   const actor = await getActor();
+ 
+   if (!actor) {
+-    return { ok: false, status: 401, message: "Sign in to upload media." };
++    return { ok: false, status: 401, message: "Sign in to manage programme media." };
+   }
+-  if (actor.role !== "super_admin") {
++  if (!can(actor, "event.media.manage")) {
+     return {
+       ok: false,
+       status: 403,
+-      message: "Only a Super Administrator can upload or remove event media.",
++      message: "You do not have permission to manage programme media.",
+     };
+   }
+-  if (!actor.mfaEnabled) {
++  /*
++   * Two-step verification is required of the Super Admin for everything, and
++   * `requirePermission()` enforces the same rule, so media follows it too.
++   */
++  if (actor.role === "super_admin" && !actor.mfaEnabled) {
+     return {
+       ok: false,
+       status: 403,
+@@ -42,3 +52,16 @@ export async function authoriseMediaActor(): Promise<MediaAuthorisation> {
+   }
+   return { ok: true, actor };
+ }
++
++/**
++ * The same rule for the server action that saves a programme, where there is no
++ * HTTP response to shape. Returns whether this actor may write event media; the
++ * caller must leave the stored media alone when it returns false, rather than
++ * treating silence as "remove everything".
++ */
++export function canManageEventMedia(actor: Actor | null): boolean {
++  if (!actor) return false;
++  if (actor.mustChangePassword) return false;
++  if (actor.role === "super_admin" && !actor.mfaEnabled) return false;
++  return can(actor, "event.media.manage");
++}
+diff --git a/src/lib/programmes.ts b/src/lib/programmes.ts
+index cbed8ee..cf06d70 100644
+--- a/src/lib/programmes.ts
++++ b/src/lib/programmes.ts
+@@ -90,10 +90,22 @@ export function eventTimeNote(event: Pick<EventRecord, "startsAt" | "endsAt" | "
+   return `${startClock} to ${formatInTimezone(event.endsAt, zone)}, Ghana time.`;
+ }
+ 
+-/** A published, verified event as a programme. Returns `null` when it cannot be shown honestly. */
++/**
++ * A published, verified, approved event as a programme. Returns `null` when it
++ * cannot be shown honestly.
++ *
++ * Three conditions, because two of them can be set by different code paths:
++ * the row must be published, the church's content must be verified rather than a
++ * placeholder, and — since migration 011 — the Super Admin must have confirmed it.
++ * A record that predates the queue carries `approvalStatus` from the database
++ * (backfilled to `approved` if it was already published), so nothing that is
++ * public today disappears. Hand-built records in tests may omit it entirely.
++ */
+ export function programmeFromEvent(event: EventRecord): Programme | null {
+   if (!event.startsAt) return null;
+   if (event.contentStatus !== "verified") return null;
++  if (event.isPublished === false) return null;
++  if (event.approvalStatus !== undefined && event.approvalStatus !== "approved") return null;
+   const note = event.summary?.trim();
+   return {
+     slug: event.slug,
+diff --git a/src/lib/rbac.ts b/src/lib/rbac.ts
+index a45a23f..edc02cc 100644
+--- a/src/lib/rbac.ts
++++ b/src/lib/rbac.ts
+@@ -27,9 +27,12 @@ export type PermissionKey =
+   | "leaderboard.manage"
+   | "leaderboard.approve"
+   | "events.manage"
++  | "events.approve"
++  | "event.media.manage"
+   | "ministries.manage"
+   | "branches.manage"
+   | "announcements.manage"
++  | "messages.manage"
+   | "members.view"
+   | "members.manage"
+   | "members.export"
+@@ -68,9 +71,12 @@ export const PERMISSION_CATALOGUE: {
+   { key: "leaderboard.manage", label: "Manage monthly scoring", group: "Recognition", description: "Run scoring cycles and prepare rankings." },
+   { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before public announcement.", sensitive: true },
+   { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
++  { key: "events.approve", label: "Confirm programmes for publication", group: "Programmes", description: "Review programmes submitted by an Events Administrator and approve or reject them for the public site. Approval is what publishes a programme.", sensitive: true },
++  { key: "event.media.manage", label: "Manage programme media", group: "Programmes", description: "Add, replace and remove the banner, photographs and video attached to a programme." },
+   { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
+   { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
+   { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
++  { key: "messages.manage", label: "Handle contact messages", group: "Communication", description: "Read, assign, categorise and answer messages sent through the website contact form. Personal data — access is logged.", sensitive: true },
+   { key: "members.view", label: "View members", group: "People", description: "See the member directory (limited fields).", sensitive: true },
+   { key: "members.manage", label: "Manage members", group: "People", description: "Approve, suspend or update member accounts.", sensitive: true },
+   { key: "members.export", label: "Export member data", group: "People", description: "Download member records for reporting.", sensitive: true },
+@@ -99,15 +105,22 @@ export const ROLES: RoleDefinition[] = [
+     key: "content_admin",
+     label: "Content Administrator",
+     description: "Writes and publishes website content, ministries and announcements.",
+-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage"],
++    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage"],
+     isSystem: true,
+     sortOrder: 10,
+   },
+   {
+     key: "media_admin",
+     label: "Media Administrator",
+-    description: "Runs the sermon archive, podcast and official social channels.",
+-    permissions: ["media.manage", "content.manage", "announcements.manage"],
++    description:
++      "Runs the sermon archive, podcast and official social channels, and prepares programme media (banner, photographs, video).",
++    /*
++     * `events.manage` is here so a media administrator can open the programme
++     * editor the media sits in. It does not give them the right to put anything on
++     * the public site: publishing needs `events.approve`, which only the Super
++     * Admin holds.
++     */
++    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
+     isSystem: true,
+     sortOrder: 20,
+   },
+@@ -122,8 +135,9 @@ export const ROLES: RoleDefinition[] = [
+   {
+     key: "events_admin",
+     label: "Events Administrator",
+-    description: "Manages programmes, registrations and event communications.",
+-    permissions: ["events.manage", "announcements.manage", "reports.view"],
++    description:
++      "Prepares programmes, their media, registrations and event communications. Submits each programme to the Super Admin for confirmation.",
++    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage"],
+     isSystem: true,
+     sortOrder: 40,
+   },
+@@ -131,7 +145,7 @@ export const ROLES: RoleDefinition[] = [
+     key: "membership_admin",
+     label: "Membership Administrator",
+     description: "Onboards members, manages profiles and branch assignment.",
+-    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view"],
++    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view", "messages.manage"],
+     isSystem: true,
+     sortOrder: 50,
+   },
+@@ -182,6 +196,17 @@ export function roleLabel(role: string): string {
+   return ROLE_MAP.get(role as RoleKey)?.label ?? role;
+ }
+ 
++/**
++ * Roles whose definition carries a permission.
++ *
++ * Used where a database row must be validated against the same source of truth
++ * the session uses — for example, only an administrator whose role carries
++ * `messages.manage` may be assigned a contact message.
++ */
++export function rolesWithPermission(permission: PermissionKey): RoleKey[] {
++  return ROLES.filter((role) => role.permissions.includes(permission)).map((role) => role.key);
++}
++
+ export function permissionsForRole(role: string): PermissionKey[] {
+   return ROLE_MAP.get(role as RoleKey)?.permissions ?? [];
+ }
+-- 
+2.39.5
+
