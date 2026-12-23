@@ -1,0 +1,145 @@
+/**
+ * The backup runbook has two modes that must never touch each other:
+ *
+ *   synthetic  - scripts/backup-stage0-rehearsal.ps1, loopback only, no
+ *                credentials, no Supabase, ports 55432 (source) and 55433
+ *                (restore) on two separate clusters;
+ *   production - Stages 1-3 in docs/OPERATIONS.md, Supabase only, mandatory
+ *                verify-full TLS preflight on port 5432.
+ *
+ * These are structural assertions on the files the owner will actually run.
+ * They cannot prove PowerShell behaves, but they do prove that the rehearsal
+ * cannot reach production - even by accident - and that the production path
+ * cannot lose its TLS preflight.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const SCRIPT = readFileSync("scripts/backup-stage0-rehearsal.ps1", "utf8");
+const DOC = readFileSync("docs/OPERATIONS.md", "utf8");
+
+function section(start: string, end: string): string {
+  const from = DOC.indexOf(start);
+  const to = DOC.indexOf(end, from + 1);
+  assert.ok(from >= 0 && to > from, `section ${start} .. ${end} not found`);
+  return DOC.slice(from, to);
+}
+
+const STAGE0 = section("### Stage 0", "### The connection, and TLS");
+const PRODUCTION =
+  section("### The connection, and TLS", "### Failure handling");
+
+test("the rehearsal script cannot reach production or read a credential", () => {
+  const forbidden = [
+    "Assert-SupabaseTarget",
+    "PGPASSWORD",
+    "PGSSLMODE",
+    "PGSSLROOTCERT",
+    "verify-full",
+    "project-ref",
+    "ProjectRef",
+    "DATABASE_URL",
+    ".supabase.co",
+    "supabase.com",
+    "5432",
+    "6543",
+  ];
+  for (const needle of forbidden) {
+    /* Word boundaries matter: "55432" contains "5432" as a substring. */
+    assert.equal(
+      new RegExp(`(?<![0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![0-9])`, "i").test(SCRIPT),
+      false,
+      `the Stage 0 script must not mention ${needle}`,
+    );
+  }
+});
+
+test("the rehearsal uses loopback only, on two different ports", () => {
+  const addresses = SCRIPT.match(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g) ?? [];
+  assert.ok(addresses.length > 0, "the script must name its loopback address");
+  assert.deepEqual(
+    [...new Set(addresses)],
+    ["127.0.0.1"],
+    "the only network address in the rehearsal is 127.0.0.1",
+  );
+
+  assert.match(SCRIPT, /\$SourcePort\s*=\s*55432\b/, "the source cluster keeps port 55432");
+  assert.match(SCRIPT, /\$RestorePort\s*=\s*55433\b/, "the restore cluster has its own port 55433");
+
+  /* The ports are used through the variables only: a literal port in a command
+     would mean a second, undocumented cluster or a hard-coded restore target. */
+  assert.equal(/-p\s*55432/.test(SCRIPT), false, "no command may hard-code the source port");
+  assert.equal(/-p\s*55433/.test(SCRIPT), false, "no command may hard-code the restore port");
+  assert.match(SCRIPT, /'-p'\s*,\s*\$SourcePort|' -p ' \+ \$SourcePort/, "pg_dump/psql use the source port variable");
+  assert.match(SCRIPT, /-p ' \+ \$RestorePort/, "restore uses the restore port variable");
+
+  assert.match(SCRIPT, /'-A',\s*'trust'/, "the throwaway clusters use local trust auth");
+  assert.match(SCRIPT, /listen_addresses=/, "the clusters are bound to the loopback interface");
+});
+
+test("the rehearsal checks every native exit code and never uses a shell pipeline", () => {
+  assert.match(
+    SCRIPT,
+    /\$code = \$LASTEXITCODE\s*\r?\n\s*if \(\$code -ne 0\)/,
+    "Invoke-Native must read the exit code immediately after the call",
+  );
+  assert.equal(
+    SCRIPT.includes("cmd.exe"),
+    false,
+    "no shell pipeline: dump and restore are joined with .NET streams",
+  );
+  for (const marker of ["$LASTEXITCODE", "HasExited", "WaitForExit", "Kill()"]) {
+    assert.ok(SCRIPT.includes(marker), `the script must use ${marker} when cleaning up children`);
+  }
+  /* A failure path exists and is not swallowed. */
+  assert.match(SCRIPT, /STAGE 0 FAILED/, "a failure must be reported");
+  assert.match(SCRIPT, /STAGE 0 PASSED/, "success is only announced on the passing path");
+});
+
+test("the Stage 0 section of the runbook needs no production input", () => {
+  for (const needle of ["Assert-SupabaseTarget", "PGPASSWORD", "project-ref", "PGSSLROOTCERT"]) {
+    assert.equal(
+      STAGE0.includes(needle),
+      false,
+      `the Stage 0 instructions must not require ${needle}`,
+    );
+  }
+  assert.match(STAGE0, /backup-stage0-rehearsal\.ps1/, "Stage 0 is one script, not a procedure");
+  assert.match(STAGE0, /55432/, "the source port is stated");
+  assert.match(STAGE0, /55433/, "the restore port is stated");
+  assert.equal(
+    /instead of the production connection/i.test(STAGE0),
+    false,
+    "Stage 0 must not ask the owner to adapt the production commands",
+  );
+});
+
+test("the production path still demands verified TLS on 5432", () => {
+  assert.match(PRODUCTION, /verify-full/, "verify-full must remain mandatory");
+  assert.match(PRODUCTION, /PGSSLROOTCERT/, "the root certificate must be supplied");
+  assert.match(PRODUCTION, /Assert-SupabaseTarget/, "the identity preflight must be called");
+  assert.match(PRODUCTION, /5432/, "the session port must be 5432");
+  assert.equal(/-p\s*6543/.test(DOC), false, "no command may target the transaction pooler");
+  assert.equal(/postgres(ql)?:\/\/[^\s`]*6543/.test(DOC), false, "no connection string may target port 6543");
+  for (const line of DOC.split("\n")) {
+    if (!line.includes(":6543")) continue;
+    assert.ok(
+      line.includes("Transaction pooler"),
+      `a connection string targets port 6543: ${line.trim()}`,
+    );
+  }
+});
+
+test("production stages never point at the rehearsal clusters", () => {
+  assert.equal(
+    PRODUCTION.includes("55433"),
+    false,
+    "the production drill must not use the rehearsal restore port",
+  );
+  assert.equal(
+    PRODUCTION.includes("127.0.0.1:55432") && PRODUCTION.includes("rehearsal"),
+    false,
+    "the production stages must not target the synthetic source database",
+  );
+});

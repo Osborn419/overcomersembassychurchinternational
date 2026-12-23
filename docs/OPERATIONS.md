@@ -141,40 +141,70 @@ ship with the server, not with the command-line client package). Nothing is regi
 service: the drill starts a cluster by hand, on port 55432, bound to `127.0.0.1`, and deletes it
 afterwards.
 
-### Stage 0 — rehearse on synthetic data before touching production
+### Two modes, and they never mix
 
-Do this once, and again after any change to these commands. It exercises the identical code path
-against a database that contains nothing real.
+| Mode | Where | Touches | Requires |
+| --- | --- | --- | --- |
+| **synthetic** — Stage 0, this section | `scripts/backup-stage0-rehearsal.ps1` | two throwaway clusters on `127.0.0.1`, ports 55432 and 55433 | PostgreSQL 17 server + 7-Zip. Nothing else |
+| **production** — Stages 1 to 3, below | the commands in this document | Supabase | the CA certificate, the project ref, the production password, and a passing `verify-full` preflight |
 
-```powershell
-$ErrorActionPreference = 'Stop'
-$PgBin = 'C:\Program Files\PostgreSQL\17\bin'
-$Drill = 'C:\oeci-rehearsal'
+There is no shared switch and no fall-through between them. The rehearsal script has no
+production parameter, never reads a connection string, and refuses to run if its ports are taken.
+The production commands never point at `127.0.0.1:55432` or `:55433` and never run without the
+preflight in *The connection, and TLS that is never optional*. A test asserts both properties.
 
-New-Item -ItemType Directory -Force $Drill | Out-Null
-& "$PgBin\initdb.exe" -D "$Drill\data" -U postgres -A trust -E UTF8 --locale=C
-& "$PgBin\pg_ctl.exe" -D "$Drill\data" -o '"-p 55432 -c listen_addresses=127.0.0.1"' -l "$Drill\pg.log" -w start
-& "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 rehearsal
+### Stage 0 — rehearse the whole chain on synthetic data (mandatory first)
 
-& "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d rehearsal -v ON_ERROR_STOP=1 -f .\scripts\sql\backup-rehearsal-fixture.sql
-```
-
-`scripts/sql/backup-rehearsal-fixture.sql` creates four synthetic tables shaped like the real ones
-(`contact_messages`, `contact_message_notes`, `prayer_requests`, `profiles`), enables RLS on two of
-them, revokes `anon`, and inserts rows including a 20,000-character message and non-ASCII text.
-Expected output ends with `INSERT 0 3`.
-
-Then run Stage 1 and Stage 3 exactly as written below, with `-d rehearsal -h 127.0.0.1 -p 55432 -U
-postgres` instead of the production connection and a rehearsal passphrase, and expect the row counts
-of `rehearsal` and the restored database to be identical. Only when that passes three times in a row
-should the production run be attempted.
-
-Finally delete the rehearsal:
+One command. No substitutions, no production values, no editing:
 
 ```powershell
-& "$PgBin\pg_ctl.exe" -D "$Drill\data" -m fast -w stop
-Remove-Item -Recurse -Force $Drill
+cd C:\path\to\the\repository
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\backup-stage0-rehearsal.ps1
 ```
+
+It runs the complete chain, end to end:
+
+1. refuses to start if a PostgreSQL program, 7-Zip or the fixture is missing, or if port 55432 or
+   55433 is already in use;
+2. creates a **source** cluster on `127.0.0.1:55432`, database `rehearsal`, and loads
+   `scripts/sql/backup-rehearsal-fixture.sql` (four synthetic tables shaped like the real ones, RLS
+   on two, `anon` revoked, a 20,000-character message and non-ASCII text);
+3. creates a **separate restore** cluster on `127.0.0.1:55433`, database `drill`, creates the three
+   Supabase role names and drops the template's `public` schema;
+4. runs `pg_dump --schema=public` against the source and forwards its bytes into `7z.exe`
+   (`-t7z -mhe=on`, AES-256 with encrypted headers) through .NET streams — no plaintext dump, ever;
+5. verifies the archive: SHA-256 recomputed, a deliberately wrong passphrase **must** fail, the real
+   passphrase must list `oeci.dump`, and `7z t` must pass;
+6. restores by forwarding `7z x -so` into `pg_restore --exit-on-error` on the 55433 cluster;
+7. compares the **table-name sets** and then the **exact `count(*)` for every table** between the two
+   local databases, and spot-checks that the 20,000-character message is still 20,000 characters
+   with an identical `md5`, the non-ASCII message is byte-identical, RLS is still enabled on
+   `contact_messages` and `prayer_requests`, and `anon` still cannot read `contact_messages`;
+8. cleans up in `finally`: both clusters stopped, the work directory removed, the rehearsal archive
+   deleted (keep either with `-KeepWork` / `-KeepArchive` when investigating).
+
+Every native call — `initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, `7z`, `pg_restore` — is
+followed immediately by an exit-code check; `$ErrorActionPreference = 'Stop'` alone does not catch
+native exit codes in Windows PowerShell 5.1, so the script never relies on it.
+
+Expected output ends with:
+
+```
+  contact_message_notes|2
+  contact_messages|3
+  prayer_requests|3
+  profiles|2
+
+STAGE 0 PASSED: local dump, encryption, restore and exact comparison all succeeded.
+```
+
+Exit code `0` means the chain works on this machine. Any other outcome prints
+`STAGE 0 FAILED: …` and exits `1`; **do not attempt a production backup until this passes.**
+
+What Stage 0 deliberately does not do: it does not contact Supabase, does not use the CA
+certificate, the project ref or any production credential, does not exercise `verify-full` TLS or
+the session pooler, and does not prove 7-Zip behaviour against the real archive size. Those are only
+proven by the first **production** run in Stage 1 followed by its Stage 3 drill.
 
 ### The connection, and TLS that is never optional
 
@@ -540,13 +570,49 @@ $$;
 DROP SCHEMA public CASCADE;
 '@
 
-  # Decrypt straight into pg_restore. cmd.exe is used only because it forwards
-  # binary bytes between two native programs; PowerShell 5.1 would not.
-  $pipeline = '"{0}" x -so -y -p"{1}" "{2}" | "{3}" -h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error' -f `
-    $SevenZip, $arcPass, $archive, (Join-Path $PgBin 'pg_restore.exe')
-  & cmd.exe /c $pipeline
-  if ($LASTEXITCODE -ne 0) { throw "pg_restore failed (exit $LASTEXITCODE). The archive is not restorable." }
-  Remove-Variable arcPass -ErrorAction SilentlyContinue
+  # Decrypt straight into pg_restore, again through .NET streams: no shell
+  # pipeline, no plaintext on disk, and both exit codes readable on their own.
+  $pUnzip = New-Object System.Diagnostics.Process
+  $pUnzip.StartInfo.FileName               = $SevenZip
+  $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -p"' + $arcPass + '" "' + $archive + '"'
+  $pUnzip.StartInfo.UseShellExecute        = $false
+  $pUnzip.StartInfo.RedirectStandardOutput = $true
+  $pUnzip.StartInfo.CreateNoWindow         = $true
+
+  $pRestore = New-Object System.Diagnostics.Process
+  $pRestore.StartInfo.FileName              = Join-Path $PgBin 'pg_restore.exe'
+  $pRestore.StartInfo.Arguments             = '-h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error'
+  $pRestore.StartInfo.UseShellExecute       = $false
+  $pRestore.StartInfo.RedirectStandardInput = $true
+  $pRestore.StartInfo.CreateNoWindow        = $true
+
+  $restoreStreamOk = $false
+  try {
+    $null = $pUnzip.Start()
+    $null = $pRestore.Start()
+    $pUnzip.StandardOutput.BaseStream.CopyTo($pRestore.StandardInput.BaseStream, 81920)
+    $restoreStreamOk = $true
+  }
+  finally {
+    if ($pRestore -and $pRestore.StartInfo.RedirectStandardInput) {
+      try { $pRestore.StandardInput.BaseStream.Close() } catch { }
+    }
+    foreach ($proc in @($pUnzip, $pRestore)) {
+      if (-not $proc) { continue }
+      try {
+        if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
+        $null = $proc.WaitForExit(10000)
+      }
+      catch { }
+    }
+    Remove-Variable arcPass -ErrorAction SilentlyContinue
+  }
+
+  $unzipExit   = if ($pUnzip   -and $pUnzip.HasExited)   { $pUnzip.ExitCode }   else { -1 }
+  $restoreExit = if ($pRestore -and $pRestore.HasExited) { $pRestore.ExitCode } else { -1 }
+  if (-not $restoreStreamOk -or $unzipExit -ne 0 -or $restoreExit -ne 0) {
+    throw "pg_restore failed (7-Zip $unzipExit, pg_restore $restoreExit). The archive is not restorable."
+  }
 
   # Exact row counts for EVERY table in public, on both sides.
   $gen = @'
@@ -719,8 +785,9 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   it on the owner's own workstation, never in a shared session; use a long random passphrase kept in
   the password manager; the window is the length of the compression run. Do not "fix" this by
   writing the passphrase into a script file.
-* **`cmd.exe` swallows the archive tool's exit code** in the Stage 3 pipeline; the drill checks
-  `pg_restore`'s, which is the one that matters there, and a corrupt archive makes it fail.
+* **Shell pipelines are not used anywhere.** Dump, encrypt, decrypt and restore are pairs of native
+  processes joined by .NET streams, so PowerShell 5.1 cannot corrupt the binary data and both exit
+  codes are checked individually. There is no `cmd.exe` step left to swallow one.
 * **TLS is pinned to a downloaded root CA.** If Supabase rotates its CA, `verify-full` will start
   failing loudly — which is the intended behaviour — and the file must be replaced from the
   dashboard. There is no automatic fallback, no `sslmode=require`, and no plaintext path anywhere in
@@ -757,13 +824,18 @@ in place of 7-Zip:
 * the preflight probe's SQL (identity, `pg_stat_ssl`, `to_regclass('public.schema_migrations')`) was
   executed and returns one row of five fields;
 * the per-table count generator (`string_agg(format('…%I…'))`) produced and ran the exact-count
-  query on both databases.
+  query on both databases;
+* the **whole Stage 0 sequence**, in the order the script runs it, against two separate clusters:
+  source on `127.0.0.1:55432`, restore on `127.0.0.1:55433`. Counts were identical, the
+  20,000-character row and the non-ASCII row matched by `md5`, RLS survived, `anon` was still denied
+  `SELECT` on `contact_messages`, and a wrong passphrase still failed.
 
 Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself, and any
 connection to Supabase (so `verify-full`, `PGSSLROOTCERT` and the pooler profile are unproven here).
-Stage 0 exists so the owner verifies those on the real machine, with synthetic data, before the
-first production run. **The first production backup must not run until Stage 0 and a complete
-isolated restore drill have both passed.**
+The Stage 0 script has been parsed (not run) by the repository's Windows PowerShell 5.1 CI job.
+**The owner must run Stage 0 on the target machine, and the result must be `STAGE 0 PASSED`, before
+the first production backup.** Until then, Windows 11, the owner's own 7-Zip build and the real
+Supabase connection remain unverified.
 
 ## Migrations — explicit, never automatic
 
