@@ -207,8 +207,9 @@ the tables exist, then every migration — and proves:
 1. Owner review and approval of PR #22 (code + this document).
 2. Re-run: `npm test`, `npx tsc --noEmit`, `npm run build`, and the Windows
    PowerShell 5.1 workflow — all green.
-3. Take the managed Supabase backup and run the local restore drill (the
-   runbook's Stage 1–2, unchanged).
+3. Take the manual encrypted export and complete the restore drill. There is no managed
+   Supabase backup to fall back on — the Free plan has none — so the procedure in
+   `docs/OPERATIONS.md` § Backups (Windows 11, PowerShell 5.1, 7-Zip) is the only copy.
 4. Apply `010_message_delivery` with `scripts/migrate-supabase.ps1`, then run the
    Stage 6a status check and the Stage 6b verification.
 5. **New post-migration check**, read-only, immediately after 010:

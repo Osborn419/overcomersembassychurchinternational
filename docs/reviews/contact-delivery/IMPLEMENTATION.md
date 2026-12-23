@@ -112,7 +112,8 @@ zero page errors**.
   bits). The 80-bit figure above describes references written by the *application* from
   `crypto.getRandomValues()`; it does not describe backfilled rows. The backfill is kept because it
   is deterministic, needs no extension, and 74 bits is ample for the pre-Phase-1b rows (the
-  collision bound is n² / 2^75, about 1 in 3.8 × 10¹⁵ at 10,000 rows), with the unique index and
+  collision bound is n² / 2^75 — 10,000² / 2⁷⁵ ≈ 2.65 × 10⁻¹⁵ at 10,000 rows, about 1 in
+  3.78 × 10¹⁴), with the unique index and
   the writer's retry as the operative guarantee.
 * New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` and
   `contact_message_write_failures` (+ indexes).

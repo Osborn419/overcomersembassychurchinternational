@@ -102,18 +102,323 @@ stated on the enrolment page itself rather than hidden.
 ## Backups
 
 **The church project runs on Supabase Free. That plan has no automated database backups and no
-point-in-time recovery.** Nothing in these documents may assume otherwise: there is no daily
-snapshot to fall back on and no "restore to yesterday" button. The manual procedure below *is* the
-backup.
+point-in-time recovery.** There is no daily snapshot to fall back on and no "restore to yesterday"
+button. The procedure below *is* the backup.
+
+It is written for the machine that actually holds the credentials: **Windows 11, Windows PowerShell
+5.1**, PostgreSQL 17 client utilities (17.12 verified on the owner's machine) and **7-Zip 26.06**.
+No GPG and no Docker are required, or used.
 
 Run it before every migration that touches production (010 included), weekly while the contact inbox
 is receiving messages, and before any deliberate irreversible change.
 
-Never describe the result as a full-project backup. It exports the **application schema only**.
+**Never call the result a full-project backup.** It exports schema `public` only; § *What is not
+exported* lists exactly what is missing.
+
+### The three stages, and the rule that governs them
+
+1. **Dump and encrypt in one pass.** `pg_dump` writes its custom-format archive to a pipe; 7-Zip
+   reads that pipe and writes an AES-256 archive with encrypted headers. **No unencrypted dump file
+   is ever created**, not even for a second, and the archive is never written unencrypted.
+2. **Verify the archive before it counts as a backup.** SHA-256 of the ciphertext, a wrong-password
+   test, and a real listing with the real passphrase.
+3. **Restore it into an isolated scratch cluster and compare exact row counts.** A backup that has
+   not been restored is a file, not a backup.
+
+### Prerequisites, once
+
+| Item | Where | Check |
+| --- | --- | --- |
+| `pg_dump.exe`, `pg_restore.exe`, `psql.exe`, `initdb.exe`, `pg_ctl.exe`, `createdb.exe` | `C:\Program Files\PostgreSQL\17\bin` | `& "$PgBin\pg_dump.exe" --version` → `pg_dump (PostgreSQL) 17.12` |
+| 7-Zip | `C:\Program Files\7-Zip\7z.exe` | `& $SevenZip i` shows `7z` with `AES` |
+| PostgreSQL 17 **server** binaries for the drill | the same EDB installer, or the "PostgreSQL Server" component | `initdb.exe` exists next to `pg_dump.exe` |
+| Backup directory | `D:\oeci-backups` (not the system drive) | free space ≥ 3 × the database size |
+
+The drill needs a throwaway PostgreSQL **server**, and Docker is not available. If the machine
+only has the client tools, install the PostgreSQL 17 server component once (`initdb` and `pg_ctl`
+ship with the server, not with the command-line client package). Nothing is registered as a Windows
+service: the drill starts a cluster by hand, on port 55432, bound to `127.0.0.1`, and deletes it
+afterwards.
+
+### Stage 0 — rehearse on synthetic data before touching production
+
+Do this once, and again after any change to these commands. It exercises the identical code path
+against a database that contains nothing real.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin = 'C:\Program Files\PostgreSQL\17\bin'
+$Drill = 'C:\oeci-rehearsal'
+
+New-Item -ItemType Directory -Force $Drill | Out-Null
+& "$PgBin\initdb.exe" -D "$Drill\data" -U postgres -A trust -E UTF8 --locale=C
+& "$PgBin\pg_ctl.exe" -D "$Drill\data" -o '"-p 55432 -c listen_addresses=127.0.0.1"' -l "$Drill\pg.log" -w start
+& "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 rehearsal
+
+& "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d rehearsal -v ON_ERROR_STOP=1 -f .\scripts\sql\backup-rehearsal-fixture.sql
+```
+
+`scripts/sql/backup-rehearsal-fixture.sql` creates four synthetic tables shaped like the real ones
+(`contact_messages`, `contact_message_notes`, `prayer_requests`, `profiles`), enables RLS on two of
+them, revokes `anon`, and inserts rows including a 20,000-character message and non-ASCII text.
+Expected output ends with `INSERT 0 3`.
+
+Then run Stage 1 and Stage 3 exactly as written below, with `-d rehearsal -h 127.0.0.1 -p 55432 -U
+postgres` instead of the production connection and a rehearsal passphrase, and expect the row counts
+of `rehearsal` and the restored database to be identical. Only when that passes three times in a row
+should the production run be attempted.
+
+Finally delete the rehearsal:
+
+```powershell
+& "$PgBin\pg_ctl.exe" -D "$Drill\data" -m fast -w stop
+Remove-Item -Recurse -Force $Drill
+```
+
+### Stage 1 — dump and encrypt in a single pass
+
+Run this in **Windows PowerShell 5.1** on the owner's machine. It starts `pg_dump.exe` and `7z.exe`
+as two native processes and forwards the bytes between them through .NET streams
+(`StandardOutput.BaseStream` → `StandardInput.BaseStream`). The PowerShell pipeline is **not** used
+for the data, because PowerShell 5.1 would decode the binary archive as text and corrupt it. Both
+exit codes are readable, which a `cmd` pipeline cannot give you.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin    = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
+$OutDir   = 'D:\oeci-backups'
+
+# Direct connection, port 5432 — NOT the transaction pooler on 6543, which cannot
+# hold the snapshot pg_dump needs. Take the host and user from
+# Project Settings -> Database (or from scripts/migrate-supabase.ps1, which asks
+# for the same values).
+$DbHost = '<db-project-ref>.supabase.co'
+$DbPort = 5432
+$DbUser = 'postgres'
+$DbName = 'postgres'
+
+$stamp   = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$archive = Join-Path $OutDir "oeci-public-$stamp.7z"
+
+# Passphrases are read without echo and never appear on any command line except
+# 7-Zip's own -p switch (see "Residual risks").
+$dbSecure  = Read-Host 'Production database password' -AsSecureString
+$arcSecure = Read-Host 'Archive passphrase (25+ characters, store it in the password manager)' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($dbSecure)
+try   { $dbPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
+try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+
+if ($arcPass -match '["%]') { throw 'The passphrase must not contain " or % (they break 7-Zip and cmd quoting).' }
+
+$dumpArgs = @(
+  '-Fc', '-Z0', '--no-owner', '--schema=public',
+  '-h', $DbHost, '-p', $DbPort, '-U', $DbUser, '-d', $DbName
+) -join ' '
+
+$pDump = New-Object System.Diagnostics.Process
+$pDump.StartInfo.FileName               = Join-Path $PgBin 'pg_dump.exe'
+$pDump.StartInfo.Arguments              = $dumpArgs
+$pDump.StartInfo.UseShellExecute        = $false
+$pDump.StartInfo.RedirectStandardOutput = $true
+$pDump.StartInfo.CreateNoWindow         = $true
+$pDump.StartInfo.EnvironmentVariables['PGPASSWORD'] = $dbPass   # not on the command line
+$null = $pDump.Start()
+
+$pZip = New-Object System.Diagnostics.Process
+$pZip.StartInfo.FileName              = $SevenZip
+$pZip.StartInfo.Arguments             = "a -t7z -mhe=on -mx=9 -bd -y -p`"$arcPass`" -si`"oeci.dump`" `"$archive`""
+$pZip.StartInfo.UseShellExecute       = $false
+$pZip.StartInfo.RedirectStandardInput = $true
+$pZip.StartInfo.CreateNoWindow        = $true
+$null = $pZip.Start()
+
+try {
+  $pDump.StandardOutput.BaseStream.CopyTo($pZip.StandardInput.BaseStream, 81920)
+} finally {
+  $pZip.StandardInput.BaseStream.Close()   # EOF lets 7-Zip finalise the archive
+}
+
+$pDump.WaitForExit()
+$pZip.WaitForExit()
+$dumpExit = $pDump.ExitCode
+$zipExit  = $pZip.ExitCode
+
+$env:PGPASSWORD = $null
+Remove-Variable dbPass, arcPass
+
+if ($dumpExit -ne 0) { throw "pg_dump failed (exit $dumpExit). Delete $archive and stop." }
+if ($zipExit  -ne 0) { throw "7-Zip failed (exit $zipExit). Delete $archive and stop." }
+
+Get-FileHash -Algorithm SHA256 -Path $archive |
+  ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($archive))" } |
+  Set-Content -Encoding ASCII "$archive.sha256"
+
+Get-Item $archive, "$archive.sha256" | Select-Object Name, Length, LastWriteTime
+```
+
+Expected: both exit codes `0`, an archive of roughly the database size or smaller, and a `.sha256`
+file beside it. `-mhe=on` encrypts the archive headers, so the member name `oeci.dump` is not
+readable in the file; `-p` sets the passphrase; 7-Zip's 7z format encrypts with **AES-256**.
+
+### Stage 2 — verify the archive
+
+```powershell
+$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
+$archive  = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
+$arcPass  = Read-Host 'Archive passphrase' -AsSecureString  # or paste for this step
+
+# 2a. the file is the one that was written
+$expected = (Get-Content "$archive.sha256" -Raw).Split(' ')[0]
+$actual   = (Get-FileHash -Algorithm SHA256 $archive).Hash
+if ($actual -ne $expected) { throw 'SHA-256 mismatch: the file changed. Do not keep it, do not delete the old backup.' }
+
+# 2b. it is really encrypted: a wrong passphrase must fail
+& $SevenZip t -bd "-pTHIS-IS-NOT-THE-PASSPHRASE" $archive 2>&1 | Out-Null
+if ($LASTEXITCODE -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+```
+
+`7z t` with the wrong passphrase exits `2` with `Can not open encrypted archive. Wrong password?`.
+That failure is the proof of encryption. Now the real test:
+
+```powershell
+# 2c. with the real passphrase it must verify and list exactly one member
+& $SevenZip t -bd "-p$arcPass" $archive
+if ($LASTEXITCODE -ne 0) { throw '7-Zip integrity test failed (exit ' + $LASTEXITCODE + ').' }
+& $SevenZip l -bd "-p$arcPass" $archive | Select-String 'oeci\.dump'
+```
+
+Expected: `Everything is Ok`, `Files: 1`, and one line naming `oeci.dump`. Anything else — a CRC
+error, `Unexpected end of archive`, no member — means the archive is not a backup.
+
+### Stage 3 — isolated restore drill, no Docker
+
+The drill restores into its own throwaway cluster on port 55432. It never touches production and it
+does not need Docker or WSL.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin    = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
+$Drill    = 'C:\oeci-drill'
+$archive  = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
+$arcPass  = '<the passphrase>'
+
+if (Get-NetTCPConnection -LocalPort 55432 -ErrorAction SilentlyContinue) {
+  throw 'Port 55432 is already in use. Stop that server first: this drill must use its own cluster.'
+}
+
+New-Item -ItemType Directory -Force $Drill | Out-Null
+& "$PgBin\initdb.exe" -D "$Drill\data" -U postgres -A trust -E UTF8 --locale=C
+& "$PgBin\pg_ctl.exe" -D "$Drill\data" -o '"-p 55432 -c listen_addresses=127.0.0.1"' -l "$Drill\pg.log" -w start
+
+try {
+  & "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 drill
+
+  # The dump carries GRANT/REVOKE statements for the Supabase roles, and its own
+  # CREATE SCHEMA public. Create the roles, and drop the template's public schema
+  # so the restore starts from an empty one.
+  & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -v ON_ERROR_STOP=1 -c @'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''anon'') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''authenticated'') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''service_role'') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END
+$$;
+DROP SCHEMA public CASCADE;
+'@
+
+  # Decrypt straight into pg_restore. cmd.exe is used only because it forwards
+  # binary bytes between two native programs; PowerShell 5.1 would not.
+  $pipeline = '"{0}" x -so -y -p"{1}" "{2}" | "{3}" -h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error' -f `
+    $SevenZip, $arcPass, $archive, (Join-Path $PgBin 'pg_restore.exe')
+  & cmd.exe /c $pipeline
+  if ($LASTEXITCODE -ne 0) { throw "pg_restore failed (exit $LASTEXITCODE). The archive is not restorable." }
+
+  # Exact row counts for EVERY table in public, on both sides.
+  $gen = @'
+SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS rows FROM public.%I',
+                         c.relname, c.relname), ' UNION ALL ' ORDER BY c.relname) || ' ORDER BY 1'
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind = 'r'
+'@
+
+  $countSql = & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -At -c $gen
+  & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -At -F '|' -c $countSql |
+    Set-Content -Encoding ASCII "$Drill\restored-counts.txt"
+
+  $prodSecure = Read-Host 'Production database password' -AsSecureString
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($prodSecure)
+  try {
+    $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    $prodCountSql = & "$PgBin\psql.exe" -h $DbHost -p 5432 -U postgres -d postgres -At -c $gen
+    & "$PgBin\psql.exe" -h $DbHost -p 5432 -U postgres -d postgres -At -F '|' -c $prodCountSql |
+      Set-Content -Encoding ASCII "$Drill\production-counts.txt"
+  } finally {
+    $env:PGPASSWORD = $null
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  }
+
+  $diff = Compare-Object (Get-Content "$Drill\production-counts.txt") (Get-Content "$Drill\restored-counts.txt")
+  if ($diff) {
+    $diff | Format-Table | Out-String | Write-Host
+    throw 'Row counts differ: the restore is incomplete. Keep both files and investigate.'
+  }
+
+  Get-Content "$Drill\restored-counts.txt"
+  Write-Host 'RESTORE VERIFIED: every table in public has identical exact row counts.'
+}
+finally {
+  & "$PgBin\pg_ctl.exe" -D "$Drill\data" -m fast -w stop
+}
+```
+
+`count(*)` per table, never `pg_stat_user_tables.n_live_tup` — that is an estimate, and an estimate
+cannot prove a restore.
+
+Expected output ends with something like:
+
+```
+contact_message_notes|2
+contact_messages|3
+contact_message_events|0
+message_outbox|0
+prayer_requests|3
+profiles|2
+...
+RESTORE VERIFIED: every table in public has identical exact row counts.
+```
+
+Cleanup, after recording the result in the operations log:
+
+```powershell
+Remove-Item -Recurse -Force C:\oeci-drill
+```
+
+The restored copy is deleted, the archive stays, and no decrypted file was ever written to disk.
+
+### Failure handling
+
+| Symptom | Meaning | Action |
+| --- | --- | --- |
+| `pg_dump failed (exit N)` | connection, credentials, or a mid-dump error | delete the partial `.7z`, fix the cause, rerun. Never keep a partial archive |
+| `7-Zip failed (exit N)` | encryption or disk error | delete the partial `.7z`; check free space and the passphrase quoting rule |
+| `7z t` with a wrong passphrase **succeeds** | the archive is not encrypted | stop immediately: the passphrase was not applied, and any copy of the file is exposed. Delete it |
+| `Everything is Ok` never appears | CRC error or truncated archive | the backup is unusable and the source must be re-dumped now |
+| SHA-256 mismatch | the file changed after it was written | do not delete older backups; re-dump and investigate the storage |
+| `pg_restore` exit ≠ 0 | archive not restorable | the backup does not exist for recovery purposes; keep the file for diagnosis, re-dump |
+| `schema "public" already exists` | the drill target was not emptied | re-run the `DROP SCHEMA public CASCADE` step |
+| row counts differ | partial restore or an in-flight write | keep both count files, do not delete anything, investigate before trusting the backup |
+| `initdb`/`pg_ctl` missing | client tools only | install the PostgreSQL 17 server component; this is the only extra dependency in this procedure |
 
 ### What is exported
 
-One `pg_dump` of the database, restricted to schema `public`:
+One `pg_dump --format=custom --schema=public` of the production database, encrypted in the same
+pipeline:
 
 | Included | Detail |
 | --- | --- |
@@ -121,7 +426,8 @@ One `pg_dump` of the database, restricted to schema `public`:
 | Sequences | current values, so new ids do not collide after a restore |
 | Indexes, constraints, triggers | those defined in `public` |
 | Functions | any function defined in `public` |
-| Ownership and ACLs | deliberately **not** included (`--no-owner --no-privileges`); the restore target assigns them |
+| RLS state and table grants | `ENABLE ROW LEVEL SECURITY` is part of the table DDL; non-default grants are emitted as `GRANT`/`REVOKE` |
+| Ownership | **not** included (`--no-owner`); the restore target assigns it |
 
 ### What is not exported
 
@@ -129,85 +435,63 @@ One `pg_dump` of the database, restricted to schema `public`:
 | --- | --- |
 | Supabase-managed schemas: `auth`, `storage`, `realtime`, `graphql`, `graphql_public`, `extensions`, `vault`, `supabase_functions`, `supabase_migrations`, `net`, `cron` | the application does not use Supabase Auth — sessions are its own `sessions` table — so `auth` holds nothing the application reads. If that ever changes, this list changes with it |
 | Storage bucket objects | `media_assets` and `media_links` store paths and URLs, not bytes. A restored database will point at files that were never exported. Download the bucket separately if uploaded media must survive |
-| Project configuration | API keys, Auth providers, Edge functions, custom domains, pooler settings, database roles and role memberships |
+| Project configuration | API keys, Auth providers, Edge functions, custom domains, pooler settings, database roles and role memberships — the drill creates `anon`, `authenticated` and `service_role` by hand for this reason |
 | The extensions themselves | `gen_random_uuid()` comes from core/`pgcrypto`; the extension must exist on the restore target before the dump is replayed |
 | Everything outside the database | Vercel project settings and environment variables, DNS, the email provider |
 
-### Encryption, with no plaintext dump on disk
+### After a real restore: re-check the locks
 
-`pg_dump` writes to a pipe and `gpg` writes only ciphertext, so no `.dump` file ever exists:
-
-```bash
-# 1. passphrase, read without echo. It is never an argument and never reaches the
-#    shell history. Keep it in the church's password manager: if it is lost the
-#    backup is unrecoverable, by design.
-read -rs BACKUP_PASSPHRASE
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-OUT="oeci-public-$STAMP.dump.gpg"
-
-# 2. dump | encrypt, one pipe
-pg_dump --format=custom --no-owner --no-privileges \
-        --schema=public --dbname="$DATABASE_URL" |
-  gpg --batch --yes --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 \
-      --passphrase-fd 3 --output "$OUT" 3< <(printf %s "$BACKUP_PASSPHRASE")
-
-unset BACKUP_PASSPHRASE
-
-# 3. integrity record for the ciphertext
-sha256sum "$OUT" > "$OUT.sha256"
-```
-
-Use a PostgreSQL **17** `pg_dump` against the Supabase database, or run the same commands in a
-`postgres:17` container with the output directory mounted. A newer client dumping an older server is
-fine; the reverse is not.
-
-Copy `$OUT` and `$OUT.sha256` to two places — the church's OneDrive folder and a second, independent
-medium — and confirm both copies exist before removing anything locally.
-
-### Verifying the archive
-
-1. `sha256sum -c "$OUT.sha256"` — the file is the one that was written.
-2. `gpg --list-packets "$OUT"` — needs no passphrase; proves the file is a well-formed OpenPGP
-   message and names the cipher. It does **not** prove the passphrase works.
-3. The restore drill below — the only check that proves the backup can be restored at all.
-
-### The restore drill (quarterly, and before every migration)
-
-```bash
-# a scratch server, never production
-docker run -d --name oeci-drill -e POSTGRES_PASSWORD=drill -p 55432:5432 postgres:17
-docker exec oeci-drill createdb -U postgres -T template0 drill
-
-# decrypt into a pipe: pg_restore reads the archive from stdin, so no plaintext
-# dump is written to disk during the drill either
-gpg --decrypt --passphrase-fd 3 "$OUT" 3< <(printf %s "$BACKUP_PASSPHRASE") |
-  docker exec -i oeci-drill pg_restore -U postgres -d drill \
-      --no-owner --no-privileges --exit-on-error
-```
-
-Then prove the contents, not just the exit code:
-
-```sql
-SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY relname;
-SELECT count(*) FROM contact_messages;
-SELECT count(*) FROM profiles;
-SELECT count(*) FROM prayer_requests;
-```
-
-Compare against the same read-only counts on production and record the numbers and the date in the
-operations log. A drill that "restored" but cannot show the contact messages is a failed drill.
-
-Finally: `docker rm -f oeci-drill`.
+A dump with `--no-owner` and default-equivalent ACLs emits no `GRANT`/`REVOKE` for a table whose
+ACL is already "owner only". If the restore target has broad defaults (for example a brand-new
+Supabase project), the restored tables would inherit them. After any real restore, re-run the
+statements from `docs/security/contact-message-rls.md` and confirm that `relacl` names neither
+`anon` nor `authenticated` and that `pg_default_acl` does not either.
 
 ### What this procedure cannot promise
 
-* **Recovery point.** Data written since the last export is gone. Weekly exports mean up to seven
-  days; a migration-only schedule would mean up to three months, which is not acceptable for a live
-  inbox.
+* **Recovery point.** Everything written since the last export is gone. Weekly exports mean up to
+  seven days; a migration-only schedule would mean up to three months, which is not acceptable for a
+  live inbox.
 * **Recovery time.** Roughly one to two hours: provision, restore, verify, repoint `DATABASE_URL`,
   redeploy.
-* **Anything outside `public`.** See the exclusion table.
-* **One encrypted file on one disk is not a backup.** The second copy is part of the procedure.
+* **Anything outside `public`.** See the table above.
+* **One encrypted file on one disk is not a backup.** Copy the `.7z` **and** its `.sha256` to the
+  church's OneDrive folder and to a second, independent medium, and confirm both copies before
+  removing anything local.
+
+### Residual risks of this procedure
+
+* **7-Zip takes the passphrase on its command line.** Unlike `pg_dump`, `7z.exe` has no way to read
+  a passphrase from anywhere else, so for the duration of the run it is visible in the process
+  command line to the same Windows account and to administrators on that machine. Mitigations: run
+  it on the owner's own workstation, never in a shared session; use a long random passphrase kept in
+  the password manager; the window is the length of the compression run. Do not "fix" this by
+  writing the passphrase into a script file.
+* **`cmd.exe` swallows the archive tool's exit code** in the Stage 3 pipeline; the drill checks
+  `pg_restore`'s, which is the one that matters there, and a corrupt archive makes it fail.
+* **Version drift.** Dump with the PostgreSQL 17 client; a newer client against an older server is
+  fine, the reverse is not.
+* **The drill cluster uses `-A trust`** on `127.0.0.1` port 55432. It is temporary, is deleted
+  afterwards, and must never be exposed on a network interface.
+
+### Verified while writing this procedure
+
+The SQL and the shape of the drill were executed against a real PostgreSQL 16 cluster (the binaries
+available in the authoring environment; the owner's client is 17.12) with a stand-in stream cipher
+in place of 7-Zip:
+
+* dump → encrypt in one pipe, no plaintext file created;
+* decrypt → `pg_restore` from stdin, exit `0`;
+* exact `count(*)` identical for every `public` table on both sides (`3`/`2`/`3`/`2`);
+* a 20,000-character message and non-ASCII text (`ünïcode ✓ 🙂`) restored byte-for-byte;
+* `ENABLE ROW LEVEL SECURITY` survived the round trip;
+* wrong passphrase → `pg_restore` exit `1`, *input file does not appear to be a valid archive*;
+* truncated archive → exit `1`; tampered ciphertext → SHA-256 mismatch;
+* restoring into a non-empty schema → exit `1`, *schema "public" already exists*.
+
+Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself. Stage 0
+exists so the owner verifies those on the real machine, with synthetic data, before the first
+production run.
 
 ## Migrations — explicit, never automatic
 
