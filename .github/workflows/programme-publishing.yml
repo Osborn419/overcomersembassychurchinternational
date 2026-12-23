@@ -1,0 +1,110 @@
+name: Programme publishing proof
+
+# One administrator publishing one programme, followed from the admin form to the
+# homepage, the /events list, the calendar, the programme page, the sitemap and the
+# assistant briefing — against a real (embedded) database, then again in a real
+# browser at 390 px and at desk width.
+#
+# The database is a throwaway PGlite directory created by the proof script. No
+# production database, no production record, no migration is touched by this run.
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/programmes.ts"
+      - "src/lib/admin/programmes.ts"
+      - "src/lib/actions/admin-extras.ts"
+      - "src/app/(site)/events/**"
+      - "src/app/sitemap.ts"
+      - "src/app/api/assistant/**"
+      - "src/lib/assistant/**"
+      - "src/components/site/programme-*.tsx"
+      - "scripts/prove-programme-publishing.ts"
+      - "scripts/shoot-programmes.mjs"
+      - ".github/workflows/programme-publishing.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  data-proof:
+    name: Admin to public, against a real database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prove the publishing workflow
+        run: npm run proof:programmes
+
+  browser-proof:
+    name: Same programme in a browser, 390 px and 1440 px
+    needs: data-proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Publish one synthetic programme, leaving it published
+        run: |
+          npm run proof:programmes -- --data-dir .pglite-proof --leave-published | tee /tmp/proof.log
+          grep -E '^PROGRAMME_[A-Z_]+=' /tmp/proof.log >> "$GITHUB_ENV"
+
+      - name: Check what the proof published
+        run: |
+          echo "slug=$PROGRAMME_SLUG date=$PROGRAMME_DATE next=$PROGRAMME_IS_NEXT"
+          test -n "$PROGRAMME_SLUG" || { echo "::error::the proof did not report a slug"; exit 1; }
+
+      - name: Install the browser
+        run: |
+          npm install --no-save puppeteer
+          npx puppeteer browsers install chrome
+
+      - name: Start the site against the proof database
+        run: |
+          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof npm run dev > /tmp/dev.log 2>&1 &
+          for attempt in $(seq 1 90); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+              echo "server is up after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the dev server did not start"
+          tail -60 /tmp/dev.log
+          exit 1
+
+      - name: Look at the pages in a browser
+        env:
+          BASE: http://127.0.0.1:3000
+          SHOT_DIR: artifacts/programmes
+        run: node scripts/shoot-programmes.mjs
+
+      - name: Keep the screenshots and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: programme-publishing-evidence
+          path: |
+            artifacts/programmes
+            /tmp/proof.log
+            /tmp/dev.log
+          retention-days: 14
+          if-no-files-found: warn

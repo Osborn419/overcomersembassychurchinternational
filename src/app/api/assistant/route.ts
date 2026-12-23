@@ -16,10 +16,29 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { guard, HUMAN_SUPPORT, sanitiseAnswer, SYSTEM_PROMPT } from "@/lib/assistant/policy";
+import { buildSystemPrompt, guard, HUMAN_SUPPORT, sanitiseAnswer } from "@/lib/assistant/policy";
+import { getEvents } from "@/lib/content";
+import { mergeProgrammes, type Programme } from "@/lib/programmes";
 import { ASSISTANT_LINKS, STARTER_QUESTIONS } from "@/lib/assistant/knowledge";
 import { AssistantError, askModel, providerStatus } from "@/lib/assistant/provider";
 import { rateLimit } from "@/lib/ratelimit";
+
+/**
+ * The programme briefing, read from the same published records the pages render.
+ *
+ * The assistant used to be told only about the church's confirmed overlay, so a
+ * programme published in /admin/events was invisible to it. Here it reads the
+ * merged list instead. If the database cannot be reached the static overlay is
+ * still used, and the model is never handed a programme the church unpublished.
+ */
+async function programmeBriefing(): Promise<Programme[] | undefined> {
+  try {
+    const events = await getEvents();
+    return mergeProgrammes({ events });
+  } catch {
+    return undefined;
+  }
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -140,7 +159,7 @@ export async function POST(request: Request) {
 
   try {
     const raw = await askModel({
-      system: SYSTEM_PROMPT,
+      system: buildSystemPrompt(await programmeBriefing()),
       messages: messages.map((message) => ({ role: message.role, content: message.content })),
     });
     const safe = sanitiseAnswer(raw);
