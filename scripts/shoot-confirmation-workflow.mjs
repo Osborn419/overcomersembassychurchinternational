@@ -605,7 +605,11 @@ try {
     pass("no browser console errors during the workflow");
   }
 } catch (error) {
-  fail(`the workflow stopped: ${error instanceof Error ? error.message : String(error)}`);
+  const detail =
+    error instanceof Error
+      ? `${error.message}${error.stack ? ` @ ${error.stack.split("\n")[1]?.trim() ?? ""}` : ""}`
+      : String(error);
+  fail(`the workflow stopped: ${detail}`);
 } finally {
   await browser.close();
 }
@@ -614,11 +618,18 @@ console.log("");
 console.log(`${passes.length}/${passes.length + failures.length} browser checks passed`);
 if (SHOT_DIR) console.log(`Screenshots: ${shots.join(", ")}`);
 
+/*
+ * Failures come first: GitHub truncates an annotation's message, so the lines a
+ * person needs first have to be the ones at the top of it.
+ */
 const summary = [
-  `${passes.length}/${passes.length + failures.length} browser checks passed`,
+  failures.length === 0
+    ? `All ${passes.length} browser checks passed.`
+    : `${failures.length} of ${passes.length + failures.length} browser checks FAILED`,
+  "",
+  ...failures.map((message) => `FAIL ${message}`),
   "",
   ...passes.map((message) => `PASS ${message}`),
-  ...failures.map((message) => `FAIL ${message}`),
   "",
   `Screenshots: ${shots.join(", ")}`,
 ].join("\n");
