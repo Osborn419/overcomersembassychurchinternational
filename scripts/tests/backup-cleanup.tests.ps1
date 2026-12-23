@@ -12,9 +12,10 @@ Every assertion is recorded; the script exits 1 if any failed.
 #>
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
-$library  = Join-Path $repoRoot 'scripts\backup-cluster-cleanup.ps1'
-$mainScript = Join-Path $repoRoot 'scripts\backup-stage0-rehearsal.ps1'
+# This file lives in scripts\tests, so the parent is the scripts directory.
+$scriptsDir = Split-Path -Parent $PSScriptRoot
+$library    = Join-Path $scriptsDir 'backup-cluster-cleanup.ps1'
+$mainScript = Join-Path $scriptsDir 'backup-stage0-rehearsal.ps1'
 
 if (-not (Test-Path -LiteralPath $library)) { throw "Missing $library" }
 if (-not (Test-Path -LiteralPath $mainScript)) { throw "Missing $mainScript" }
