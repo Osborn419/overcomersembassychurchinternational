@@ -142,8 +142,8 @@ export function EventMediaManager({
       <div className="rounded-[14px] border border-dashed border-rule bg-subtle px-4 py-4">
         <p className="text-[12px] font-semibold text-fg">Poster, photographs and video</p>
         <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
-          Only a Super Administrator can add or replace event media. The media already on this
-          event is still shown here for reference.
+          You do not have permission to add or replace programme media. The media already on this
+          programme is still shown here for reference, and saving this form will leave it untouched.
         </p>
         {poster && (
           <img
@@ -159,7 +159,7 @@ export function EventMediaManager({
   }
 
   return (
-    <section aria-labelledby="event-media-heading" className="space-y-5 rounded-[14px] border border-rule bg-subtle/60 p-4">
+    <section data-testid="event-media-editor" aria-labelledby="event-media-heading" className="space-y-5 rounded-[14px] border border-rule bg-subtle/60 p-4">
       <div>
         <h3 id="event-media-heading" className="text-[12px] font-semibold text-fg">
           Poster, photographs and video

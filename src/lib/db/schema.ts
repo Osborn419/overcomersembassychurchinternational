@@ -681,6 +681,48 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
 );
 `;
 
+/**
+ * Programme confirmation — who may publish, and who must ask first.
+ *
+ * A programme created by anyone other than the Super Admin is a submission: it
+ * waits in the confirmation queue and is invisible to the public until the Super
+ * Admin approves it. These columns are what makes that visible to the church
+ * afterwards — who submitted it, who reviewed it, on what grounds, and who put it
+ * on the public site.
+ *
+ * Additive and idempotent. Every existing row is backfilled to the state it is
+ * already in: a published programme was approved by the church before this queue
+ * existed, so it becomes `approved` (with its creator recorded as publisher where
+ * nothing better is known). An unpublished row stays a draft. Nothing is dropped,
+ * renamed or rewritten, so the church's existing programmes are untouched.
+ *
+ * The step is numbered 011 rather than 010 on purpose: 010 is the contact-message
+ * block on the separate inbox branch, and reusing that number would collide the
+ * day the two are applied to the same database. It creates no table, so the RLS
+ * hardening that follows every table in this schema still covers everything.
+ */
+const PROGRAMME_CONFIRMATION = `
+ALTER TABLE events
+  ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'draft',
+  ADD COLUMN IF NOT EXISTS submitted_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS submitted_at    timestamptz,
+  ADD COLUMN IF NOT EXISTS reviewed_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS reviewed_at     timestamptz,
+  ADD COLUMN IF NOT EXISTS review_note     text,
+  ADD COLUMN IF NOT EXISTS published_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS published_at    timestamptz;
+
+UPDATE events
+   SET approval_status = 'approved',
+       published_by    = COALESCE(published_by, created_by),
+       published_at    = COALESCE(published_at, updated_at, created_at)
+ WHERE is_published = true
+   AND approval_status = 'draft';
+
+CREATE INDEX IF NOT EXISTS events_approval_idx
+  ON events (approval_status, submitted_at DESC);
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -690,4 +732,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
   { name: "008_event_media", sql: EVENT_MEDIA },
   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
+  { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
 ];

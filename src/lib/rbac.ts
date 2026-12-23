@@ -27,9 +27,12 @@ export type PermissionKey =
   | "leaderboard.manage"
   | "leaderboard.approve"
   | "events.manage"
+  | "events.approve"
+  | "event.media.manage"
   | "ministries.manage"
   | "branches.manage"
   | "announcements.manage"
+  | "messages.manage"
   | "members.view"
   | "members.manage"
   | "members.export"
@@ -68,9 +71,12 @@ export const PERMISSION_CATALOGUE: {
   { key: "leaderboard.manage", label: "Manage monthly scoring", group: "Recognition", description: "Run scoring cycles and prepare rankings." },
   { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before public announcement.", sensitive: true },
   { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
+  { key: "events.approve", label: "Confirm programmes for publication", group: "Programmes", description: "Review programmes submitted by an Events Administrator and approve or reject them for the public site. Approval is what publishes a programme.", sensitive: true },
+  { key: "event.media.manage", label: "Manage programme media", group: "Programmes", description: "Add, replace and remove the banner, photographs and video attached to a programme." },
   { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
   { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
   { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
+  { key: "messages.manage", label: "Handle contact messages", group: "Communication", description: "Read, assign, categorise and answer messages sent through the website contact form. Personal data — access is logged.", sensitive: true },
   { key: "members.view", label: "View members", group: "People", description: "See the member directory (limited fields).", sensitive: true },
   { key: "members.manage", label: "Manage members", group: "People", description: "Approve, suspend or update member accounts.", sensitive: true },
   { key: "members.export", label: "Export member data", group: "People", description: "Download member records for reporting.", sensitive: true },
@@ -99,15 +105,22 @@ export const ROLES: RoleDefinition[] = [
     key: "content_admin",
     label: "Content Administrator",
     description: "Writes and publishes website content, ministries and announcements.",
-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage"],
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage"],
     isSystem: true,
     sortOrder: 10,
   },
   {
     key: "media_admin",
     label: "Media Administrator",
-    description: "Runs the sermon archive, podcast and official social channels.",
-    permissions: ["media.manage", "content.manage", "announcements.manage"],
+    description:
+      "Runs the sermon archive, podcast and official social channels, and prepares programme media (banner, photographs, video).",
+    /*
+     * `events.manage` is here so a media administrator can open the programme
+     * editor the media sits in. It does not give them the right to put anything on
+     * the public site: publishing needs `events.approve`, which only the Super
+     * Admin holds.
+     */
+    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
     isSystem: true,
     sortOrder: 20,
   },
@@ -122,8 +135,9 @@ export const ROLES: RoleDefinition[] = [
   {
     key: "events_admin",
     label: "Events Administrator",
-    description: "Manages programmes, registrations and event communications.",
-    permissions: ["events.manage", "announcements.manage", "reports.view"],
+    description:
+      "Prepares programmes, their media, registrations and event communications. Submits each programme to the Super Admin for confirmation.",
+    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 40,
   },
@@ -131,7 +145,7 @@ export const ROLES: RoleDefinition[] = [
     key: "membership_admin",
     label: "Membership Administrator",
     description: "Onboards members, manages profiles and branch assignment.",
-    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view"],
+    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 50,
   },
@@ -180,6 +194,17 @@ export function isAdminRole(role: string): boolean {
 
 export function roleLabel(role: string): string {
   return ROLE_MAP.get(role as RoleKey)?.label ?? role;
+}
+
+/**
+ * Roles whose definition carries a permission.
+ *
+ * Used where a database row must be validated against the same source of truth
+ * the session uses — for example, only an administrator whose role carries
+ * `messages.manage` may be assigned a contact message.
+ */
+export function rolesWithPermission(permission: PermissionKey): RoleKey[] {
+  return ROLES.filter((role) => role.permissions.includes(permission)).map((role) => role.key);
 }
 
 export function permissionsForRole(role: string): PermissionKey[] {

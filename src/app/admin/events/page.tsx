@@ -3,8 +3,9 @@ import { getEvents } from "@/lib/content";
 import { Badge } from "@/components/ui";
 import { EventForm } from "@/components/admin/content-forms";
 import { formatInTimezone } from "@/lib/academy/periods";
-import { isSuperAdmin } from "@/lib/rbac";
+import { can, isSuperAdmin } from "@/lib/rbac";
 import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
+import { countAwaitingConfirmation } from "@/lib/admin/approvals";
 
 export const metadata = { title: "Events" };
 export const dynamic = "force-dynamic";
@@ -27,13 +28,36 @@ export default async function EventsAdminPage({
   const mediaByEvent = await getEventMedia(events.map((event) => event.id));
   const editingMedia = editing ? mediaByEvent.get(editing.id) ?? EMPTY_EVENT_MEDIA : null;
 
+  /*
+   * Two different questions, answered from the same actor: may this person
+   * publish (Super Admin, `events.approve`) and may they attach programme media
+   * (`event.media.manage`)? Both are enforced again on the server; these only
+   * decide what the editor shows.
+   */
+  const canApprove = can(actor, "events.approve");
+  const canManageMedia = can(actor, "event.media.manage");
+  const waiting = canApprove ? await countAwaitingConfirmation() : 0;
+
   return (
     <div className="space-y-6">
       <header>
         <h1 className="font-display text-2xl text-fg">Events &amp; programmes</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Events become public only when published with a confirmed date and venue.
+          {canApprove
+            ? "Events become public only when published with a confirmed date and venue."
+            : "A programme you prepare is sent to the Super Admin for confirmation before it is public."}
         </p>
+        {canApprove && waiting > 0 && (
+          <p className="mt-2">
+            <a
+              href="/admin/approvals"
+              className="inline-flex items-center gap-2 rounded-full bg-[color:var(--t-accent)]/12 px-3 py-1.5 text-[11.5px] font-semibold text-gold-deep hover:underline"
+              data-testid="approvals-link"
+            >
+              {waiting} programme{waiting === 1 ? "" : "s"} waiting for your confirmation →
+            </a>
+          </p>
+        )}
       </header>
 
       <div className="grid gap-5 lg:grid-cols-[1fr_1.1fr]">
@@ -54,8 +78,8 @@ export default async function EventsAdminPage({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-[12.5px] font-semibold text-fg">{event.title}</p>
-                    <Badge tone={event.contentStatus === "verified" ? "success" : "pending"}>
-                      {event.contentStatus === "verified" ? "published" : "draft"}
+                    <Badge tone={approvalTone(event.approvalStatus, event.contentStatus)}>
+                      {approvalLabel(event.approvalStatus, event.contentStatus)}
                     </Badge>
                   </div>
                   <p className="mt-1 text-[11px] text-muted">
@@ -98,6 +122,11 @@ export default async function EventsAdminPage({
                       requiresRegistration: editing.requiresRegistration,
                       capacity: editing.capacity,
                       isPublished: editing.contentStatus === "verified",
+                      canPublish: canApprove,
+                      approvalStatus: editing.approvalStatus,
+                      submittedAt: editing.submittedAt ?? null,
+                      submittedByName: editing.submittedByName ?? null,
+                      reviewNote: editing.reviewNote ?? null,
                       media: editingMedia
                         ? {
                             poster: editingMedia.poster
@@ -116,7 +145,7 @@ export default async function EventsAdminPage({
                               : null,
                           }
                         : undefined,
-                      canManageMedia: isSuperAdmin(actor),
+                      canManageMedia,
                     }
                   : undefined
               }
@@ -131,4 +160,25 @@ export default async function EventsAdminPage({
       </div>
     </div>
   );
+}
+
+/**
+ * One label for a programme's state, covering both what the public sees
+ * (`content_status`) and where it stands with the Super Admin (`approval_status`).
+ */
+function approvalLabel(approvalStatus: string | undefined, contentStatus: string): string {
+  if (approvalStatus === "pending") return "awaiting confirmation";
+  if (approvalStatus === "rejected") return "rejected";
+  if (approvalStatus === "approved") return contentStatus === "verified" ? "published" : "approved";
+  return contentStatus === "verified" ? "published" : "draft";
+}
+
+function approvalTone(
+  approvalStatus: string | undefined,
+  contentStatus: string,
+): "success" | "pending" | "warn" | "neutral" {
+  if (approvalStatus === "pending") return "pending";
+  if (approvalStatus === "rejected") return "warn";
+  if (approvalStatus === "approved") return "success";
+  return contentStatus === "verified" ? "success" : "neutral";
 }
