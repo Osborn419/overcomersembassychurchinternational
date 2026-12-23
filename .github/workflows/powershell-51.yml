@@ -278,3 +278,13 @@ jobs:
               Write-Output ('::error title=cleanup-step::' + $_.Exception.Message)
               throw
           }
+
+      # Annotations are capped at ten per level, so a long failure list cannot be
+      # read from the API. The full transcript is attached instead.
+      - name: Attach the cleanup suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleanup-suite-log
+          path: ${{ runner.temp }}/cleanup-suite.log
+          if-no-files-found: warn

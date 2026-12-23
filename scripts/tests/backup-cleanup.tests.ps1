@@ -147,8 +147,8 @@ try {
     $main = Get-Content -LiteralPath $mainScript -Raw
     Assert-True ($main -match '\. \$cleanupLibrary') 'the rehearsal script dot-sources the cleanup library'
     Assert-True ($main -match 'Registered BEFORE anything is created') 'the clusters are registered before startup'
-    Assert-True ($main -match 'foreach \(\$cluster in \$clusters\)') 'cleanup iterates every registered cluster'
-    Assert-True ($main -match 'Remove-ScratchCluster') 'cleanup goes through the verified removal'
+    Assert-True ($main -match 'Invoke-ClusterCleanup -Clusters \$clusters') 'cleanup covers every registered cluster'
+    Assert-True ($main -match 'Get-Stage0Outcome') 'the exit code comes from the tested decision'
     Assert-True (-not ($main -match 'Remove-Item -LiteralPath \$SourceData')) 'no blind delete of the source cluster remains'
     Assert-True (-not ($main -match 'Remove-Item -LiteralPath \$RestoreData')) 'no blind delete of the restore cluster remains'
 
@@ -185,8 +185,12 @@ finally {
         [pscustomobject]@{ Name = 'restore'; DataDir = $rstDir; Port = 55562 }
     )
 
-    $result = Invoke-ClusterCleanup -Clusters $bothClusters -PgCtlPath $runningStub -WorkRoot $workRoot -Archive $arch
+    $cleanupWarnings = @()
+    $result = Invoke-ClusterCleanup -Clusters $bothClusters -PgCtlPath $runningStub -WorkRoot $workRoot -Archive $arch -WarningAction SilentlyContinue -WarningVariable cleanupWarnings
     Assert-True ($result.Ok -eq $true) 'a normal cleanup reports success'
+    if ($result.Ok -ne $true) {
+        Write-Output ('::error title=cleanup detail::kept=' + ($result.Preserved -join ',') + ' ; warnings=' + (($cleanupWarnings | Out-String).Trim()))
+    }
     Assert-True (-not (Test-Path -LiteralPath $srcDir)) 'the source cluster directory is removed'
     Assert-True (-not (Test-Path -LiteralPath $rstDir)) 'the restore cluster directory is removed'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $srcDir 'postgres.log'))) 'the source log goes with its directory'
