@@ -143,3 +143,55 @@ test("production stages never point at the rehearsal clusters", () => {
     "the production stages must not target the synthetic source database",
   );
 });
+
+/* ---------------------------------------------------- cleanup contract */
+
+const CLEANUP = readFileSync("scripts/backup-cluster-cleanup.ps1", "utf8");
+
+test("cleanup checks the stop exit code and proves the cluster is down first", () => {
+  assert.match(
+    CLEANUP,
+    /-m fast -w stop[\s\S]{0,200}\$LASTEXITCODE/,
+    "the exit code must be read immediately after pg_ctl stop",
+  );
+  assert.match(CLEANUP, /function Test-ClusterRunning/, "a running check must exist");
+  assert.match(CLEANUP, /GetActiveTcpListeners/, "the port is checked independently of pg_ctl");
+  assert.match(
+    CLEANUP,
+    /if \(-not \$safe\) \{ return \$false \}/,
+    "removal must refuse when stopping was not proven",
+  );
+  const warning = CLEANUP.slice(CLEANUP.indexOf("Write-Warning (\"Cluster '"));
+  assert.match(warning, /\$Port/, "the warning must name the port");
+  assert.match(warning, /\$DataDir/, "the warning must name the directory");
+});
+
+test("the rehearsal script registers both clusters before it starts either", () => {
+  const firstStart = SCRIPT.indexOf("Start-ScratchCluster -Cluster");
+  const registration = SCRIPT.indexOf("$clusters       = @($sourceCluster, $restoreCluster)");
+  assert.ok(registration > 0, "the clusters must be registered up front");
+  assert.ok(
+    registration < firstStart,
+    "registration must happen before the first start, so partial startup is covered",
+  );
+  assert.match(
+    SCRIPT,
+    /foreach \(\$cluster in \$clusters\)/,
+    "cleanup must iterate every registered cluster, started or not",
+  );
+  assert.equal(
+    /Remove-Item -LiteralPath \$(SourceData|RestoreData)/.test(SCRIPT),
+    false,
+    "no blind delete of a cluster directory may remain",
+  );
+  assert.match(
+    SCRIPT,
+    /\$failureMessage = \$_\.[A-Za-z]+/,
+    "the original failure reason must be retained",
+  );
+  assert.ok(
+    SCRIPT.lastIndexOf("STAGE 0 FAILED: ' + $failureMessage") >
+      SCRIPT.lastIndexOf("finally {"),
+    "the reason must be printed after cleanup, not overwritten by it",
+  );
+});

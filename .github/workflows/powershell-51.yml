@@ -239,3 +239,32 @@ jobs:
           if ($code -ne 0) { throw "migrate-supabase.ps1 regression suite failed with exit $code" }
           Write-Host 'Every exit-code and environment-restoration test passed.'
           exit 0
+
+  # The Stage 0 rehearsal's cleanup is the one place that deletes a directory
+  # that may belong to a running server, so it gets behavioural tests of its own.
+  # pg_ctl is replaced by two .cmd stubs and a real loopback listener stands in
+  # for a server that will not die. No PostgreSQL, no 7-Zip, no credentials.
+  backup-cleanup-tests:
+    name: backup cleanup regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the isolated cleanup suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Interpreter: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+              throw 'This job must run Windows PowerShell 5.1.'
+          }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\backup-cleanup.tests.ps1
+          $code = $LASTEXITCODE
+
+          Write-Host ''
+          Write-Host "Cleanup suite exit code: $code"
+          if ($code -ne 0) { throw "backup cleanup suite failed with exit $code" }
+          Write-Host 'Every cleanup assertion passed.'
+          exit 0

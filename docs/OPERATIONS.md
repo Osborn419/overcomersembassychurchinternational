@@ -180,8 +180,14 @@ It runs the complete chain, end to end:
    local databases, and spot-checks that the 20,000-character message is still 20,000 characters
    with an identical `md5`, the non-ASCII message is byte-identical, RLS is still enabled on
    `contact_messages` and `prayer_requests`, and `anon` still cannot read `contact_messages`;
-8. cleans up in `finally`: both clusters stopped, the work directory removed, the rehearsal archive
-   deleted (keep either with `-KeepWork` / `-KeepArchive` when investigating).
+8. cleans up in `finally`, and cleans up carefully: each cluster is stopped with `pg_ctl -m fast -w
+   stop`, its exit code is read immediately, and the cluster is then re-checked with `pg_ctl status`
+   **and** an independent look at its port. Only a cluster proven stopped is deleted. If it cannot
+   be stopped, the directory is kept and the warning names the cluster, port and path — nothing
+   belonging to a possibly running server is ever removed. Both clusters are registered before
+   either is created, so a partial `initdb` or a failed start is cleaned up too. The work directory
+   is removed only when it is empty, and cleanup never replaces the original failure reason.
+   `-KeepWork` / `-KeepArchive` keep them deliberately.
 
 Every native call — `initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, `7z`, `pg_restore` — is
 followed immediately by an exit-code check; `$ErrorActionPreference = 'Stop'` alone does not catch

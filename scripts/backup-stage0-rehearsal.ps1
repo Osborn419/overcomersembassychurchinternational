@@ -63,9 +63,33 @@ $RestoreData = Join-Path $WorkRoot 'restore'
 $Archive     = Join-Path $WorkRoot 'stage0-rehearsal.7z'
 $Fixture     = Join-Path $PSScriptRoot 'sql\backup-rehearsal-fixture.sql'
 
-$startedSource  = $false
-$startedRestore = $false
+# Registered BEFORE anything is created, so cleanup covers a partial initdb and a
+# partial startup as well as a normal run.
+$sourceCluster = [pscustomobject]@{
+    Name    = 'source'
+    DataDir = $SourceData
+    Port    = $SourcePort
+    LogFile = (Join-Path $WorkRoot 'source.log')
+    Started = $false
+}
+$restoreCluster = [pscustomobject]@{
+    Name    = 'restore'
+    DataDir = $RestoreData
+    Port    = $RestorePort
+    LogFile = (Join-Path $WorkRoot 'restore.log')
+    Started = $false
+}
+$clusters       = @($sourceCluster, $restoreCluster)
 $passed         = $false
+$failureMessage = $null
+
+# Stopping, verifying and removing the clusters lives in its own file so the
+# cleanup rules can be tested on their own.
+$cleanupLibrary = Join-Path $PSScriptRoot 'backup-cluster-cleanup.ps1'
+if (-not (Test-Path -LiteralPath $cleanupLibrary)) {
+    throw "Missing cleanup library: $cleanupLibrary"
+}
+. $cleanupLibrary
 
 function Invoke-Native {
     param(
@@ -97,32 +121,15 @@ function Invoke-Psql {
 }
 
 function Start-ScratchCluster {
-    param(
-        [Parameter(Mandatory)][string]$DataDir,
-        [Parameter(Mandatory)][int]$Port,
-        [Parameter(Mandatory)][string]$LogFile
-    )
-    if (Test-Path -LiteralPath $DataDir) {
-        throw "The cluster directory already exists: $DataDir. Remove it, or run without -KeepWork after a previous run."
+    param([Parameter(Mandatory)]$Cluster)
+    if (Test-Path -LiteralPath $Cluster.DataDir) {
+        throw "The cluster directory already exists: $($Cluster.DataDir). Remove it, or run without -KeepWork after a previous run."
     }
-    $null = New-Item -ItemType Directory -Force -Path $DataDir
-    Invoke-Native -FilePath $InitDb -Arguments @('-D', $DataDir, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--locale=C') -What 'initdb'
-    $options = '-p ' + $Port + ' -c listen_addresses=' + $Loopback
-    Invoke-Native -FilePath $PgCtl -Arguments @('-D', $DataDir, '-o', $options, '-l', $LogFile, '-w', 'start') -What "starting the cluster on port $Port"
-}
-
-function Stop-ScratchCluster {
-    param([Parameter(Mandatory)][string]$DataDir)
-    if (-not (Test-Path -LiteralPath $DataDir)) { return }
-    try {
-        & $PgCtl -D $DataDir -m fast -w stop | Out-Null
-    }
-    catch {
-        Write-Warning "Stopping the cluster at $DataDir reported an error; check for a stray postgres process."
-    }
-    finally {
-        $null = $LASTEXITCODE
-    }
+    $null = New-Item -ItemType Directory -Force -Path $Cluster.DataDir
+    Invoke-Native -FilePath $InitDb -Arguments @('-D', $Cluster.DataDir, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--locale=C') -What ('initdb for the ' + $Cluster.Name + ' cluster')
+    $options = '-p ' + $Cluster.Port + ' -c listen_addresses=' + $Loopback
+    Invoke-Native -FilePath $PgCtl -Arguments @('-D', $Cluster.DataDir, '-o', $options, '-l', $Cluster.LogFile, '-w', 'start') -What ('starting the ' + $Cluster.Name + ' cluster on port ' + $Cluster.Port)
+    $Cluster.Started = $true
 }
 
 function New-RehearsalPassphrase {
@@ -159,16 +166,14 @@ try {
 
     # ------------------------------------------------- 1. source cluster + data
     Write-Host '1. Creating the source cluster and loading synthetic data...'
-    Start-ScratchCluster -DataDir $SourceData -Port $SourcePort -LogFile (Join-Path $WorkRoot 'source.log')
-    $startedSource = $true
+    Start-ScratchCluster -Cluster $sourceCluster
 
     Invoke-Native -FilePath $CreateDb -Arguments @('-h', $Loopback, '-p', $SourcePort, '-U', 'postgres', '-T', 'template0', 'rehearsal') -What 'createdb rehearsal'
     Invoke-Native -FilePath $Psql -Arguments @('-h', $Loopback, '-p', $SourcePort, '-U', 'postgres', '-d', 'rehearsal', '-v', 'ON_ERROR_STOP=1', '-q', '-f', $Fixture) -What 'loading the fixture'
 
     # ---------------------------------------------- 2. restore cluster, prepared
     Write-Host '2. Creating the isolated restore cluster...'
-    Start-ScratchCluster -DataDir $RestoreData -Port $RestorePort -LogFile (Join-Path $WorkRoot 'restore.log')
-    $startedRestore = $true
+    Start-ScratchCluster -Cluster $restoreCluster
 
     Invoke-Native -FilePath $CreateDb -Arguments @('-h', $Loopback, '-p', $RestorePort, '-U', 'postgres', '-T', 'template0', 'drill') -What 'createdb drill'
     $prepare = @'
@@ -352,14 +357,24 @@ SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS row
     $passed = $true
 }
 catch {
-    Write-Host ''
-    Write-Host ('STAGE 0 FAILED: ' + $_.Exception.Message) -ForegroundColor Red
+    # Recorded, not printed: cleanup runs first, and the reason is reported last
+    # so it cannot be lost among cleanup warnings.
+    $failureMessage = $_.Exception.Message
 }
 finally {
     Write-Host ''
-    Write-Host 'Cleaning up the two throwaway clusters...'
-    if ($startedRestore) { Stop-ScratchCluster -DataDir $RestoreData }
-    if ($startedSource)  { Stop-ScratchCluster -DataDir $SourceData }
+    Write-Host 'Cleaning up the two throwaway clusters (each is stopped and verified before deletion)...'
+    foreach ($cluster in $clusters) {
+        try {
+            $removed = Remove-ScratchCluster -Name $cluster.Name -PgCtlPath $PgCtl -DataDir $cluster.DataDir -Port $cluster.Port
+            if (-not $removed) {
+                Write-Warning ("Cluster '" + $cluster.Name + "' was left in place at " + $cluster.DataDir + ". It may still be running on port " + $cluster.Port + ".")
+            }
+        }
+        catch {
+            Write-Warning ("Cleanup of cluster '" + $cluster.Name + "' failed: " + $_.Exception.Message)
+        }
+    }
 
     if (-not $KeepArchive -and (Test-Path -LiteralPath $Archive)) {
         Remove-Item -LiteralPath $Archive -Force -ErrorAction SilentlyContinue
@@ -369,11 +384,11 @@ finally {
         Write-Host "Archive kept for inspection: $Archive"
     }
 
-    if (-not $KeepWork -and (Test-Path -LiteralPath $WorkRoot)) {
-        Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $WorkRoot) {
-            Write-Warning "Could not remove $WorkRoot. Close any window using it and delete it by hand."
-        }
+    if ($KeepWork) {
+        Write-Host "Work directory kept: $WorkRoot"
+    }
+    else {
+        $null = Remove-EmptyWorkRoot -WorkRoot $WorkRoot
     }
 
     Remove-Variable archivePass -ErrorAction SilentlyContinue
@@ -383,5 +398,13 @@ if ($passed) {
     Write-Host ''
     Write-Host 'STAGE 0 PASSED: local dump, encryption, restore and exact comparison all succeeded.'
     exit 0
+}
+
+Write-Host ''
+if ($failureMessage) {
+    Write-Host ('STAGE 0 FAILED: ' + $failureMessage) -ForegroundColor Red
+}
+else {
+    Write-Host 'STAGE 0 FAILED: the run did not complete.' -ForegroundColor Red
 }
 exit 1
