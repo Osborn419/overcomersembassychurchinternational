@@ -70,17 +70,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Publish one synthetic programme and seed the browser accounts
+      - name: Prove the workflow, then seed the browser accounts
         run: |
           npm run proof:programmes -- --data-dir .pglite-proof --seed-browser | tee /tmp/proof.log
-          grep -E '^(PROGRAMME|BROWSER)_[A-Z0-9_]+=' /tmp/proof.log >> "$GITHUB_ENV"
+          grep -E '^BROWSER_[A-Z0-9_]+=' /tmp/proof.log >> "$GITHUB_ENV"
 
-      - name: Check what the proof published
+      - name: Check what the proof seeded
         run: |
-          echo "slug=$PROGRAMME_SLUG date=$PROGRAMME_DATE next=$PROGRAMME_IS_NEXT"
+          echo "programme date=$BROWSER_PROGRAMME_DATE · next=$BROWSER_PROGRAMME_IS_NEXT"
           echo "events admin=$BROWSER_EVENTS_ADMIN_EMAIL · super admin=$BROWSER_SUPER_ADMIN_EMAIL"
-          test -n "$PROGRAMME_SLUG" || { echo "::error::the proof did not report a slug"; exit 1; }
           test -n "$BROWSER_EVENTS_ADMIN_EMAIL" || { echo "::error::the proof did not seed browser accounts"; exit 1; }
+          test -n "$BROWSER_PROGRAMME_DATE" || { echo "::error::the proof did not report a programme date"; exit 1; }
 
       - name: Install the browser
         run: |
@@ -105,12 +105,6 @@ jobs:
           echo "::error::the dev server did not start"
           tail -60 /tmp/dev.log
           exit 1
-
-      - name: Look at the public surfaces in a browser
-        env:
-          BASE: http://127.0.0.1:3000
-          SHOT_DIR: artifacts/programmes
-        run: node scripts/shoot-programmes.mjs
 
       - name: Run the confirmation workflow in a browser
         env:
