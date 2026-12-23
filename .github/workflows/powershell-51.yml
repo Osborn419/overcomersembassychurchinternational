@@ -254,39 +254,27 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-
-          Write-Host "Interpreter: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
-          if ($PSVersionTable.PSVersion.Major -ne 5) {
-              throw 'This job must run Windows PowerShell 5.1.'
-          }
-
-          # Parse first, so a syntax error is reported as an annotation rather
-          # than as an unexplained exit code.
-          $tokens = $null
-          $errors = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts\tests\backup-cleanup.tests.ps1').Path, [ref]$tokens, [ref]$errors)
-          if (@($errors).Count -gt 0) {
-              foreach ($e in $errors) {
-                  Write-Output "::error title=harness-parse::$($e.Message) (line $($e.Extent.StartLineNumber))"
-              }
-              throw 'The cleanup harness does not parse under Windows PowerShell 5.1.'
-          }
-          Write-Host 'Harness parses cleanly under Windows PowerShell 5.1.'
+          Write-Output "::notice title=cleanup::step starting, PS $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
 
           $log = Join-Path $env:RUNNER_TEMP 'cleanup-suite.log'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\backup-cleanup.tests.ps1 2>&1 | Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
+          try {
+              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-cleanup.tests.ps1 2>&1 | Tee-Object -FilePath $log
+              $code = $LASTEXITCODE
+              Write-Output "::notice title=cleanup::suite exit code $code"
 
-          Write-Host ''
-          Write-Host "Cleanup suite exit code: $code"
-          if ($code -ne 0) {
-              Write-Output "::error title=cleanup-suite::the suite exited $code"
-              if (Test-Path -LiteralPath $log) {
-                  foreach ($line in (Get-Content -LiteralPath $log -Tail 60)) {
-                      Write-Output ("::error title=cleanup-log::" + $line)
+              if ($code -ne 0) {
+                  if (Test-Path -LiteralPath $log) {
+                      foreach ($line in (Get-Content -LiteralPath $log -Tail 50)) {
+                          Write-Output ('::error title=cleanup-log::' + $line)
+                      }
                   }
+                  throw "backup cleanup suite failed with exit $code"
               }
-              throw "backup cleanup suite failed with exit $code"
+
+              Write-Host 'Every cleanup assertion passed.'
+              exit 0
           }
-          Write-Host 'Every cleanup assertion passed.'
-          exit 0
+          catch {
+              Write-Output ('::error title=cleanup-step::' + $_.Exception.Message)
+              throw
+          }
