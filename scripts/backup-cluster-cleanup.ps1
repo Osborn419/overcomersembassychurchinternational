@@ -102,7 +102,7 @@ function Stop-ScratchCluster {
         Start-Sleep -Milliseconds 500
     }
 
-    Write-Warning ("Cluster '" + $Name + "' on port " + $Port + " may still be running (pg_ctl stop exit code " + $stopCode + "). Keeping " + $DataDir + ". Stop it by hand with: pg_ctl -D \"" + $DataDir + "\" -m fast stop")
+    Write-Warning ("Cluster '{0}' on port {1} may still be running (pg_ctl stop exit code {2}). Keeping {3}. Stop it by hand with: pg_ctl -D ""{3}"" -m fast stop" -f $Name, $Port, $stopCode, $DataDir)
     return $false
 }
 
