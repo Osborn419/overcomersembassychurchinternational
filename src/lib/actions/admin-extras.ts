@@ -5,8 +5,9 @@ import { q, queryOne } from "@/lib/db";
 import { getActor } from "@/lib/auth/session";
 import { actionErrorMessage } from "@/lib/auth/guards";
 import { saveProgrammeRecord } from "@/lib/admin/programmes";
+import { canManageEventMedia } from "@/lib/media/guard";
 import { recordActivity } from "@/lib/audit";
-import { type PermissionKey, isSuperAdmin, requirePermission } from "@/lib/rbac";
+import { type PermissionKey, requirePermission } from "@/lib/rbac";
 import {
   MEDIA_LIMITS,
   getAsset,
@@ -306,12 +307,19 @@ export async function saveEvent(
       videoUrl = parsed.toString();
     }
 
+    /*
+     * Programme media is its own permission (`event.media.manage`), held by the
+     * Events Administrator and the Media Administrator — not "whoever is the Super
+     * Admin". The check is repeated here, on the server, because the controls in
+     * the editor can be re-enabled from a console.
+     */
+    const mediaAllowed = canManageEventMedia(actor);
     const wantsMedia =
       Boolean(posterAssetId) || Boolean(videoAssetId) || photoAssetIds.length > 0 || Boolean(videoUrl);
-    if (wantsMedia && !isSuperAdmin(actor)) {
+    if (wantsMedia && !mediaAllowed) {
       return {
         ok: false,
-        message: "Only a Super Administrator can add, replace or remove event media.",
+        message: "You do not have permission to add, replace or remove programme media.",
       };
     }
 
@@ -339,12 +347,17 @@ export async function saveEvent(
       videoAssetId,
       videoUrl: videoAssetId ? null : videoUrl,
     };
-    const actorIsSuperAdmin = isSuperAdmin(actor);
+    /*
+     * `publish` is honoured only for the Super Admin; everyone else submits, and
+     * the approval requirement lives in `saveProgrammeRecord` so that a direct
+     * request cannot choose a different rule.
+     */
+    const submit = formData.get("submit") === "on";
 
-    // The write itself lives in `src/lib/admin/programmes.ts`, so the same SQL and
-    // the same publication rules can be exercised against a real database by
+    // The write itself lives in `src/lib/admin/programmes.ts`, so the same rules
+    // can be exercised against a real database by
     // scripts/prove-programme-publishing.ts, without a browser session.
-    const eventId: string | null = await saveProgrammeRecord(actor, {
+    const saved = await saveProgrammeRecord(actor, {
       id,
       title,
       summary,
@@ -356,25 +369,38 @@ export async function saveEvent(
       requiresRegistration,
       capacity,
       publish,
+      submit,
     });
+    const eventId = saved.id;
 
     /*
-     * Media is linked after the event exists. A non-Super-Admin save leaves the
-     * media exactly as it was rather than clearing it, so an events administrator
-     * editing the venue cannot accidentally delete the poster.
+     * Media is linked after the event exists. A save by someone without
+     * `event.media.manage` leaves the stored media exactly as it was rather than
+     * clearing it, so editing the venue cannot delete the banner, the photographs
+     * or the video someone else prepared.
      */
-    if (eventId && actorIsSuperAdmin) {
+    if (eventId && mediaAllowed) {
       await replaceEventMedia(eventId, media);
       await recordActivity(actor, {
         action: "event.media",
         entityType: "event",
         entityId: eventId,
-        summary: `Event media updated for “${title}”`,
+        summary: `Programme media updated for “${title}”`,
       });
     }
     revalidatePath("/admin/events");
+    revalidatePath("/admin/approvals");
     revalidatePath("/events");
-    return { ok: true, message: "Event saved." };
+
+    const message =
+      saved.approvalStatus === "approved"
+        ? "Programme saved and published."
+        : saved.approvalStatus === "pending"
+          ? "Programme saved and submitted. It stays off the public site until the Super Admin confirms it."
+          : saved.approvalStatus === "rejected"
+            ? "Programme saved. It was rejected earlier; save it again with “submit” to re-queue it."
+            : "Programme saved as a draft. It is not public.";
+    return { ok: true, message };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }

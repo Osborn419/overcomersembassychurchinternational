@@ -27,6 +27,8 @@ export type PermissionKey =
   | "leaderboard.manage"
   | "leaderboard.approve"
   | "events.manage"
+  | "events.approve"
+  | "event.media.manage"
   | "ministries.manage"
   | "branches.manage"
   | "announcements.manage"
@@ -69,6 +71,8 @@ export const PERMISSION_CATALOGUE: {
   { key: "leaderboard.manage", label: "Manage monthly scoring", group: "Recognition", description: "Run scoring cycles and prepare rankings." },
   { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before public announcement.", sensitive: true },
   { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
+  { key: "events.approve", label: "Confirm programmes for publication", group: "Programmes", description: "Review programmes submitted by an Events Administrator and approve or reject them for the public site. Approval is what publishes a programme.", sensitive: true },
+  { key: "event.media.manage", label: "Manage programme media", group: "Programmes", description: "Add, replace and remove the banner, photographs and video attached to a programme." },
   { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
   { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
   { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
@@ -108,8 +112,15 @@ export const ROLES: RoleDefinition[] = [
   {
     key: "media_admin",
     label: "Media Administrator",
-    description: "Runs the sermon archive, podcast and official social channels.",
-    permissions: ["media.manage", "content.manage", "announcements.manage"],
+    description:
+      "Runs the sermon archive, podcast and official social channels, and prepares programme media (banner, photographs, video).",
+    /*
+     * `events.manage` is here so a media administrator can open the programme
+     * editor the media sits in. It does not give them the right to put anything on
+     * the public site: publishing needs `events.approve`, which only the Super
+     * Admin holds.
+     */
+    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
     isSystem: true,
     sortOrder: 20,
   },
@@ -124,8 +135,9 @@ export const ROLES: RoleDefinition[] = [
   {
     key: "events_admin",
     label: "Events Administrator",
-    description: "Manages programmes, registrations and event communications.",
-    permissions: ["events.manage", "announcements.manage", "reports.view", "messages.manage"],
+    description:
+      "Prepares programmes, their media, registrations and event communications. Submits each programme to the Super Admin for confirmation.",
+    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 40,
   },

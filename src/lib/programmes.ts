@@ -90,10 +90,22 @@ export function eventTimeNote(event: Pick<EventRecord, "startsAt" | "endsAt" | "
   return `${startClock} to ${formatInTimezone(event.endsAt, zone)}, Ghana time.`;
 }
 
-/** A published, verified event as a programme. Returns `null` when it cannot be shown honestly. */
+/**
+ * A published, verified, approved event as a programme. Returns `null` when it
+ * cannot be shown honestly.
+ *
+ * Three conditions, because two of them can be set by different code paths:
+ * the row must be published, the church's content must be verified rather than a
+ * placeholder, and — since migration 011 — the Super Admin must have confirmed it.
+ * A record that predates the queue carries `approvalStatus` from the database
+ * (backfilled to `approved` if it was already published), so nothing that is
+ * public today disappears. Hand-built records in tests may omit it entirely.
+ */
 export function programmeFromEvent(event: EventRecord): Programme | null {
   if (!event.startsAt) return null;
   if (event.contentStatus !== "verified") return null;
+  if (event.isPublished === false) return null;
+  if (event.approvalStatus !== undefined && event.approvalStatus !== "approved") return null;
   const note = event.summary?.trim();
   return {
     slug: event.slug,

@@ -99,6 +99,20 @@ export interface EventRecord {
   capacity: number | null;
   contentStatus: string;
   registeredCount: number;
+  /**
+   * Confirmation state (migration 011). Optional because hand-built records in
+   * tests predate the queue; every row read from the database carries them.
+   *
+   * `approvalStatus` is the governance record — draft, pending, approved or
+   * rejected — and only `approved` may be public. The read model checks it as well
+   * as `isPublished`, so a programme cannot slip out through one column.
+   */
+  isPublished?: boolean;
+  approvalStatus?: string;
+  submittedAt?: string | null;
+  submittedByName?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
 }
 
 export interface MediaLinkRecord {
@@ -612,13 +626,21 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     capacity: number | null;
     content_status: string;
     registered_count: number;
+    is_published: boolean;
+    approval_status: string;
+    submitted_at: string | null;
+    submitted_by_name: string | null;
+    reviewed_at: string | null;
+    review_note: string | null;
   }>(
     await q(
       `SELECT e.id, e.slug, e.title, e.summary, e.description, e.category, e.starts_at,
               e.ends_at, e.timezone, e.venue, e.requires_registration, e.capacity,
-              e.content_status,
+              e.content_status, e.is_published, e.approval_status, e.submitted_at,
+              e.reviewed_at, e.review_note, submitter.full_name AS submitted_by_name,
               (SELECT COUNT(*)::int FROM event_registrations r WHERE r.event_id = e.id) AS registered_count
          FROM events e
+         LEFT JOIN profiles submitter ON submitter.id = e.submitted_by
         WHERE ($1::boolean = true OR e.is_published = true)
         ORDER BY e.starts_at ASC NULLS LAST, e.created_at DESC`,
       [includeDrafts],
@@ -638,6 +660,12 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     capacity: row.capacity,
     contentStatus: row.content_status,
     registeredCount: Number(row.registered_count) || 0,
+    isPublished: row.is_published,
+    approvalStatus: row.approval_status,
+    submittedAt: row.submitted_at,
+    submittedByName: row.submitted_by_name,
+    reviewedAt: row.reviewed_at,
+    reviewNote: row.review_note,
   }));
 }
 

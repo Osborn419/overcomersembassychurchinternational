@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { Notice } from "@/components/ui";
+import { Badge, Notice } from "@/components/ui";
 import { Field, Check } from "@/components/forms/form-shell";
 import { EventMediaManager, type MediaDraft } from "@/components/admin/event-media";
 import {
@@ -205,9 +205,16 @@ export function EventForm({
     isPublished: boolean;
     media?: MediaDraft;
     canManageMedia?: boolean;
+    /** Whether this actor may publish directly (Super Admin only). */
+    canPublish?: boolean;
+    approvalStatus?: string;
+    submittedAt?: string | null;
+    submittedByName?: string | null;
+    reviewNote?: string | null;
   };
 }) {
   const [state, action, pending] = useActionState<AdminState | null, FormData>(saveEvent, null);
+  const canPublish = event?.canPublish ?? false;
   const toLocal = (value: string | null) =>
     value ? new Date(value).toISOString().slice(0, 16) : "";
 
@@ -274,16 +281,70 @@ export function EventForm({
         initial={event?.media ?? { poster: null, photos: [], video: null }}
         canManage={event?.canManageMedia ?? true}
       />
-      <Check
-        name="publish"
-        label="Publish to the public site"
-        defaultChecked={event?.isPublished}
-      />
-      <p className="text-[11px] text-muted">Publishing requires a date/time and venue.</p>
-      <button type="submit" className="btn btn-primary" disabled={pending}>
-        {pending ? "Saving…" : "Save event"}
+      {/*
+        The control follows the permission, and the permission is enforced again on
+        the server: an events administrator sees "submit", and the action refuses a
+        crafted "publish" from the same account.
+      */}
+      {canPublish ? (
+        <Check name="publish" label="Publish to the public site" defaultChecked={event?.isPublished} />
+      ) : (
+        <Check
+          name="submit"
+          label="Submit to the Super Admin for confirmation"
+          defaultChecked={event?.approvalStatus === "pending"}
+        />
+      )}
+      <p className="text-[11px] text-muted">
+        {canPublish
+          ? "Publishing requires a date/time and venue. You are publishing as the Super Admin, so it goes live immediately."
+          : "A programme you submit is not public until the Super Admin confirms it. Changes to an approved programme are reviewed the same way."}
+      </p>
+
+      {event && <ApprovalNote event={event} canPublish={canPublish} />}
+
+      <button type="submit" className="btn btn-primary" disabled={pending} data-testid="save-event">
+        {pending ? "Saving…" : canPublish ? "Save & publish" : "Save & submit"}
       </button>
     </form>
+  );
+}
+
+/**
+ * What has happened to this programme so far, in the editor where the person who
+ * prepared it will look. The wording is deliberately plain: what the public can
+ * see, who is waiting to decide, and why something was rejected.
+ */
+function ApprovalNote({
+  event,
+  canPublish,
+}: {
+  event: {
+    approvalStatus?: string;
+    submittedAt?: string | null;
+    submittedByName?: string | null;
+    reviewNote?: string | null;
+  };
+  canPublish?: boolean;
+}) {
+  const status = event.approvalStatus ?? "draft";
+  const tone =
+    status === "approved" ? "success" : status === "rejected" ? "warn" : status === "pending" ? "pending" : "neutral";
+  const text =
+    status === "pending"
+      ? `Submitted${event.submittedByName ? ` by ${event.submittedByName}` : ""} and waiting for the Super Admin to confirm it. It is not visible to the public.`
+      : status === "rejected"
+        ? `Rejected by the Super Admin${event.reviewNote ? `: “${event.reviewNote}”` : ""}. It is not public. Correct it and submit it again.`
+        : status === "approved"
+          ? canPublish
+            ? "Approved and on the public site."
+            : "Approved and on the public site. Any change you save will be reviewed by the Super Admin before it is public again."
+          : "A draft. Nothing here is visible to the public.";
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rule bg-subtle px-3 py-2">
+      <Badge tone={tone}>{status}</Badge>
+      <p className="text-[11.5px] leading-relaxed text-fg-soft">{text}</p>
+    </div>
   );
 }
 

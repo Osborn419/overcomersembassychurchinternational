@@ -36,7 +36,8 @@ const CLIENT_ROLES = ["anon", "authenticated"] as const;
 
 /**
  * Build a database shaped like a Supabase project:
- * roles first, default privileges second, then every migration from 002 to 010.
+ * roles first, default privileges second, then the migrations up to the RLS step
+ * (010), then the additive steps that follow it.
  */
 async function openLikeSupabase(): Promise<PGlite> {
   const pg = await PGlite.create();
@@ -45,10 +46,23 @@ async function openLikeSupabase(): Promise<PGlite> {
     "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;",
   );
 
-  const last = MIGRATIONS[MIGRATIONS.length - 1];
-  assert.equal(last?.name, "010_message_delivery", "010 must remain the last migration");
+  /*
+   * The RLS step must run after every migration that creates a table (a table
+   * created later would be born exposed to the Supabase roles) and may itself be
+   * followed only by additive changes. 011 adds columns to `events` and creates no
+   * table, so it is allowed after it — and is applied here to prove that.
+   */
+  const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
+  assert.notEqual(rlsIndex, -1, "the RLS migration (010_message_delivery) must exist");
+  for (const migration of MIGRATIONS.slice(rlsIndex + 1)) {
+    assert.doesNotMatch(
+      migration.sql,
+      /CREATE\s+TABLE/i,
+      `${migration.name} runs after the RLS step, so it must not create a table`,
+    );
+  }
 
-  for (const migration of MIGRATIONS.slice(0, -1)) {
+  for (const migration of MIGRATIONS.slice(0, rlsIndex)) {
     await pg.exec(migration.sql);
   }
 
@@ -60,7 +74,9 @@ async function openLikeSupabase(): Promise<PGlite> {
     "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
   );
 
-  await pg.exec(last!.sql);
+  for (const migration of MIGRATIONS.slice(rlsIndex)) {
+    await pg.exec(migration.sql);
+  }
 
   return pg;
 }

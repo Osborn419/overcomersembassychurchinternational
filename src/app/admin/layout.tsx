@@ -50,6 +50,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     ...(can(actor, "events.manage")
       ? [{ href: "/admin/events", label: "Events", icon: "calendar" as const }]
       : []),
+    ...(can(actor, "events.approve")
+      ? [{ href: "/admin/approvals", label: "Confirm programmes", icon: "shield" as const }]
+      : []),
     ...(can(actor, "announcements.manage")
       ? [{ href: "/admin/announcements", label: "Announcements", icon: "bell" as const }]
       : []),
