@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PROGRAMME_TIMEZONE } from "@/lib/confirmed-programmes";
-import type { Programme } from "@/lib/programmes";
+import { monthsWithProgrammes, programmesOnDate, type Programme } from "@/lib/programmes";
 
 /**
  * A month grid of the programmes the church has published or confirmed.
@@ -44,16 +44,9 @@ export type ProgrammeCalendarProps = {
 export function ProgrammeCalendar({ programmes, from, maxMonths = 3 }: ProgrammeCalendarProps) {
   if (programmes.length === 0) return null;
 
-  const byDate = new Map<string, Programme[]>();
-  for (const programme of programmes) {
-    const existing = byDate.get(programme.date) ?? [];
-    existing.push(programme);
-    byDate.set(programme.date, existing);
-  }
-
-  const months = [...new Set(programmes.map((programme) => programme.date.slice(0, 7)))]
-    .filter((month) => `${month}-31` >= from)
-    .slice(0, maxMonths);
+  // The same helpers the integration test uses, so the grid cannot disagree
+  // with what the test calls "the correct calendar day".
+  const months = monthsWithProgrammes(programmes, from, maxMonths);
 
   if (months.length === 0) return null;
 
@@ -88,7 +81,7 @@ export function ProgrammeCalendar({ programmes, from, maxMonths = 3 }: Programme
               {cells.map((day, index) => {
                 if (day === null) return <span key={`blank-${index}`} aria-hidden />;
                 const iso = `${month}-${String(day).padStart(2, "0")}`;
-                const entries = byDate.get(iso) ?? [];
+                const entries = programmesOnDate(programmes, iso);
                 const isPast = iso < from;
                 if (entries.length === 0) {
                   return (
@@ -108,6 +101,8 @@ export function ProgrammeCalendar({ programmes, from, maxMonths = 3 }: Programme
                     key={iso}
                     href={first.href}
                     data-testid="calendar-programme-day"
+                    data-date={iso}
+                    data-programme-slug={first.slug}
                     title={`${first.title} — ${first.timeNote}`}
                     className="flex aspect-square flex-col items-center justify-center rounded-md border border-[color:var(--t-accent)]/45 bg-[color:var(--t-accent)]/12 text-[12px] font-semibold text-fg transition-colors hover:border-[color:var(--t-accent)]"
                   >

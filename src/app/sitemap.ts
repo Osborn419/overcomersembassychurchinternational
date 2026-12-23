@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 
 import { getEvents, getSermons, getTeachings } from "@/lib/content";
+import { mergeProgrammes } from "@/lib/programmes";
 import { siteUrl } from "@/lib/env";
 
 /**
@@ -104,11 +105,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     });
   }
 
-  for (const event of events) {
-    if (!event.slug) continue;
+  /*
+   * Programme pages come from the same read model the pages render, so the
+   * sitemap cannot advertise a draft, an unverified record or a duplicate of a
+   * programme the church already confirmed.
+   */
+  for (const programme of mergeProgrammes({ events })) {
+    if (!programme.slug) continue;
     entries.push({
-      url: url(`/events/${event.slug}`),
-      lastModified: event.startsAt ? new Date(event.startsAt) : now,
+      url: url(programme.href),
+      lastModified: programme.startsAt ? new Date(programme.startsAt) : now,
       changeFrequency: "monthly",
       priority: 0.6,
     });

@@ -15,6 +15,7 @@ import {
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
 import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { findProgramme, mergeProgrammes } from "@/lib/programmes";
 
 export const dynamic = "force-dynamic";
 
@@ -31,10 +32,16 @@ export async function generateMetadata({
       description: programme.note,
     };
   }
-  const events = await getEvents();
-  const event = events.find((e) => e.slug === slug);
-  return event
-    ? { title: event.title, description: event.summary ?? undefined }
+  // The same read model the list, homepage, calendar, sitemap and the assistant
+  // use: a draft, an unverified record or a programme already represented by the
+  // church's confirmed overlay is not a page.
+  const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
+  const entry = findProgramme(list, slug);
+  return entry
+    ? {
+        title: `${entry.title} — ${programmeDateLong(entry.date)}`,
+        description: entry.note,
+      }
     : { title: "Programme not found" };
 }
 
@@ -171,24 +178,36 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     );
   }
 
-  // Fall back to a published database record, if one exists.
-  const events = await getEvents();
-  const event = events.find((e) => e.slug === slug);
-  if (!event) notFound();
+  /*
+   * Fall back to a published database record — through the canonical read model,
+   * so publication and deduplication mean here exactly what they mean on the
+   * list, the homepage, the calendar, the sitemap and in the assistant briefing.
+   * A record that is unpublished, unverified, undated, or already represented by
+   * the church's confirmed overlay has no page of its own.
+   */
+  const events = await getEvents().catch(() => []);
+  const entry = findProgramme(mergeProgrammes({ events }), slug);
+  const event = entry?.source === "published" ? events.find((row) => row.slug === entry.slug) : undefined;
+  if (!entry || !event) notFound();
 
   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
-  const missing = !event.venue || !event.startsAt;
+  const missing = !entry.venue || !entry.startsAt;
 
   return (
     <>
       <PageHero
         eyebrow="Programme"
-        title={event.title}
+        title={entry.title}
         intro={event.summary ?? undefined}
-        caption={event.venue ?? undefined}
+        caption={entry.venue ?? programmeDateLong(entry.date)}
       />
-      <section className="bg-canvas py-16 sm:py-20">
+      <section
+        className="bg-canvas py-16 sm:py-20"
+        data-testid="programme-detail"
+        data-programme-slug={entry.slug}
+        data-programme-date={entry.date}
+      >
         <div className="container-page grid gap-10 lg:grid-cols-[1.55fr_1fr] lg:gap-14">
           <div className="min-w-0">
             {media.poster && (
@@ -276,13 +295,21 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <dl className="mt-4 space-y-3 text-[13px]">
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Date</dt>
-                  <dd className="text-right text-fg-soft">
-                    {event.startsAt ? formatInTimezone(event.startsAt, event.timezone) : "Not supplied"}
+                  <dd className="text-right text-fg-soft" data-testid="programme-detail-date">
+                    {programmeDateLong(entry.date)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Time</dt>
+                  <dd className="text-right text-fg-soft" data-testid="programme-detail-time">
+                    {entry.timeNote}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Venue</dt>
-                  <dd className="text-right text-fg-soft">{event.venue ?? "Not supplied"}</dd>
+                  <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
+                    {entry.venue ?? "Not supplied"}
+                  </dd>
                 </div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Category</dt>

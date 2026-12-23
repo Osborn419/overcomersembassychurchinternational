@@ -89,7 +89,13 @@ export default async function EventsPage() {
               {list.map((programme, index) => {
                 const parts = programmeDateParts(programme.date);
                 return (
-                  <li key={programme.slug} className="group relative">
+                  <li
+                    key={programme.slug}
+                    className="group relative"
+                    data-testid="programme-list-item"
+                    data-programme-slug={programme.slug}
+                    data-programme-source={programme.source}
+                  >
                     <Link
                       href={programme.href}
                       className="flex h-full flex-col overflow-hidden rounded-[18px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45"

@@ -218,3 +218,34 @@ export function assistantProgrammeLines(list: readonly Programme[]): string[] {
   );
   return lines;
 }
+
+/** The canonical lookup for a programme detail page. */
+export function findProgramme(list: readonly Programme[], slug: string): Programme | null {
+  return list.find((programme) => programme.slug === slug) ?? null;
+}
+
+/** Every programme on one civil date, in list order. */
+export function programmesOnDate(list: readonly Programme[], date: string): Programme[] {
+  return list.filter((programme) => programme.date === date);
+}
+
+/**
+ * The `YYYY-MM` months that still hold a programme, in order, capped.
+ * Shared by the calendar component and its tests so the grid and the
+ * assertions cannot disagree about which months exist.
+ */
+export function monthsWithProgrammes(
+  list: readonly Programme[],
+  from: string,
+  maxMonths = 3,
+): string[] {
+  return [...new Set(list.map((programme) => programme.date.slice(0, 7)))]
+    .filter((month) => `${month}-31` >= from)
+    .sort()
+    .slice(0, maxMonths);
+}
+
+/** Sitemap paths for the programmes that are actually public. */
+export function programmePaths(list: readonly Programme[]): string[] {
+  return [...new Set(list.map((programme) => programme.href))].sort();
+}

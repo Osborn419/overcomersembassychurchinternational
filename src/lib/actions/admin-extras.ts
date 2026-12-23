@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { q, queryOne } from "@/lib/db";
 import { getActor } from "@/lib/auth/session";
 import { actionErrorMessage } from "@/lib/auth/guards";
+import { saveProgrammeRecord } from "@/lib/admin/programmes";
 import { recordActivity } from "@/lib/audit";
 import { type PermissionKey, isSuperAdmin, requirePermission } from "@/lib/rbac";
 import {
@@ -340,41 +341,22 @@ export async function saveEvent(
     };
     const actorIsSuperAdmin = isSuperAdmin(actor);
 
-    let eventId = id;
-    if (id) {
-      await q(
-        `UPDATE events SET title = $2, summary = $3, description = $4, category = $5, starts_at = $6,
-                ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
-                is_published = $11, content_status = CASE WHEN $11 THEN 'verified' ELSE content_status END,
-                updated_at = now()
-          WHERE id = $1`,
-        [id, title, summary, description, category, startsAt, endsAt, venue, requiresRegistration, capacity, publish],
-      );
-      await recordActivity(actor, {
-        action: "event.update",
-        entityType: "event",
-        entityId: id,
-        summary: `Updated event “${title}”`,
-      });
-    } else {
-      const slug = `${title.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 50)}-${Math.random().toString(36).slice(2, 5)}`;
-      const rows = await q<{ id: string }>(
-        `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
-                             requires_registration, capacity, is_published, content_status, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-        [
-          slug, title, summary, description, category, startsAt, endsAt, venue,
-          requiresRegistration, capacity, publish, publish ? "verified" : "placeholder", actor.id,
-        ],
-      );
-      eventId = rows[0]?.id ?? null;
-      await recordActivity(actor, {
-        action: "event.create",
-        entityType: "event",
-        entityId: rows[0]?.id,
-        summary: `Created event “${title}”`,
-      });
-    }
+    // The write itself lives in `src/lib/admin/programmes.ts`, so the same SQL and
+    // the same publication rules can be exercised against a real database by
+    // scripts/prove-programme-publishing.ts, without a browser session.
+    const eventId: string | null = await saveProgrammeRecord(actor, {
+      id,
+      title,
+      summary,
+      description,
+      category,
+      startsAt,
+      endsAt,
+      venue,
+      requiresRegistration,
+      capacity,
+      publish,
+    });
 
     /*
      * Media is linked after the event exists. A non-Super-Admin save leaves the

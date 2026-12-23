@@ -48,6 +48,11 @@ yarn-error.log*
 # Unwatermarked or unconsented source material still lives in /private-assets,
 # which stays ignored above.
 
+# Embedded database directory used by the programme-publishing proof.
+/.pglite-proof
+# Rendered evidence from the proof run — the screenshots live in CI artefacts.
+/artifacts
+
 # Connector downloads (reference copies, never committed or served)
 google_drive/
 
