@@ -255,7 +255,11 @@ try {
     if (message.type() !== "error") return;
     const value = message.text();
     if (/hydrat/i.test(value)) return;
-    consoleErrors.push(value.slice(0, 200));
+    const where = message.location?.()?.url ?? "";
+    /* The browser's own speculative request for /favicon.ico is not a resource
+       this site publishes; the icons are declared in the document head. */
+    if (where.endsWith("/favicon.ico") || value.includes("/favicon.ico")) return;
+    consoleErrors.push(`${value.slice(0, 160)}${where ? ` [${where}]` : ""}`);
   });
 
   /*
