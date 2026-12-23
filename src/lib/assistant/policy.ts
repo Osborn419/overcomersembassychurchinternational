@@ -15,7 +15,8 @@
  * an offer to connect a person beats a confident invention every time.
  */
 import { CHURCH, GIVING_ACCOUNTS } from "@/lib/church";
-import { ASSISTANT_LINKS, type AssistantLink, KNOWLEDGE_BASE } from "./knowledge";
+import { ASSISTANT_LINKS, buildKnowledgeBase, type AssistantLink } from "./knowledge";
+import type { Programme } from "@/lib/programmes";
 
 /** Human support, assembled once so every refusal points at the same place. */
 export const HUMAN_SUPPORT = {
@@ -25,7 +26,12 @@ export const HUMAN_SUPPORT = {
   helpHref: ASSISTANT_LINKS.help.href,
 } as const;
 
-export const SYSTEM_PROMPT = `You are the OECI AI Church Assistant on the official website of ${CHURCH.name}.
+/**
+ * The system prompt. Built per request when the route has a programme list, so
+ * the assistant reads the published church calendar, not a stale copy of it.
+ */
+export function buildSystemPrompt(programmes?: readonly Programme[]): string {
+  return `You are the OECI AI Church Assistant on the official website of ${CHURCH.name}.
 
 You help visitors understand the church and use this website. You answer in warm, plain English, in short paragraphs (two to four sentences unless the visitor asks for detail). You are speaking to people who may be on a phone, first-time visitors, members and people planning a journey.
 
@@ -42,7 +48,11 @@ ABSOLUTE RULES
 10. Formatting: plain text only. No markdown headings, no tables, no emoji, no bold. You may use short paragraphs and simple hyphen bullets.
 
 FACTS (the only source you may use)
-${KNOWLEDGE_BASE}`;
+${buildKnowledgeBase(programmes)}`;
+}
+
+/** The static prompt: the confirmed overlay only, with no database read. */
+export const SYSTEM_PROMPT = buildSystemPrompt();
 
 export type GuardVerdict =
   | { action: "answer" }

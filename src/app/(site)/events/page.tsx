@@ -3,13 +3,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
-import { getEvents } from "@/lib/content";
-import { formatInTimezone } from "@/lib/academy/periods";
+import { ProgrammeCalendar } from "@/components/site/programme-calendar";
+import { getEvents, type EventRecord } from "@/lib/content";
 import {
   programmeDateLong,
   programmeDateParts,
-  upcomingProgrammes,
+  todayInChurchTime,
 } from "@/lib/confirmed-programmes";
+import { mergeProgrammes, nextProgramme } from "@/lib/programmes";
 import { CHURCH } from "@/lib/church";
 import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
@@ -22,22 +23,26 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function EventsPage() {
-  const events = await getEvents();
-  const upcoming = upcomingProgrammes();
+  let events: EventRecord[] = [];
+  try {
+    events = await getEvents();
+  } catch {
+    // A preview without a database still shows the church's confirmed dates.
+    events = [];
+  }
 
   /*
-   * One programme, one card. The confirmed programmes are described both by the
-   * read-only overlay (`upcomingProgrammes`) and, since publication, by real
-   * `events` rows. Showing both would list each programme twice, so the calendar
-   * list excludes any slug the overlay already presents and keeps only genuinely
-   * additional published events.
+   * One programme, one card, one source.
+   *
+   * `mergeProgrammes` is the same read model the homepage band and the AI
+   * assistant use. A programme published in /admin/events appears here, on the
+   * homepage and in the assistant's briefing together; an unpublished one leaves
+   * all three together; and a programme the church had already confirmed is not
+   * listed twice once it is published.
    */
-  const overlaySlugs = new Set(upcomingProgrammes().map((programme) => programme.slug));
-  const confirmed = events.filter(
-    (event) =>
-      event.startsAt && event.contentStatus === "verified" && !overlaySlugs.has(event.slug),
-  );
-  const next = upcoming[0];
+  const list = mergeProgrammes({ events });
+  const next = nextProgramme(list);
+  const today = todayInChurchTime();
 
   return (
     <>
@@ -58,8 +63,8 @@ export default async function EventsPage() {
         }
       />
 
-      {/* ------------------------------------------------- confirmed dates */}
-      <section className="bg-canvas py-16 sm:py-20">
+      {/* ----------------------------------------------------- programmes */}
+      <section id="programmes" className="bg-canvas py-16 sm:py-20">
         <div className="container-page">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -68,10 +73,10 @@ export default async function EventsPage() {
                 Upcoming programmes
               </h2>
             </div>
-            <Badge tone="success">{upcoming.length} confirmed</Badge>
+            <Badge tone="success">{list.length} upcoming</Badge>
           </div>
 
-          {upcoming.length === 0 ? (
+          {list.length === 0 ? (
             <div className="mt-8">
               <EmptyState
                 title="No upcoming programmes are confirmed"
@@ -81,12 +86,12 @@ export default async function EventsPage() {
             </div>
           ) : (
             <ul className="mt-8 grid gap-5 lg:grid-cols-3">
-              {upcoming.map((programme, index) => {
+              {list.map((programme, index) => {
                 const parts = programmeDateParts(programme.date);
                 return (
                   <li key={programme.slug} className="group relative">
                     <Link
-                      href={`/events/${programme.slug}`}
+                      href={programme.href}
                       className="flex h-full flex-col overflow-hidden rounded-[18px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45"
                     >
                       <div className="flex items-stretch gap-5 border-b border-rule bg-subtle px-6 py-5">
@@ -145,38 +150,27 @@ export default async function EventsPage() {
         </div>
       </section>
 
-      {/* --------------------------------------------- published DB records */}
-      {confirmed.length > 0 && (
-        <section className="border-t border-rule bg-surface py-16 sm:py-20">
+      {/* --------------------------------------------------------- calendar */}
+      {list.length > 0 && (
+        <section id="calendar" className="border-t border-rule bg-canvas py-16 sm:py-20">
           <div className="container-page">
-            <p className="eyebrow text-[color:var(--t-accent)]">Published programmes</p>
-            <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
-              From the church calendar
-            </h2>
-            <ul className="mt-8 grid gap-5 md:grid-cols-2">
-              {confirmed.map((event) => (
-                <li key={event.id} className="card card-hover overflow-hidden">
-                  <div className="border-b border-rule bg-subtle px-6 py-5">
-                    <Badge tone="gold">{event.category}</Badge>
-                    <h3 className="mt-2.5 font-display text-xl text-fg">
-                      <Link href={`/events/${event.slug}`} className="hover:text-[color:var(--t-accent)]">
-                        {event.title}
-                      </Link>
-                    </h3>
-                    {event.startsAt && (
-                      <p className="mt-1.5 text-[12.5px] text-muted">
-                        {formatInTimezone(event.startsAt)}
-                      </p>
-                    )}
-                  </div>
-                  {event.summary && (
-                    <p className="px-6 py-5 text-[13.5px] leading-relaxed text-fg-soft">
-                      {event.summary}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="eyebrow text-[color:var(--t-accent)]">Calendar</p>
+                <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
+                  The months ahead
+                </h2>
+              </div>
+              <Link
+                href="/events#programmes"
+                className="text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4"
+              >
+                See every programme
+              </Link>
+            </div>
+            <div className="mt-8">
+              <ProgrammeCalendar programmes={list} from={today} />
+            </div>
           </div>
         </section>
       )}

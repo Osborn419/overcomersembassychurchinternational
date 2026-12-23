@@ -78,6 +78,53 @@ try {
     if (!metrics.overflow && metrics.brokenImages === 0) pass(`${path} fits 390 px with every image loaded`);
   }
 
+  /* ------------------------------------------------- programe experience */
+  // The programme band and the calendar are the visible half of the publishing
+  // pipeline: if the church publishes a programme and it does not fit a phone,
+  // the visitor never sees it. Photographs of both are kept as artifacts.
+  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  const band = await page.evaluate(() => {
+    const section = document.querySelector('[data-testid="home-programme-band"]');
+    if (!section) return null;
+    const spotlight = section.querySelector('[data-testid="next-programme"]');
+    const heading = section.querySelector("h2");
+    return {
+      spotlight: Boolean(spotlight),
+      text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+      heading: (heading?.textContent || "").trim(),
+      overflow: section.scrollWidth > section.clientWidth + 1,
+      height: Math.round(section.getBoundingClientRect().height),
+    };
+  });
+  if (!band) {
+    fail("the homepage programme band is missing at 390 px");
+  } else {
+    if (!band.spotlight) fail("the homepage band has no next-programme spotlight");
+    else if (!/Next programme/i.test(band.text)) fail(`the spotlight does not read as the next programme: "${band.text}"`);
+    else pass(`the homepage shows the next programme on a phone: "${band.text.slice(0, 90)}…"`);
+    if (band.overflow) fail("the homepage programme band scrolls sideways at 390 px");
+    await shoot(page, "home-programme-band", '[data-testid="home-programme-band"]');
+  }
+
+  await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });
+  const calendar = await page.evaluate(() => {
+    const calendar = document.querySelector('[data-testid="programme-calendar"]');
+    if (!calendar) return null;
+    return {
+      months: calendar.querySelectorAll("div > p").length,
+      marked: calendar.querySelectorAll('[data-testid="calendar-programme-day"]').length,
+      overflow: calendar.scrollWidth > calendar.clientWidth + 1,
+    };
+  });
+  if (!calendar) {
+    fail("the events calendar is missing at 390 px");
+  } else {
+    if (calendar.marked === 0) fail("the events calendar shows no marked programme days");
+    else pass(`the events calendar marks ${calendar.marked} programme day(s) at 390 px`);
+    if (calendar.overflow) fail("the events calendar scrolls sideways at 390 px");
+    await shoot(page, "events-calendar", '[data-testid="programme-calendar"]');
+  }
+
   /* --------------------------------------------------------- footer targets */
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
   const footer = await page.evaluate(() => {

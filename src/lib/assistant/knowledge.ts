@@ -15,7 +15,8 @@
  *      that exists, which is also what keeps a model from inventing a URL.
  */
 import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, DAY_NAMES } from "@/lib/church";
-import { CONFIRMED_PROGRAMMES, SUNDAY_VENUE } from "@/lib/confirmed-programmes";
+import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
+import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
 import { MINISTRY_MEDIUM, VISION_AIMS } from "@/lib/vision";
 
@@ -73,17 +74,18 @@ function serviceLine(key: string): string {
   return `${service.name}: ${day}, ${service.start}–${service.end} (${service.timezone})`;
 }
 
-function programmeLines(): string {
-  return CONFIRMED_PROGRAMMES.map((programme) => {
-    const when = new Date(`${programme.date}T12:00:00Z`).toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-    const venue = programme.venue ? ` Venue: ${programme.venue}.` : "";
-    return `- ${programme.title} — ${when}. ${programme.note}${venue} ${programme.timeNote}`;
-  }).join("\n");
+/**
+ * The programme section of the briefing.
+ *
+ * It is the same merged list the homepage and /events render, so the assistant
+ * can describe a programme the church published in the admin — and cannot
+ * describe one the church has unpublished — without a second copy of the data.
+ * When no list is supplied (a unit test, a preview with no database) the merged
+ * list still falls back to the church's confirmed overlay.
+ */
+function programmeSection(programmes?: readonly Programme[]): string {
+  const list = programmes ?? mergeProgrammes({});
+  return assistantProgrammeLines(list).join("\n");
 }
 
 /**
@@ -92,7 +94,7 @@ function programmeLines(): string {
  * It is written as a factual record rather than as prose, because the model is
  * told to answer only from it and to quote times, numbers and names exactly.
  */
-export function buildKnowledgeBase(): string {
+export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
   const accounts = GIVING_ACCOUNTS.map(
     (account) => `- ${account.network}: ${account.number} — registered name ${account.registeredName} (${account.heldBy})`,
   ).join("\n");
@@ -118,9 +120,8 @@ export function buildKnowledgeBase(): string {
     "All times are Ghana time (Africa/Accra). They do not shift for the visitor's timezone.",
     "Branch-level service times have not been supplied. Do not state times for branches.",
     "",
-    "=== CONFIRMED PROGRAMMES ===",
-    programmeLines(),
-    "Only these dates are confirmed. Do not invent programmes, themes, speakers, ticket prices or times that are not written here.",
+    "=== PROGRAMMES (published in the church calendar, or confirmed directly) ===",
+    programmeSection(programmes),
     "",
     "=== VISION AND MISSION ===",
     "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
