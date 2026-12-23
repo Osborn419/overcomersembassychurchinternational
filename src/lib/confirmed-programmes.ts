@@ -145,7 +145,7 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
 ];
 
 /** Today's civil date in the church's timezone, as YYYY-MM-DD. */
-function todayInChurchTime(): string {
+export function todayInChurchTime(): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: PROGRAMME_TIMEZONE,
     year: "numeric",
