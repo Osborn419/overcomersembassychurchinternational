@@ -189,7 +189,15 @@ finally {
     $result = Invoke-ClusterCleanup -Clusters $bothClusters -PgCtlPath $runningStub -WorkRoot $workRoot -Archive $arch -WarningAction SilentlyContinue -WarningVariable cleanupWarnings
     Assert-True ($result.Ok -eq $true) 'a normal cleanup reports success'
     if ($result.Ok -ne $true) {
-        Write-Output ('::error title=cleanup detail::kept=' + ($result.Preserved -join ',') + ' ; warnings=' + (($cleanupWarnings | Out-String).Trim()))
+        $flatWarnings = (($cleanupWarnings | Out-String) -replace '\r?\n', ' | ').Trim()
+        $diagnostic = 'kept=' + ($result.Preserved -join ',') + ' ; warnings=' + $flatWarnings
+        if ($Error.Count -gt 0) {
+            $diagnostic = $diagnostic + ' ; lastError=' + (($Error[0] | Out-String) -replace '\r?\n', ' | ')
+        }
+        $direct = Remove-ScratchCluster -Name 'source' -PgCtlPath $runningStub -DataDir $srcDir -Port 55561 -WaitSeconds 2 -WarningAction SilentlyContinue -WarningVariable directWarnings
+        $diagnostic = $diagnostic + ' ; directOk=' + $direct + ' ; directWarnings=' + ((($directWarnings | Out-String) -replace '\r?\n', ' | ').Trim())
+        if ($diagnostic.Length -gt 5000) { $diagnostic = $diagnostic.Substring(0, 5000) }
+        Write-Output ('::error title=cleanup detail::' + $diagnostic)
     }
     Assert-True (-not (Test-Path -LiteralPath $srcDir)) 'the source cluster directory is removed'
     Assert-True (-not (Test-Path -LiteralPath $rstDir)) 'the restore cluster directory is removed'

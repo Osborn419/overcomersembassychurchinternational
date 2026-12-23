@@ -84,12 +84,14 @@ function Stop-ScratchCluster {
     }
 
     $stopCode = -1
+    $stopError = ''
     try {
         & $PgCtlPath -D $DataDir -m fast -w stop 2>&1 | Out-Null
         $stopCode = $LASTEXITCODE
     }
     catch {
         $stopCode = -1
+        $stopError = ' (' + $_.Exception.Message + ')'
     }
 
     # pg_ctl can return non-zero for a stop that is merely slow, so the exit
@@ -102,7 +104,7 @@ function Stop-ScratchCluster {
         Start-Sleep -Milliseconds 500
     }
 
-    Write-Warning ("Cluster '{0}' on port {1} may still be running (pg_ctl stop exit code {2}). Keeping {3}. Stop it by hand with: pg_ctl -D ""{3}"" -m fast stop" -f $Name, $Port, $stopCode, $DataDir)
+    Write-Warning ("Cluster '{0}' on port {1} may still be running (pg_ctl stop exit code {2}{4}). Keeping {3}. Stop it by hand with: pg_ctl -D ""{3}"" -m fast stop" -f $Name, $Port, $stopCode, $DataDir, $stopError)
     return $false
 }
 
