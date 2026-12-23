@@ -53,3 +53,37 @@ test("the backup rehearsal fixture loads on a plain PostgreSQL server", async (t
   const again = await pg.query<{ messages: number }>("SELECT count(*)::int AS messages FROM contact_messages");
   assert.equal(again.rows[0]?.messages, 3, "the fixture is re-runnable without duplicating rows");
 });
+
+/*
+ * The Stage 3 here-string in docs/OPERATIONS.md must stay valid SQL. A single
+ * misplaced quote inside a PowerShell single-quoted here-string is silent until
+ * the restore drill fails at the worst possible moment, so the block is read out
+ * of the document and executed as-is.
+ */
+test("the Stage 3 role and schema block in the runbook is valid SQL", async (t) => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+
+  const doc = readFileSync("docs/OPERATIONS.md", "utf8");
+  const match = doc.match(
+    /\nDO \$\$\nBEGIN\n  IF NOT EXISTS \(SELECT 1 FROM pg_roles WHERE rolname = 'anon'\)[\s\S]*?DROP SCHEMA public CASCADE;/,
+  );
+  assert.ok(match, "the Stage 3 block must still be present in docs/OPERATIONS.md");
+
+  await pg.exec(match![0]);
+
+  const roles = await pg.query<{ rolname: string }>(
+    `SELECT rolname FROM pg_roles
+      WHERE rolname IN ('anon', 'authenticated', 'service_role') ORDER BY rolname`,
+  );
+  assert.deepEqual(
+    roles.rows.map((row) => row.rolname),
+    ["anon", "authenticated", "service_role"],
+    "ordinary string literals, not doubled quotes",
+  );
+
+  const publicSchema = await pg.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = 'public'",
+  );
+  assert.equal(publicSchema.rows[0]?.n, 0, "the block ends by dropping the template's public schema");
+});

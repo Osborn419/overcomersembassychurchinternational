@@ -133,6 +133,7 @@ exported* lists exactly what is missing.
 | 7-Zip | `C:\Program Files\7-Zip\7z.exe` | `& $SevenZip i` shows `7z` with `AES` |
 | PostgreSQL 17 **server** binaries for the drill | the same EDB installer, or the "PostgreSQL Server" component | `initdb.exe` exists next to `pg_dump.exe` |
 | Backup directory | `D:\oeci-backups` (not the system drive) | free space ≥ 3 × the database size |
+| Supabase root CA | `C:\oeci-backup\prod-ca-2021.crt` | starts with `-----BEGIN CERTIFICATE-----`; downloaded from *Project Settings → Database → SSL Configuration* |
 
 The drill needs a throwaway PostgreSQL **server**, and Docker is not available. If the machine
 only has the client tools, install the PostgreSQL 17 server component once (`initdb` and `pg_ctl`
@@ -175,9 +176,116 @@ Finally delete the rehearsal:
 Remove-Item -Recurse -Force $Drill
 ```
 
+### The connection, and TLS that is never optional
+
+Every command below talks to Supabase with **`PGSSLMODE=verify-full`**: the server certificate must
+chain to the Supabase root CA *and* match the host name, or libpq refuses to connect. There is no
+fallback to `require`, `prefer` or plaintext anywhere in this document, and no code path downgrades
+the connection.
+
+| Profile | Host | Port | User |
+| --- | --- | --- | --- |
+| `direct` (preferred) | `db.<project-ref>.supabase.co` | **5432** | `postgres` |
+| `session-pooler` (IPv4, when the direct endpoint is unreachable) | `aws-0-<region>.pooler.supabase.com` | **5432** | `postgres.<project-ref>` |
+
+**Never port 6543.** That is the transaction pooler: it cannot hold the snapshot `pg_dump` needs and
+it is not what the application uses. Both profiles above use session mode on 5432.
+
+The root CA is downloaded once, from the dashboard: *Project Settings → Database → SSL
+Configuration → Download certificate*. Save it as
+`C:\oeci-backup\prod-ca-2021.crt`. It is a public certificate, not a secret, but it must be the file
+the dashboard gave you — the preflight checks that it exists and begins with
+`-----BEGIN CERTIFICATE-----`.
+
+### Preflight — run before Stage 1 and before the production read in Stage 3
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$Psql      = Join-Path $PgBin 'psql.exe'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
+
+function Assert-SupabaseTarget {
+  param(
+    [Parameter(Mandatory)][string]$TargetHost,
+    [Parameter(Mandatory)][string]$TargetUser,
+    [Parameter(Mandatory)][int]$TargetPort,
+    [string]$TargetDatabase = 'postgres'
+  )
+
+  if (-not (Test-Path -LiteralPath $CaFile)) {
+    throw "Root CA not found at $CaFile. Download it from Project Settings -> Database -> SSL Configuration."
+  }
+  if ((Get-Content -LiteralPath $CaFile -TotalCount 1) -notmatch 'BEGIN CERTIFICATE') {
+    throw "$CaFile is not a PEM certificate. Do not continue with an unverified connection."
+  }
+  if ($TargetPort -ne 5432) {
+    throw "Port $TargetPort is not a session connection. Use 5432; never 6543."
+  }
+
+  $env:PGSSLMODE       = 'verify-full'
+  $env:PGSSLROOTCERT   = $CaFile
+  $env:PGCONNECT_TIMEOUT = '15'
+
+  $probe = & $Psql -h $TargetHost -p $TargetPort -U $TargetUser -d $TargetDatabase -At -F '|' -c @'
+SELECT current_user,
+       current_database(),
+       coalesce((SELECT ssl::text    FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'),
+       coalesce((SELECT version     FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'none'),
+       (to_regclass('public.schema_migrations') IS NOT NULL)::text
+'@
+  if ($LASTEXITCODE -ne 0) {
+    throw "Preflight connection to ${TargetHost}:${TargetPort} failed (exit $LASTEXITCODE). If this is the direct endpoint, switch Profile to 'session-pooler'. Do not relax TLS."
+  }
+
+  $f = ($probe | Select-Object -First 1) -split '\|'
+  if ($f.Count -lt 5) { throw "Preflight returned an unexpected row: $probe" }
+  if ($f[2] -ne 'true') { throw "The connection is not encrypted (pg_stat_ssl.ssl = $($f[2])). Refusing to continue." }
+  if ($f[0] -ne $TargetUser) { throw "Connected as '$($f[0])', expected '$TargetUser'." }
+  if ($f[1] -ne $TargetDatabase) { throw "Connected to database '$($f[1])', expected '$TargetDatabase'." }
+  if ($f[4] -ne 'true') { throw "The target has no public.schema_migrations. This is not the church database." }
+
+  if ($TargetUser -like 'postgres.*') {
+    if ($TargetUser -ne "postgres.$ProjectRef") {
+      throw "The pooler user '$TargetUser' does not belong to project '$ProjectRef'."
+    }
+  } elseif ($TargetHost -notlike "*$ProjectRef*") {
+    throw "The host '$TargetHost' does not name project '$ProjectRef'."
+  }
+
+  Write-Host "Preflight OK — TLS $($f[3]), user $($f[0]), database $($f[1]), schema present."
+}
+```
+
+Expected output looks like:
+
+```
+Preflight OK — TLS TLSv1.3, user postgres.abcdefghijklmnopqrst, database postgres, schema present.
+```
+
+The project check is two independent facts: the host (or the pooler user) names the project, **and**
+the database actually contains this application's `public.schema_migrations`. A wrong project that
+happens to be reachable fails the second check.
+
+If the direct endpoint cannot be reached, the operator changes the profile **explicitly**:
+
+```powershell
+$Profile    = 'session-pooler'
+$DbHost     = 'aws-0-<region>.pooler.supabase.com'
+$DbPort     = 5432
+$DbUser     = "postgres.$ProjectRef"
+$DbName     = 'postgres'
+Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+```
+
+Nothing in these scripts retries on another port, changes the SSL mode, or continues after a
+preflight failure.
+
 ### Stage 1 — dump and encrypt in a single pass
 
-Run this in **Windows PowerShell 5.1** on the owner's machine. It starts `pg_dump.exe` and `7z.exe`
+Run this in **Windows PowerShell 5.1** on the owner's machine, in the same session as the
+preflight block above, so `Assert-SupabaseTarget` is defined. It starts `pg_dump.exe` and `7z.exe`
 as two native processes and forwards the bytes between them through .NET streams
 (`StandardOutput.BaseStream` → `StandardInput.BaseStream`). The PowerShell pipeline is **not** used
 for the data, because PowerShell 5.1 would decode the binary archive as text and corrupt it. Both
@@ -185,34 +293,53 @@ exit codes are readable, which a `cmd` pipeline cannot give you.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$PgBin    = 'C:\Program Files\PostgreSQL\17\bin'
-$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
-$OutDir   = 'D:\oeci-backups'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip  = 'C:\Program Files\7-Zip\7z.exe'
+$OutDir    = 'D:\oeci-backups'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
 
-# Direct connection, port 5432 — NOT the transaction pooler on 6543, which cannot
-# hold the snapshot pg_dump needs. Take the host and user from
-# Project Settings -> Database (or from scripts/migrate-supabase.ps1, which asks
-# for the same values).
-$DbHost = '<db-project-ref>.supabase.co'
+$DbHost = "db.$ProjectRef.supabase.co"
 $DbPort = 5432
 $DbUser = 'postgres'
 $DbName = 'postgres'
 
-$stamp   = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
-$archive = Join-Path $OutDir "oeci-public-$stamp.7z"
+$Psql = Join-Path $PgBin 'psql.exe'
 
-# Passphrases are read without echo and never appear on any command line except
-# 7-Zip's own -p switch (see "Residual risks").
 $dbSecure  = Read-Host 'Production database password' -AsSecureString
 $arcSecure = Read-Host 'Archive passphrase (25+ characters, store it in the password manager)' -AsSecureString
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($dbSecure)
-try   { $dbPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
-finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
-$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
-try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
-finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 
-if ($arcPass -match '["%]') { throw 'The passphrase must not contain " or % (they break 7-Zip and cmd quoting).' }
+function ConvertFrom-Secure {
+  param([Parameter(Mandatory)][Security.SecureString]$Secure)
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+  try   { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+  finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+$dbPass  = ConvertFrom-Secure $dbSecure
+$arcPass = ConvertFrom-Secure $arcSecure
+$dbSecure.Dispose()
+$arcSecure.Dispose()
+
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The archive passphrase was not read correctly. Nothing was written.'
+}
+if ($arcPass -match '["%]') {
+  throw 'The passphrase must not contain " or % (they break 7-Zip and cmd quoting). Nothing was written.'
+}
+
+$saved = @{ PGPASSWORD = $env:PGPASSWORD; PGSSLMODE = $env:PGSSLMODE; PGSSLROOTCERT = $env:PGSSLROOTCERT }
+$env:PGPASSWORD = $dbPass
+try {
+  Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+} finally {
+  $env:PGPASSWORD   = $saved.PGPASSWORD
+  $env:PGSSLMODE    = $saved.PGSSLMODE
+  $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
+}
+
+$stamp   = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$archive = Join-Path $OutDir "oeci-public-$stamp.7z"
 
 $dumpArgs = @(
   '-Fc', '-Z0', '--no-owner', '--schema=public',
@@ -225,8 +352,10 @@ $pDump.StartInfo.Arguments              = $dumpArgs
 $pDump.StartInfo.UseShellExecute        = $false
 $pDump.StartInfo.RedirectStandardOutput = $true
 $pDump.StartInfo.CreateNoWindow         = $true
-$pDump.StartInfo.EnvironmentVariables['PGPASSWORD'] = $dbPass   # not on the command line
-$null = $pDump.Start()
+$pDump.StartInfo.EnvironmentVariables['PGPASSWORD']     = $dbPass
+$pDump.StartInfo.EnvironmentVariables['PGSSLMODE']      = 'verify-full'
+$pDump.StartInfo.EnvironmentVariables['PGSSLROOTCERT']  = $CaFile
+$pDump.StartInfo.EnvironmentVariables['PGCONNECT_TIMEOUT'] = '15'
 
 $pZip = New-Object System.Diagnostics.Process
 $pZip.StartInfo.FileName              = $SevenZip
@@ -234,24 +363,50 @@ $pZip.StartInfo.Arguments             = "a -t7z -mhe=on -mx=9 -bd -y -p`"$arcPas
 $pZip.StartInfo.UseShellExecute       = $false
 $pZip.StartInfo.RedirectStandardInput = $true
 $pZip.StartInfo.CreateNoWindow        = $true
-$null = $pZip.Start()
 
+$streamOk  = $false
+$streamErr = $null
 try {
+  $null = $pDump.Start()
+  $null = $pZip.Start()
   $pDump.StandardOutput.BaseStream.CopyTo($pZip.StandardInput.BaseStream, 81920)
-} finally {
-  $pZip.StandardInput.BaseStream.Close()   # EOF lets 7-Zip finalise the archive
+  $streamOk = $true
+}
+catch {
+  $streamErr = $_
+}
+finally {
+  # Close 7-Zip's stdin exactly once so it can finalise, then make sure neither
+  # child is left running. A process that does not exit within a minute is killed.
+  if ($pZip -and $pZip.StartInfo.RedirectStandardInput) {
+    try { $pZip.StandardInput.BaseStream.Close() } catch { }
+  }
+  foreach ($proc in @($pDump, $pZip)) {
+    if (-not $proc) { continue }
+    try {
+      if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
+      $null = $proc.WaitForExit(10000)
+    } catch { }   # the process never started, or already exited
+  }
+  Remove-Variable dbPass, arcPass -ErrorAction SilentlyContinue
+  $env:PGPASSWORD    = $saved.PGPASSWORD
+  $env:PGSSLMODE     = $saved.PGSSLMODE
+  $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
 }
 
-$pDump.WaitForExit()
-$pZip.WaitForExit()
-$dumpExit = $pDump.ExitCode
-$zipExit  = $pZip.ExitCode
+$dumpExit = if ($pDump -and $pDump.HasExited) { $pDump.ExitCode } else { -1 }
+$zipExit  = if ($pZip  -and $pZip.HasExited)  { $pZip.ExitCode }  else { -1 }
 
-$env:PGPASSWORD = $null
-Remove-Variable dbPass, arcPass
-
-if ($dumpExit -ne 0) { throw "pg_dump failed (exit $dumpExit). Delete $archive and stop." }
-if ($zipExit  -ne 0) { throw "7-Zip failed (exit $zipExit). Delete $archive and stop." }
+if (-not $streamOk -or $dumpExit -ne 0 -or $zipExit -ne 0) {
+  $bad = $archive
+  if (Test-Path -LiteralPath $archive) {
+    $bad = "$archive.INCOMPLETE"
+    Move-Item -LiteralPath $archive -Destination $bad -Force
+  }
+  $reason = if ($streamErr) { "stream copy failed: $($streamErr.Exception.Message)" }
+            else { "pg_dump exit $dumpExit, 7-Zip exit $zipExit" }
+  throw "Backup FAILED ($reason). Incomplete output: $bad — delete it. No backup exists for this run."
+}
 
 Get-FileHash -Algorithm SHA256 -Path $archive |
   ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($archive))" } |
@@ -262,71 +417,124 @@ Get-Item $archive, "$archive.sha256" | Select-Object Name, Length, LastWriteTime
 
 Expected: both exit codes `0`, an archive of roughly the database size or smaller, and a `.sha256`
 file beside it. `-mhe=on` encrypts the archive headers, so the member name `oeci.dump` is not
-readable in the file; `-p` sets the passphrase; 7-Zip's 7z format encrypts with **AES-256**.
+readable in the file; 7-Zip's 7z format encrypts with **AES-256**.
 
-### Stage 2 — verify the archive
+A failure is never left ambiguous: the partial archive is renamed to `*.7z.INCOMPLETE`, the message
+names it, and no `.sha256` file is written — so nothing downstream can mistake it for a backup.
+
+### Stage 2 — verify the archive, with the real passphrase
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 $SevenZip = 'C:\Program Files\7-Zip\7z.exe'
 $archive  = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
-$arcPass  = Read-Host 'Archive passphrase' -AsSecureString  # or paste for this step
 
-# 2a. the file is the one that was written
-$expected = (Get-Content "$archive.sha256" -Raw).Split(' ')[0]
-$actual   = (Get-FileHash -Algorithm SHA256 $archive).Hash
-if ($actual -ne $expected) { throw 'SHA-256 mismatch: the file changed. Do not keep it, do not delete the old backup.' }
+$arcSecure = Read-Host 'Archive passphrase' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
+try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$arcSecure.Dispose()
 
-# 2b. it is really encrypted: a wrong passphrase must fail
-& $SevenZip t -bd "-pTHIS-IS-NOT-THE-PASSPHRASE" $archive 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+# Guards against the classic bug: interpolating the SecureString object itself
+# into the command, which produces the literal text 'System.Security.SecureString'.
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The passphrase was not converted from the SecureString. Nothing was tested.'
+}
+if ($arcPass -match '["%]') { throw 'The passphrase must not contain " or %.' }
+
+try {
+  # 2a. the file is the one that was written
+  $expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+  $actual   = (Get-FileHash -Algorithm SHA256 $archive).Hash
+  if ($actual -ne $expected) { throw 'SHA-256 mismatch: the file changed. Do not keep it, do not delete older backups.' }
+
+  # 2b. it is really encrypted: a wrong passphrase must fail
+  & $SevenZip t -bd "-pTHIS-IS-NOT-THE-PASSPHRASE" $archive 2>&1 | Out-Null
+  if ($LASTEXITCODE -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+
+  # 2c. the real passphrase must verify the archive and list exactly one member
+  $listing = & $SevenZip l -bd "-p$arcPass" $archive
+  if ($LASTEXITCODE -ne 0) { throw "7-Zip could not open the archive with the real passphrase (exit $LASTEXITCODE)." }
+  if (-not ($listing | Select-String 'oeci\.dump')) { throw 'The archive does not contain oeci.dump.' }
+
+  & $SevenZip t -bd "-p$arcPass" $archive
+  if ($LASTEXITCODE -ne 0) { throw "7-Zip integrity test failed (exit $LASTEXITCODE)." }
+}
+finally {
+  Remove-Variable arcPass -ErrorAction SilentlyContinue
+}
 ```
 
-`7z t` with the wrong passphrase exits `2` with `Can not open encrypted archive. Wrong password?`.
-That failure is the proof of encryption. Now the real test:
-
-```powershell
-# 2c. with the real passphrase it must verify and list exactly one member
-& $SevenZip t -bd "-p$arcPass" $archive
-if ($LASTEXITCODE -ne 0) { throw '7-Zip integrity test failed (exit ' + $LASTEXITCODE + ').' }
-& $SevenZip l -bd "-p$arcPass" $archive | Select-String 'oeci\.dump'
-```
-
-Expected: `Everything is Ok`, `Files: 1`, and one line naming `oeci.dump`. Anything else — a CRC
-error, `Unexpected end of archive`, no member — means the archive is not a backup.
+Expected: `Everything is Ok`, `Files: 1`, and a listing line naming `oeci.dump`. The wrong-passphrase
+probe failing is the proof that the archive is encrypted, and 2c proves the passphrase that will be
+stored in the password manager is the one that opens it.
 
 ### Stage 3 — isolated restore drill, no Docker
 
-The drill restores into its own throwaway cluster on port 55432. It never touches production and it
+The drill restores into its own throwaway cluster on port 55432 and needs `Assert-SupabaseTarget`
+from the preflight block in the same session. It never touches production and it
 does not need Docker or WSL.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$PgBin    = 'C:\Program Files\PostgreSQL\17\bin'
-$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
-$Drill    = 'C:\oeci-drill'
-$archive  = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
-$arcPass  = '<the passphrase>'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip  = 'C:\Program Files\7-Zip\7z.exe'
+$Psql      = Join-Path $PgBin 'psql.exe'
+$Drill     = 'C:\oeci-drill'
+$archive   = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
+$DbHost    = "db.$ProjectRef.supabase.co"
+$DbPort    = 5432
+$DbUser    = 'postgres'
+$DbName    = 'postgres'
+
+$arcSecure = Read-Host 'Archive passphrase' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
+try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$arcSecure.Dispose()
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The passphrase was not converted from the SecureString.'
+}
 
 if (Get-NetTCPConnection -LocalPort 55432 -ErrorAction SilentlyContinue) {
   throw 'Port 55432 is already in use. Stop that server first: this drill must use its own cluster.'
 }
 
+function Invoke-PsqlChecked {
+  param([Parameter(Mandatory)][string]$Database, [Parameter(Mandatory)][string]$Query, [string]$OutFile)
+  if ($OutFile) {
+    & $Psql -h 127.0.0.1 -p 55432 -U postgres -d $Database -At -F '|' -c $Query | Set-Content -Encoding ASCII $OutFile
+  } else {
+    & $Psql -h 127.0.0.1 -p 55432 -U postgres -d $Database -At -c $Query
+  }
+  if ($LASTEXITCODE -ne 0) { throw "psql failed on database '$Database' (exit $LASTEXITCODE). Query: $Query" }
+  if ($OutFile) {
+    if (-not (Test-Path -LiteralPath $OutFile)) { throw "psql produced no file: $OutFile" }
+    if ((Get-Item -LiteralPath $OutFile).Length -eq 0) { throw "psql produced an empty file: $OutFile" }
+  }
+}
+
 New-Item -ItemType Directory -Force $Drill | Out-Null
 & "$PgBin\initdb.exe" -D "$Drill\data" -U postgres -A trust -E UTF8 --locale=C
+if ($LASTEXITCODE -ne 0) { throw 'initdb failed.' }
 & "$PgBin\pg_ctl.exe" -D "$Drill\data" -o '"-p 55432 -c listen_addresses=127.0.0.1"' -l "$Drill\pg.log" -w start
+if ($LASTEXITCODE -ne 0) { throw 'the drill cluster did not start.' }
 
 try {
   & "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 drill
+  if ($LASTEXITCODE -ne 0) { throw 'createdb failed.' }
 
-  # The dump carries GRANT/REVOKE statements for the Supabase roles, and its own
-  # CREATE SCHEMA public. Create the roles, and drop the template's public schema
-  # so the restore starts from an empty one.
-  & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -v ON_ERROR_STOP=1 -c @'
+  # The dump carries GRANT/REVOKE statements for the Supabase roles and its own
+  # CREATE SCHEMA public. Create the roles if missing, and drop the template's
+  # public schema so the restore starts from an empty one.
+  Invoke-PsqlChecked -Database drill -Query @'
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''anon'') THEN CREATE ROLE anon NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''authenticated'') THEN CREATE ROLE authenticated NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = ''service_role'') THEN CREATE ROLE service_role NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
 END
 $$;
 DROP SCHEMA public CASCADE;
@@ -338,6 +546,7 @@ DROP SCHEMA public CASCADE;
     $SevenZip, $arcPass, $archive, (Join-Path $PgBin 'pg_restore.exe')
   & cmd.exe /c $pipeline
   if ($LASTEXITCODE -ne 0) { throw "pg_restore failed (exit $LASTEXITCODE). The archive is not restorable." }
+  Remove-Variable arcPass -ErrorAction SilentlyContinue
 
   # Exact row counts for EVERY table in public, on both sides.
   $gen = @'
@@ -347,40 +556,75 @@ SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS row
  WHERE n.nspname = 'public' AND c.relkind = 'r'
 '@
 
-  $countSql = & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -At -c $gen
-  & "$PgBin\psql.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill -At -F '|' -c $countSql |
-    Set-Content -Encoding ASCII "$Drill\restored-counts.txt"
+  $countSql = Invoke-PsqlChecked -Database drill -Query $gen
+  if ([string]::IsNullOrWhiteSpace($countSql)) { throw 'Could not build the count query from the restored catalog.' }
 
+  Invoke-PsqlChecked -Database drill -Query $countSql -OutFile "$Drill\restored-counts.txt"
+
+  # Production counts, over TLS, with the same preflight as the backup.
   $prodSecure = Read-Host 'Production database password' -AsSecureString
   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($prodSecure)
+  $saved = @{ PGPASSWORD = $env:PGPASSWORD; PGSSLMODE = $env:PGSSLMODE; PGSSLROOTCERT = $env:PGSSLROOTCERT }
   try {
     $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    $prodCountSql = & "$PgBin\psql.exe" -h $DbHost -p 5432 -U postgres -d postgres -At -c $gen
-    & "$PgBin\psql.exe" -h $DbHost -p 5432 -U postgres -d postgres -At -F '|' -c $prodCountSql |
+    Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+
+    $prodCountSql = & $Psql -h $DbHost -p $DbPort -U $DbUser -d $DbName -At -c $gen
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prodCountSql)) {
+      throw 'Could not build the count query against production.'
+    }
+    & $Psql -h $DbHost -p $DbPort -U $DbUser -d $DbName -At -F '|' -c $prodCountSql |
       Set-Content -Encoding ASCII "$Drill\production-counts.txt"
-  } finally {
-    $env:PGPASSWORD = $null
+    if ($LASTEXITCODE -ne 0) { throw 'Reading the production counts failed.' }
+  }
+  finally {
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    $prodSecure.Dispose()
+    $env:PGPASSWORD    = $saved.PGPASSWORD
+    $env:PGSSLMODE     = $saved.PGSSLMODE
+    $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
   }
 
-  $diff = Compare-Object (Get-Content "$Drill\production-counts.txt") (Get-Content "$Drill\restored-counts.txt")
-  if ($diff) {
-    $diff | Format-Table | Out-String | Write-Host
-    throw 'Row counts differ: the restore is incomplete. Keep both files and investigate.'
+  foreach ($file in @("$Drill\production-counts.txt", "$Drill\restored-counts.txt")) {
+    if (-not (Test-Path -LiteralPath $file)) { throw "Missing count file: $file" }
+    if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty count file: $file" }
   }
 
-  Get-Content "$Drill\restored-counts.txt"
-  Write-Host 'RESTORE VERIFIED: every table in public has identical exact row counts.'
+  $prodLines     = @(Get-Content "$Drill\production-counts.txt")
+  $restoredLines = @(Get-Content "$Drill\restored-counts.txt")
+
+  $prodNames     = @($prodLines     | ForEach-Object { ($_ -split '\|')[0] })
+  $restoredNames = @($restoredLines | ForEach-Object { ($_ -split '\|')[0] })
+
+  $missing = Compare-Object -ReferenceObject $prodNames -DifferenceObject $restoredNames
+  if ($missing) {
+    $missing | Format-Table | Out-String | Write-Host
+    throw 'The restored table set does not match production. RESTORE NOT VERIFIED.'
+  }
+
+  $diffs = Compare-Object -ReferenceObject $prodLines -DifferenceObject $restoredLines
+  if ($diffs) {
+    $diffs | Format-Table | Out-String | Write-Host
+    throw 'Row counts differ: the restore is incomplete or truncated. RESTORE NOT VERIFIED.'
+  }
+
+  $restoredLines
+  Write-Host "RESTORE VERIFIED: $($prodNames.Count) tables, identical exact row counts."
 }
 finally {
   & "$PgBin\pg_ctl.exe" -D "$Drill\data" -m fast -w stop
 }
 ```
 
+Every `psql` call above is checked: a non-zero exit throws, and an empty or missing count file
+throws. The two comparisons are separate and both mandatory — first the **set of table names**, then
+the **exact counts**, line for line. `RESTORE VERIFIED` is printed only after both pass; there is no
+code path that reaches it otherwise.
+
 `count(*)` per table, never `pg_stat_user_tables.n_live_tup` — that is an estimate, and an estimate
 cannot prove a restore.
 
-Expected output ends with something like:
+Expected output ends with:
 
 ```
 contact_message_notes|2
@@ -390,7 +634,7 @@ message_outbox|0
 prayer_requests|3
 profiles|2
 ...
-RESTORE VERIFIED: every table in public has identical exact row counts.
+RESTORE VERIFIED: 41 tables, identical exact row counts.
 ```
 
 Cleanup, after recording the result in the operations log:
@@ -413,6 +657,14 @@ The restored copy is deleted, the archive stays, and no decrypted file was ever 
 | `pg_restore` exit ≠ 0 | archive not restorable | the backup does not exist for recovery purposes; keep the file for diagnosis, re-dump |
 | `schema "public" already exists` | the drill target was not emptied | re-run the `DROP SCHEMA public CASCADE` step |
 | row counts differ | partial restore or an in-flight write | keep both count files, do not delete anything, investigate before trusting the backup |
+| `Root CA not found` / `not a PEM certificate` | the CA file is missing or wrong | download it again from the dashboard. Never continue with `PGSSLMODE` relaxed |
+| `Preflight connection … failed` | wrong host, credentials, or the direct endpoint is unreachable over IPv4 | switch `$Profile` to `session-pooler` explicitly (5432, user `postgres.<ref>`), rerun the preflight. Do not change the SSL mode |
+| `connection is not encrypted` | `pg_stat_ssl.ssl` is not true | stop. Nothing may run over an unencrypted or unverified link |
+| `does not name project` / `pooler user … does not belong` | wrong project | fix `$ProjectRef`, rerun the preflight |
+| `no public.schema_migrations` | reachable, but not the church database | stop; this is a different project or an empty database |
+| `Backup FAILED … .7z.INCOMPLETE` | dump, stream copy or 7-Zip failed | delete the `.INCOMPLETE` file. No `.sha256` exists, so it cannot be mistaken for a backup |
+| `psql failed on database …` / `empty file` / `Missing count file` | the counting step did not complete | `RESTORE VERIFIED` is never printed; fix the cause and rerun the drill |
+| `table set does not match` | the archive and production disagree about which tables exist | keep both files; the archive is older or incomplete. Re-dump |
 | `initdb`/`pg_ctl` missing | client tools only | install the PostgreSQL 17 server component; this is the only extra dependency in this procedure |
 
 ### What is exported
@@ -469,6 +721,15 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   writing the passphrase into a script file.
 * **`cmd.exe` swallows the archive tool's exit code** in the Stage 3 pipeline; the drill checks
   `pg_restore`'s, which is the one that matters there, and a corrupt archive makes it fail.
+* **TLS is pinned to a downloaded root CA.** If Supabase rotates its CA, `verify-full` will start
+  failing loudly — which is the intended behaviour — and the file must be replaced from the
+  dashboard. There is no automatic fallback, no `sslmode=require`, and no plaintext path anywhere in
+  this procedure.
+* **Port 6543 is never used.** It is the transaction pooler, it cannot hold a dump snapshot, and the
+  preflight refuses any port other than 5432.
+* **`PGPASSWORD` lives in the process environment** of `pg_dump` and `psql` for the duration of the
+  run. It is never on a command line and never written to disk; the scripts restore the previous
+  environment values in `finally` and remove the plaintext variables.
 * **Version drift.** Dump with the PostgreSQL 17 client; a newer client against an older server is
   fine, the reverse is not.
 * **The drill cluster uses `-A trust`** on `127.0.0.1` port 55432. It is temporary, is deleted
@@ -489,9 +750,20 @@ in place of 7-Zip:
 * truncated archive → exit `1`; tampered ciphertext → SHA-256 mismatch;
 * restoring into a non-empty schema → exit `1`, *schema "public" already exists*.
 
-Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself. Stage 0
-exists so the owner verifies those on the real machine, with synthetic data, before the first
-production run.
+* the Stage 3 `DO` block exactly as printed in this document — including `rolname = 'anon'` — was
+  executed against a real server and created the three roles, then `DROP SCHEMA public CASCADE`
+  succeeded (a unit test now extracts that block from this file and runs it, so the quoting cannot
+  regress silently);
+* the preflight probe's SQL (identity, `pg_stat_ssl`, `to_regclass('public.schema_migrations')`) was
+  executed and returns one row of five fields;
+* the per-table count generator (`string_agg(format('…%I…'))`) produced and ran the exact-count
+  query on both databases.
+
+Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself, and any
+connection to Supabase (so `verify-full`, `PGSSLROOTCERT` and the pooler profile are unproven here).
+Stage 0 exists so the owner verifies those on the real machine, with synthetic data, before the
+first production run. **The first production backup must not run until Stage 0 and a complete
+isolated restore drill have both passed.**
 
 ## Migrations — explicit, never automatic
 
