@@ -41,7 +41,7 @@ the live site until the next merge and deployment.
 | Auth pages | 2 | `src/app/(auth)/**` |
 | API routes | 6 (assistant, media upload/chunk/complete, admin media, health) | `src/app/api/**` |
 | Automated tests | **425** across `src/**/*.test.ts` | `npm test` |
-| CI workflows | 6 (production smoke, upload proof, PowerShell 5.1, Windows TS loader, UI layout, inbox screenshots) | `.github/workflows/**` |
+| CI workflows | 7 (production smoke, upload proof, PowerShell 5.1, Windows TS loader, UI layout, inbox screenshots, programme publishing proof) | `.github/workflows/**` |
 | Permissions / roles | 22 permissions, 8 administrator roles + member | `src/lib/rbac.ts` |
 
 ---
@@ -53,13 +53,13 @@ the live site until the next merge and deployment.
 | ID | Requirement | Status | Evidence | Remaining work / acceptance | Approvals | On production |
 |---|---|---|---|---|---|---|
 | PROG-1 | Administrators create, edit, publish and unpublish programmes | **Live** | `/admin/events` → `saveEvent` in `src/lib/actions/admin-extras.ts` (`is_published`, `content_status`), audit entries `event.create`/`event.update` | — | — | Yes |
-| PROG-2 | Published programmes appear on the public programme section | **Live** | `/events` reads `mergeProgrammes()` (`src/lib/programmes.ts`) over `getEvents()` (published only) | — | — | Yes for records published before `c3660de`; new list logic ships with the next deployment |
-| PROG-3 | A calendar view of the same programmes | **Verified locally** (new) | `src/components/site/programme-calendar.tsx`, `/events#calendar` | Month grids are generated from published/confirmed dates only; no separate calendar store | — | No — ships with the next deployment |
-| PROG-4 | The homepage shows the next programme | **Verified locally** (new) | `src/components/site/programme-strip.tsx` spotlight + countdown, fed by the same merged list | — | — | No — next deployment |
-| PROG-5 | One programme is listed once (no duplicate cards) | **Verified locally** (new) | `mergeProgrammes` dedupes by slug and by date+title; tests in `src/lib/programmes.test.ts` | — | — | No — next deployment |
-| PROG-6 | Unpublished or draft programmes disappear everywhere | **Verified locally** (new) | `programmeFromEvent` requires `content_status = 'verified'` and a start time; tests "unpublished, draft and dateless events never appear" | An explicit `cancelled` state is **not** modelled; cancellation is currently expressed by unpublishing | Church must confirm whether cancelled-but-visible programmes are wanted (additive migration, needs backup + approval) | No |
-| PROG-7 | The AI assistant ("Arena") answers from the same approved programmes | **Verified locally** (new) | `programmeBriefing()` in `src/app/api/assistant/route.ts` → `buildSystemPrompt(list)`; `src/lib/assistant/programmes-briefing.test.ts` | The provider key is still not configured, so the assistant returns an honest 503 (see AI-1) | AI provider account + key | No |
-| PROG-8 | Existing programme records and the church's confirmed overlay are preserved | **Verified locally** | Overlay `src/lib/confirmed-programmes.ts` is untouched and wins on slug collision; no schema change; no seed rewrite | — | — | Yes (overlay already live) |
+| PROG-2 | Published programmes appear on the public programme section | **Proven end to end** (throwaway database + browser) — CI run `51316061449`, `scripts/prove-programme-publishing.ts` 17/17, `scripts/shoot-programmes.mjs` 18/18 | `/events` reads `mergeProgrammes()` (`src/lib/programmes.ts`) over `getEvents()` (published only); the proof publishes through the admin path and finds the record once in the list | — | — | No — the focused programme release is not deployed |
+| PROG-3 | A calendar view of the same programmes | **Proven end to end** | `src/components/site/programme-calendar.tsx`, `/events#calendar`; browser proof asserts the published day is marked exactly once and links to the programme page | Grid months come from `monthsWithProgrammes`, days from `programmesOnDate` — the same helpers the proof asserts with; no separate calendar store | — | No — ships with the focused release |
+| PROG-4 | The homepage shows the next programme | **Proven end to end** | `src/components/site/programme-strip.tsx` spotlight + countdown, fed by the same merged list; browser proof reads the title, date, time and venue out of the spotlight | — | — | No — focused release |
+| PROG-5 | One programme is listed once (no duplicate cards) | **Proven end to end** | `mergeProgrammes` dedupes by slug and by date+title; `src/lib/programmes.test.ts`; proof check 11 publishes a duplicate of a confirmed programme and the list still holds one entry | — | — | No — focused release |
+| PROG-6 | Unpublished or draft programmes disappear everywhere | **Proven end to end** | `programmeFromEvent` requires `content_status = 'verified'` and a start time; proof checks 2, 2b, 10 and 13 cover draft, unverified and unpublished records across list, calendar, detail, sitemap and briefing | An explicit `cancelled` state is **not** modelled; cancellation is currently expressed by unpublishing | Church must confirm whether cancelled-but-visible programmes are wanted (additive migration, needs backup + approval) | No |
+| PROG-7 | The AI assistant ("Arena") answers from the same approved programmes | **Briefing proven**; answers **blocked** | `programmeBriefing()` in `src/app/api/assistant/route.ts` → `buildSystemPrompt(list)`; proof check 9 asserts the generated prompt carries the published title, date, time and venue; `src/lib/assistant/programmes-briefing.test.ts` | The provider key is still not configured, so the assistant returns an honest 503 and must not be described as answering programme questions (see AI-2) | AI provider account + key | No |
+| PROG-8 | Existing programme records and the church's confirmed overlay are preserved | **Proven end to end** | Overlay `src/lib/confirmed-programmes.ts` is untouched and wins on slug collision (proof checks 11, 12, 15); no schema change; no seed rewrite; the proof deletes only what it created | — | — | Yes (overlay already live) |
 | ANN-1 | Announcements with importance, category, audience, publication window | **Live** | `/admin/announcements`, `announcements` table, ticker on the homepage | — | — | Yes |
 | ANN-2 | Member-only announcements in the portal | **Live** | `/portal/announcements` | — | — | Yes |
 
@@ -245,6 +245,7 @@ gated decisions.
 | `docs/CONTENT-CHECKLIST.md` | Outstanding content requests — maps to the Blocked rows above |
 | `docs/PRODUCTION-VERIFICATION.md`, `docs/STAGE-1-INSPECTION.md`, `docs/security/**` | Evidence for SEC-1…SEC-5 |
 | `docs/ADMIN-GUIDE.md`, `docs/PUBLISHING-AN-EVENT.md` | Administrator instructions (still current) |
+| `docs/PROGRAMME-PUBLISHING-RELEASE.md` | The focused programme-only release: file list, dependency analysis, release steps |
 
 ---
 
@@ -264,14 +265,28 @@ invisible on the homepage, calendar and assistant; honest wording where a time o
 supplied; existing overlay and records preserved; no schema change; 425 tests pass; type check and
 production build clean.
 
-**Incomplete:** production deployment (needs merge + deploy approval); explicit cancellation state
-(additive migration, needs backup evidence); owner review of the new homepage copy.
+**Proven, not just tested:** an administrator publishing one programme once, and that programme
+appearing on the homepage spotlight, the `/events` list, the calendar day, the programme page, its
+metadata, the sitemap and in the generated assistant briefing — then disappearing from all of them when
+unpublished. CI run `51316061449`: `scripts/prove-programme-publishing.ts` 17/17 against a throwaway
+PGlite database through the real admin write path, and `scripts/shoot-programmes.mjs` 18/18 in Chromium
+at 390 px and 1440 px, with screenshots kept as the `programme-publishing-evidence` artifact. Details in
+[`PROGRAMME-DELIVERY-EVIDENCE.md`](PROGRAMME-DELIVERY-EVIDENCE.md).
+
+**Incomplete:** production deployment (focused release prepared in
+[`PROGRAMME-PUBLISHING-RELEASE.md`](PROGRAMME-PUBLISHING-RELEASE.md) — verified on `c3660de`, awaiting
+owner approval to open and merge it); explicit cancellation state (additive migration, needs backup
+evidence); owner review of the new homepage copy; the assistant answering visitors, which stays blocked
+on a provider key.
 
 ---
 
 ## 9. Next phases
 
-1. **Deploy this programme delivery** after owner review (merge PR #22, deploy, extend smoke).
+1. **Deploy the programme delivery on its own** — open and merge the focused release described in
+   [`PROGRAMME-PUBLISHING-RELEASE.md`](PROGRAMME-PUBLISHING-RELEASE.md) (verified building and passing on
+   `c3660de`), then deploy and extend the production smoke to `/events#calendar`. It does not need the
+   contact-inbox migration or the backup rehearsal, and PR #22 stays review-only.
 2. **Content:** biography, branch details, sermon recordings, real teaching content — all church-supplied.
 3. **Accounts:** transactional email (password reset, message notification), then Google sign-in.
 4. **Giving:** provider selection and finance workflow.

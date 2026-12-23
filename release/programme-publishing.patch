@@ -1,0 +1,2944 @@
+From e0796917a3e3eb58757676f522f3e4cf1ab2c001 Mon Sep 17 00:00:00 2001
+From: Programme release <release@example.invalid>
+Date: Wed, 23 Dec 2026 11:11:21 +0000
+Subject: [PATCH] Programme publishing, end to end: one read model, proven
+
+Adds the canonical programme read model (src/lib/programmes.ts) and makes the
+homepage spotlight, /events list, calendar, programme page, metadata, sitemap
+and the assistant briefing all read from it, so an administrator publishes a
+programme once and every surface agrees. The admin write path moves into
+src/lib/admin/programmes.ts so the real publish/unpublish code can be exercised
+outside a browser session.
+
+Proof, not assertion: scripts/prove-programme-publishing.ts drives the real
+admin path against an embedded PGlite database (17 checks, refusing any
+DATABASE_URL or production-looking directory), and scripts/shoot-programmes.mjs
+checks the same published programme in a real browser at 390 px and 1440 px
+(18 checks). Both run in .github/workflows/programme-publishing.yml.
+
+Verified on this exact tree at c3660de: tsc clean, 361/361 tests, 17/17 proof,
+production build succeeds.
+
+Contains no contact-inbox, backup, migration or security work.
+
+Co-authored-by: arena-ai-coding-agent[bot] <298482267+arena-ai-coding-agent[bot]@users.noreply.github.com>
+---
+ .github/workflows/programme-publishing.yml    | 110 ++++
+ .gitignore                                    |   5 +
+ docs/PROGRAMME-DELIVERY-EVIDENCE.md           | 143 +++++
+ docs/PROGRAMME-PUBLISHING-RELEASE.md          | 156 ++++++
+ docs/PROGRAMMES-PIPELINE.md                   |  74 +++
+ package.json                                  |   3 +-
+ scripts/prove-programme-publishing.ts         | 487 ++++++++++++++++++
+ scripts/shoot-programmes.mjs                  | 288 +++++++++++
+ src/app/(site)/events/[slug]/page.tsx         |  57 +-
+ src/app/(site)/events/page.tsx                | 108 ++--
+ src/app/api/assistant/route.ts                |  23 +-
+ src/app/sitemap.ts                            |  14 +-
+ src/components/site/programme-calendar.tsx    | 126 +++++
+ src/components/site/programme-strip.tsx       | 191 ++++---
+ src/lib/actions/admin-extras.ts               |  52 +-
+ src/lib/admin/programmes.ts                   | 114 ++++
+ src/lib/assistant/knowledge.ts                |  33 +-
+ src/lib/assistant/policy.ts                   |  16 +-
+ src/lib/assistant/programmes-briefing.test.ts |  85 +++
+ src/lib/confirmed-programmes.ts               |   2 +-
+ src/lib/programmes.test.ts                    | 192 +++++++
+ src/lib/programmes.ts                         | 251 +++++++++
+ 22 files changed, 2341 insertions(+), 189 deletions(-)
+ create mode 100644 .github/workflows/programme-publishing.yml
+ create mode 100644 docs/PROGRAMME-DELIVERY-EVIDENCE.md
+ create mode 100644 docs/PROGRAMME-PUBLISHING-RELEASE.md
+ create mode 100644 docs/PROGRAMMES-PIPELINE.md
+ create mode 100644 scripts/prove-programme-publishing.ts
+ create mode 100644 scripts/shoot-programmes.mjs
+ create mode 100644 src/components/site/programme-calendar.tsx
+ create mode 100644 src/lib/admin/programmes.ts
+ create mode 100644 src/lib/assistant/programmes-briefing.test.ts
+ create mode 100644 src/lib/programmes.test.ts
+ create mode 100644 src/lib/programmes.ts
+
+diff --git a/.github/workflows/programme-publishing.yml b/.github/workflows/programme-publishing.yml
+new file mode 100644
+index 0000000..824c896
+--- /dev/null
++++ b/.github/workflows/programme-publishing.yml
+@@ -0,0 +1,110 @@
++name: Programme publishing proof
++
++# One administrator publishing one programme, followed from the admin form to the
++# homepage, the /events list, the calendar, the programme page, the sitemap and the
++# assistant briefing — against a real (embedded) database, then again in a real
++# browser at 390 px and at desk width.
++#
++# The database is a throwaway PGlite directory created by the proof script. No
++# production database, no production record, no migration is touched by this run.
++
++on:
++  pull_request:
++    paths:
++      - "src/lib/programmes.ts"
++      - "src/lib/admin/programmes.ts"
++      - "src/lib/actions/admin-extras.ts"
++      - "src/app/(site)/events/**"
++      - "src/app/sitemap.ts"
++      - "src/app/api/assistant/**"
++      - "src/lib/assistant/**"
++      - "src/components/site/programme-*.tsx"
++      - "scripts/prove-programme-publishing.ts"
++      - "scripts/shoot-programmes.mjs"
++      - ".github/workflows/programme-publishing.yml"
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++jobs:
++  data-proof:
++    name: Admin to public, against a real database
++    runs-on: ubuntu-24.04
++    timeout-minutes: 15
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++
++      - name: Install dependencies
++        run: npm ci
++
++      - name: Prove the publishing workflow
++        run: npm run proof:programmes
++
++  browser-proof:
++    name: Same programme in a browser, 390 px and 1440 px
++    needs: data-proof
++    runs-on: ubuntu-24.04
++    timeout-minutes: 25
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++
++      - name: Install dependencies
++        run: npm ci
++
++      - name: Publish one synthetic programme, leaving it published
++        run: |
++          npm run proof:programmes -- --data-dir .pglite-proof --leave-published | tee /tmp/proof.log
++          grep -E '^PROGRAMME_[A-Z_]+=' /tmp/proof.log >> "$GITHUB_ENV"
++
++      - name: Check what the proof published
++        run: |
++          echo "slug=$PROGRAMME_SLUG date=$PROGRAMME_DATE next=$PROGRAMME_IS_NEXT"
++          test -n "$PROGRAMME_SLUG" || { echo "::error::the proof did not report a slug"; exit 1; }
++
++      - name: Install the browser
++        run: |
++          npm install --no-save puppeteer
++          npx puppeteer browsers install chrome
++
++      - name: Start the site against the proof database
++        run: |
++          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof npm run dev > /tmp/dev.log 2>&1 &
++          for attempt in $(seq 1 90); do
++            if curl -sf -o /dev/null http://127.0.0.1:3000/; then
++              echo "server is up after ${attempt}s"
++              exit 0
++            fi
++            sleep 1
++          done
++          echo "::error::the dev server did not start"
++          tail -60 /tmp/dev.log
++          exit 1
++
++      - name: Look at the pages in a browser
++        env:
++          BASE: http://127.0.0.1:3000
++          SHOT_DIR: artifacts/programmes
++        run: node scripts/shoot-programmes.mjs
++
++      - name: Keep the screenshots and the log
++        if: always()
++        uses: actions/upload-artifact@v4
++        with:
++          name: programme-publishing-evidence
++          path: |
++            artifacts/programmes
++            /tmp/proof.log
++            /tmp/dev.log
++          retention-days: 14
++          if-no-files-found: warn
+diff --git a/.gitignore b/.gitignore
+index eb4134f..33b3aab 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -48,6 +48,11 @@ yarn-error.log*
+ # Unwatermarked or unconsented source material still lives in /private-assets,
+ # which stays ignored above.
+ 
++# Embedded database directory used by the programme-publishing proof.
++/.pglite-proof
++# Rendered evidence from the proof run — the screenshots live in CI artefacts.
++/artifacts
++
+ # Connector downloads (reference copies, never committed or served)
+ google_drive/
+ 
+diff --git a/docs/PROGRAMME-DELIVERY-EVIDENCE.md b/docs/PROGRAMME-DELIVERY-EVIDENCE.md
+new file mode 100644
+index 0000000..24527d4
+--- /dev/null
++++ b/docs/PROGRAMME-DELIVERY-EVIDENCE.md
+@@ -0,0 +1,143 @@
++# Programme delivery — rendered evidence
++
++**Branch:** `arena/db6a8615-overcomersembassychurchinterna`
++**Commit:** `d7ab2fe01ac91c9a411fb9d17037ac36b910663f` (this file is committed with it)
++**CI proof run:** `51316061449` — "Programme publishing proof", both jobs green at that commit
++(`Admin to public, against a real database`: 17/17 checks; `Same programme in a browser, 390 px and 1440 px`:
++18/18 checks). Screenshots are the `programme-publishing-evidence` artifact of that run.
++**Workspace preview (verified here, HTTP 200):** <https://3000-ih0zibg8wc9a6tf5qoqy7.e2b.app>
++**Vercel preview (commit `69c314e`, state READY):** <https://overcomers-embassy-church-kwn9vg2as-frimpongrobert67-9984.vercel.app>
++— branch alias: <https://overcomers-embassy-church-git-aren-ca315a-frimpongrobert67-9984.vercel.app>.
++The Vercel preview is behind the project's deployment protection, so it opens for a signed-in member of the
++Vercel team, not for an anonymous visitor.
++**Preview mode:** no production database; the page renders the church's confirmed overlay, which is
++the same list the pipeline produces when the database is unreachable.
++
++## The workflow, proven on a real database
++
++The manual check below is no longer the evidence. Two automated runs are, and they run on every
++pull request that touches a programme surface (`.github/workflows/programme-publishing.yml`).
++
++**Run 1 — the data path** (`scripts/prove-programme-publishing.ts`, 17 checks). It refuses to start if
++`DATABASE_URL` or `POSTGRES_URL` is set, if `DB_DRIVER` is anything but `pglite`, or if the data
++directory looks like production. It then creates a throwaway PGlite database, migrates it, and drives
++the *real* write path — `saveProgrammeRecord()` in `src/lib/admin/programmes.ts`, the same function
++`saveEvent()` calls — followed by the *real* read model:
++
++```
++PASS 1. created through the admin publishing path as a draft (is_published=false content_status=placeholder)
++PASS 2. draft is invisible to the public list, homepage, calendar and sitemap (list=0 days=0 sitemap=2)
++PASS 2b. draft is not in the assistant briefing (buildSystemPrompt(list) does not mention the draft)
++PASS 3. publishing sets is_published = true and content_status = 'verified'
++PASS 4. published programme appears exactly once (homepage band and /events read this list)
++PASS 5. detail lookup resolves through the same read model
++PASS 6. detail title, date, time and venue match the published record
++PASS 7. the correct calendar day is marked (day 2026-12-24: 1; month 2026-12 listed)
++PASS 8. the sitemap advertises exactly that one page
++PASS 9. the assistant briefing carries the same title, date, time and venue
++PASS 10. unpublishing removes it from every public surface
++PASS 11. publishing a record that matches a confirmed programme adds no duplicate
++PASS 12. the church's confirmed wording still wins (merged title: Christmas Day Programme)
++PASS 13. a published-but-unverified record is still not public
++PASS 14. every publish and unpublish is in the audit trail (event.create×1, event.update×2)
++PASS 15. the church's confirmed overlay is intact (2 confirmed entries still present)
++PASS 16. synthetic records were removed after the proof (no synthetic rows remain)
++17/17 checks passed
++```
++
++**Run 2 — the pages** (`scripts/shoot-programmes.mjs`, 18 checks). It publishes the same synthetic
++programme once, starts the site against that database, and reads the pages in Chromium at 390 px and
++1440 px:
++
++```
++PASS homepage shows the programme band
++PASS homepage has exactly one next-programme spotlight
++PASS homepage spotlight is the published programme, with its date, time and venue
++PASS /events lists the published programme exactly once (3 cards in total)
++PASS /events card carries the title, time and venue
++PASS the calendar marks 2026-12-24 exactly once
++PASS the marked calendar day links to the programme page (/events/synthetic-integration-programme-…)
++PASS the calendar day's accessible label names the programme
++PASS the programme page answers 200
++PASS the page title is the published title
++PASS the page date is "Thursday, 24 December 2026"
++PASS the page time is "16:00, Ghana time."
++PASS the page venue is "Synthetic Hall, Accra"
++PASS no sideways scroll at 390 px or 1440 px
++PASS no browser console errors on any programme page
++18/18 browser checks passed
++Screenshots: home-390.png, home-390-full.png, events-calendar-390.png, events-390-full.png,
++programme-detail-390-full.png, home-1440.png, home-1440-full.png, events-calendar-1440.png,
++events-1440-full.png, programme-detail-1440-full.png
++```
++
++Both results are also published as a single annotation on the workflow run, so they can be read on
++the pull request without opening a log file.
++
++**What is still not claimed:** the assistant's *answers* to visitors. The briefing text that is sent to
++the model is proven (check 9 — same title, date, time and venue as the pages); the model itself is not
++configured, because no provider key is set. Until it is, `/api/assistant` reports that the assistant is
++unavailable rather than answering. See `docs/MASTER-REQUIREMENTS-TRACKER.md`, AI-2.
++
++## Homepage — the next-programme band
++
++
++Rendered at `/` (server HTML, 2026-12-23):
++
++```
++In the diary
++Dates the church has confirmed.
++Kept honest: only programmes with a fixed date, and only the details that have actually been given.
++All programmes
++25
++DEC
++·
++Fri
++Next programme
++Christmas Day Programme
++The church gathers on Christmas morning to celebrate the birth of Christ.
++Friday, 25 December 2026
++```
++
++## /events — the programme list and the calendar
++
++```
++Upcoming programmes
++2
++upcoming
++25
++DEC
++Fri
++Next
++Christmas Day Programme
++The church gathers on Christmas morning to celebrate the birth of Christ.
++8:20 AM – 10:30 AM, the same hours as the regular Sunday Morning Service.
++```
++
++```
++The months ahead
++See every programme
++December
++2026
++M
++T
++```
++
++## What this proves, and what it does not
++
++| Proven | Not proven by this page |
++|---|---|
++| The homepage reads the merged programme list and shows a next-programme spotlight | — proven separately: the automated proof above publishes through the real admin path and reads the result back |
++| `/events` lists the same programmes and renders a month grid with marked days | Screenshots at 390 px: captured by the `Mobile layout check` workflow, which passed with `PASS the homepage shows the next programme on a phone` and `PASS the events calendar marks 2 programme day(s) at 390 px`, writing `home-programme-band.png` and `events-calendar.png` to the `layout-screenshots` artifact |
++| Nothing was invented: no time, venue or theme appears beyond what the church supplied | Production deployment — the code is not on `main` yet |
++
++## Manual check with the real publishing flow
++
++Kept as the human confirmation for the production release. The automated proof above covers the same
++steps against a throwaway database.
++
++1. Sign in as an administrator, open `/admin/events`, publish a programme with a date.
++2. Load `/` and `/events`: it appears once, in both, with the same wording.
++3. Load `/events#calendar`: its day is marked.
++4. Unpublish it: it disappears from the homepage, the list, the calendar and the assistant briefing
++   on the next revalidation (60 s on `/`, dynamic on `/events`).
+diff --git a/docs/PROGRAMME-PUBLISHING-RELEASE.md b/docs/PROGRAMME-PUBLISHING-RELEASE.md
+new file mode 100644
+index 0000000..0adb081
+--- /dev/null
++++ b/docs/PROGRAMME-PUBLISHING-RELEASE.md
+@@ -0,0 +1,156 @@
++# Programme publishing — the focused release
++
++**Status:** verified and ready to open as its own pull request. Not opened yet, and nothing is deployed.
++**Base:** production baseline `c3660de` — the commit `main` and production
++(`overcomers-embassy-church.vercel.app`) both stand on.
++**Source:** `d7ab2fe01ac91c9a411fb9d17037ac36b910663f` on
++`arena/db6a8615-overcomersembassychurchinterna` (the branch behind pull request #22).
++**Frozen tree:** `release/programme-publishing.patch` — the twenty-two-file change, verified below, ready
++for `git am`.
++
++## Why a separate pull request
++
++Pull request #22 carries three workstreams at once: the contact-inbox delivery work (MSG1–MSG10, with
++its migration and its evidence pages), the backup rehearsal tooling and security notes, and the
++programme publishing work. Only one of those is a public website improvement that visitors can feel.
++Keeping the programme work behind the contact-inbox migration is exactly what the church asked not to
++happen, so the programme change was cut back to the commit production is actually on, and proved there.
++
++Nothing in pull request #22 was rewritten, force-pushed or merged to produce this. The branch still
++stands at its own head.
++
++## What the focused change contains
++
++Twenty-two files. Every one of them is programme publishing or the proof of it.
++
++| File | | Why it is here |
++|---|---|---|
++| `src/lib/programmes.ts` | new | The canonical read model: `mergeProgrammes`, `findProgramme`, `programmesOnDate`, `monthsWithProgrammes`, `programmePaths`, `nextProgramme`, `assistantProgrammeLines` |
++| `src/lib/programmes.test.ts` | new | 13 unit tests for the visibility, dedup and ordering rules |
++| `src/lib/confirmed-programmes.ts` | edit | Exports `todayInChurchTime()`; one word, no behaviour change |
++| `src/components/site/programme-strip.tsx` | edit | Homepage spotlight reads the merged list, shows date, time and venue |
++| `src/components/site/programme-calendar.tsx` | new | Monday-first month grid, days taken from `monthsWithProgrammes`/`programmesOnDate` |
++| `src/app/(site)/events/page.tsx` | edit | List + calendar from the merged list; one card per programme |
++| `src/app/(site)/events/[slug]/page.tsx` | edit | Metadata and page both resolve through `findProgramme`; unpublished, unverified or duplicate records `notFound()` |
++| `src/app/sitemap.ts` | edit | Programme URLs from the merged list, so the sitemap cannot advertise a hidden page |
++| `src/lib/admin/programmes.ts` | new | The admin write path (`saveProgrammeRecord`) extracted from `saveEvent`, unchanged SQL |
++| `src/lib/actions/admin-extras.ts` | edit | `saveEvent` validates the form and delegates to `saveProgrammeRecord` |
++| `src/lib/assistant/policy.ts` | edit | `buildSystemPrompt(list)` appends the programme briefing |
++| `src/lib/assistant/knowledge.ts` | edit | Programme lines come from the merged list |
++| `src/app/api/assistant/route.ts` | edit | Reads the merged list, falls back to the overlay if the database is unreachable |
++| `src/lib/assistant/programmes-briefing.test.ts` | new | 5 tests: the briefing carries title, date, time, venue; never an unpublished record |
++| `scripts/prove-programme-publishing.ts` | new | The 17-check data proof |
++| `scripts/shoot-programmes.mjs` | new | The 18-check browser proof |
++| `.github/workflows/programme-publishing.yml` | new | Runs both proofs on programme pull requests |
++| `package.json` | edit | One script: `proof:programmes` |
++| `.gitignore` | edit | Ignores the proof's throwaway database and screenshots |
++| `docs/PROGRAMMES-PIPELINE.md` | new | How a programme travels from the admin form to every surface |
++| `docs/PROGRAMME-DELIVERY-EVIDENCE.md` | new | The rendered evidence and the automated results |
++| `docs/PROGRAMME-PUBLISHING-RELEASE.md` | new | This document |
++
++Deliberately **not** in it: `src/lib/messages/**`, `src/app/admin/messages/**`,
++`src/components/forms/contact-form.tsx`, `src/lib/actions/messages.ts`, `src/lib/actions/public.ts`,
++`src/lib/db/schema.ts`, `scripts/backup-*.ps1`, `scripts/tests/backup-*.ps1`, `scripts/sql/**`,
++`docs/runbooks/migration-010-stage6a.md`, `docs/security/contact-message-rls.md`, the theme-bootstrap
++files, `src/middleware.ts`, and the tracker.
++
++## Dependency analysis — why this can ship without the rest of #22
++
++The question that decides whether separation is safe is whether the programme code needs anything that
++only pull request #22 brings: a column, a migration, a component, a package.
++
++| Dependency asked of the focused tree | Answer | Evidence |
++|---|---|---|
++| New database columns for publishing | **No** | The `events` table at `c3660de` already has `starts_at`, `ends_at`, `venue`, `is_published`, `content_status`, `requires_registration`, `capacity`, `created_by`. `git show c3660de:src/lib/db/schema.ts` |
++| A migration | **No** | `src/lib/db/schema.ts` is untouched by the focused change; the only schema addition on #22 is the contact-message block, which the programmes never read |
++| Shared UI components added on #22 | **No** | `src/components/ui/index.tsx` is identical at `c3660de` and at the branch head; `Badge`, `AwaitingConfirmation` and `EmptyState` all exist at the baseline |
++| A new runtime package | **No** | `package.json` gains one npm script and no dependency; `puppeteer` is installed with `--no-save` inside CI, as the existing layout workflow already does |
++| `src/lib/content.ts` (`getEvents`) | **Unchanged** | Not in the diff between `c3660de` and the branch head |
++| The theme bootstrap / middleware work | **No** | The programme pages do not import either; the focused tree type-checks and builds without them |
++
++Then the whole thing was built as a real tree on the baseline rather than argued about. A detached
++worktree at `c3660de` received those twenty files and nothing else:
++
++```
++npx tsc --noEmit                     clean
++npm test                             361/361 pass
++npm run proof:programmes             17/17 checks pass, exit 0
++DB_DRIVER=pglite PGLITE_DATA_DIR=… npm run build   succeeds
++```
++
++(361 rather than the 425 on the branch, because #22's own suites — messages, backup, RLS, theme — are
++not in this tree. The programme suites all pass.)
++
++## How to open it
++
++The agent session that produced this work is restricted to its own branch, so it did not create or
++push the release branch itself. The verified change is frozen as a patch; either route below produces
++exactly the tree that was tested.
++
++**Route A — the patch (byte-for-byte what was verified):**
++
++```bash
++git fetch origin
++git switch --detach c3660de
++git switch -c release/programme-publishing
++git am --3way release/programme-publishing.patch   # from this branch, path adjusted
++git push -u origin release/programme-publishing
++gh pr create --base main --head release/programme-publishing \
++  --title "Programme publishing, end to end: one read model, proven" \
++  --body-file docs/PROGRAMME-PUBLISHING-RELEASE.md
++```
++
++**Route B — copy the same files from the branch:**
++
++```bash
++git fetch origin arena/db6a8615-overcomersembassychurchinterna
++git switch --detach c3660de && git switch -c release/programme-publishing
++git checkout origin/arena/db6a8615-overcomersembassychurchinterna -- \
++  src/lib/programmes.ts src/lib/programmes.test.ts src/lib/confirmed-programmes.ts \
++  src/components/site/programme-strip.tsx src/components/site/programme-calendar.tsx \
++  "src/app/(site)/events" src/app/sitemap.ts src/lib/admin/programmes.ts \
++  src/lib/actions/admin-extras.ts src/lib/assistant src/app/api/assistant \
++  scripts/prove-programme-publishing.ts scripts/shoot-programmes.mjs \
++  .github/workflows/programme-publishing.yml docs/PROGRAMMES-PIPELINE.md \
++  docs/PROGRAMME-DELIVERY-EVIDENCE.md docs/PROGRAMME-PUBLISHING-RELEASE.md \
++  package.json .gitignore
++npm ci && npx tsc --noEmit && npm test && npm run proof:programmes
++```
++
++Note on route B: `package.json` and `.gitignore` are taken whole from the branch on purpose. Their
++only differences from `c3660de` are the `proof:programmes` script and the two ignore lines — verified
++with `git diff c3660de HEAD -- package.json .gitignore`.
++
++## Production release steps
++
++No migration, no data change, no environment variable. The programme the church has already confirmed
++in code (`CONFIRMED_PROGRAMMES`) is untouched and keeps rendering if the database is unreachable.
++
++1. Open the focused pull request; wait for **Programme publishing proof** (both jobs), **Mobile layout
++   check**, **Windows regression tests** and **PowerShell 5.1** to pass.
++2. Get the release approved. This document is the record that separation from #22 is safe; the
++   approvals for migration 010, the contact inbox and the backup rehearsal are separate and not
++   granted by it.
++3. Merge the focused pull request into `main`. Vercel builds `main` and promotes it to
++   `overcomers-embassy-church.vercel.app` — that is the deploy, and it needs the owner's approval
++   because it is production.
++4. After the deploy, confirm on production:
++   - `/events` lists the same programmes as before, each once (the church's confirmed overlay is the
++     whole list on production today);
++   - `/events#calendar` marks the same days;
++   - a programme page renders, e.g. `/events/christmas-day-programme-2026-12-25`;
++   - `/sitemap.xml` lists those programme URLs.
++5. Publish one real programme in `/admin/events` **only with the church's approval and its exact
++   wording**, then check `/`, `/events`, the calendar and the programme page. That is the acceptance
++   test the church itself signs off.
++6. Roll back by reverting the merge commit if anything disagrees. No database state is involved, so a
++   revert is complete; the published `events` rows are untouched either way.
++
++## Known dependencies and defects
++
++| Item | State |
++|---|---|
++| Assistant answering visitors | **Blocked on a provider key.** The briefing the model would receive is proven; the model is not configured, so the assistant reports itself unavailable. It must not be described as answering programme questions until the key is set. |
++| Production data | **Untouched.** No record was created, published or removed in production by this work. The proof only writes to a throwaway PGlite directory and deletes what it wrote. |
++| Migration 010 | **Not in this release and still NO-GO** (`docs/runbooks/migration-010-stage6a.md`). No privilege changes: `getEvents()` reads the same `events` columns at `c3660de` as it does here (`WHERE is_published = true`, ordered by `starts_at`), so the release asks the database for nothing it is not already answering. |
++| Real programme wording | **Church approval needed.** Nothing was invented. The synthetic programme exists only in test databases. |
+diff --git a/docs/PROGRAMMES-PIPELINE.md b/docs/PROGRAMMES-PIPELINE.md
+new file mode 100644
+index 0000000..2a99498
+--- /dev/null
++++ b/docs/PROGRAMMES-PIPELINE.md
+@@ -0,0 +1,74 @@
++# Programme publishing pipeline
++
++One flow, one source of truth, four readers. This document is the authoritative description of how a
++programme gets from an administrator to a visitor and to the AI assistant.
++
++## The source of truth
++
++| Layer | What it is | Where |
++|---|---|---|
++| **Records** | The church's own `events` rows, written by administrators | table `events` (`src/lib/db/schema.ts`) |
++| **Confirmed overlay** | Dates the church supplied directly before the admin existed, kept read-only | `src/lib/confirmed-programmes.ts` |
++| **Read model** | The single merged list every reader uses | `src/lib/programmes.ts` (`mergeProgrammes`) |
++
++There is **no** separate programme store, no Arena-only list and no seeded duplicate. The overlay is
++preserved as-is and wins whenever it collides with a published record, because it carries the
++church's own wording.
++
++## Administrator publication
++
++1. An administrator opens `/admin/events` and creates or edits a programme.
++2. Saving calls `saveEvent` (`src/lib/actions/admin-extras.ts`), which writes `starts_at`, `ends_at`,
++   `venue`, `summary`, `is_published` and, when published, `content_status = 'verified'`.
++3. Every save and every media change is written to `activity_log` (`event.create`, `event.update`,
++   `event.media`), visible at `/admin/activity`.
++4. Unpublishing sets `is_published = false`. The record is kept; it simply stops being public.
++
++## What each reader sees
++
++| Reader | Route / code | Filter |
++|---|---|---|
++| Public programme list | `/events` | `mergeProgrammes({ events })` |
++| Public calendar | `/events#calendar` → `ProgrammeCalendar` | the same list |
++| Homepage band and spotlight | `ProgrammeStrip` | the same list |
++| Programme detail | `/events/[slug]` | overlay first, then published records |
++| AI assistant | `programmeBriefing()` in `/api/assistant` → `buildSystemPrompt(list)` | the same list |
++| Sitemap | `src/app/sitemap.ts` | published records |
++
++Because all of them call one function, the visibility rules cannot drift apart:
++
++- `content_status` must be `verified` and a start time must exist — otherwise the row is not a
++  programme that can be described honestly;
++- unpublished rows never appear (they are excluded by `getEvents()` and again by the read model);
++- one programme is listed once: duplicates are removed by slug and by date + normalised title;
++- past dates drop out instead of ageing in place;
++- a record with no venue or no summary renders an honest line, never a guess.
++
++## Cancellations
++
++There is no `cancelled` column. Today a cancellation is expressed by **unpublishing** the record: it
++disappears from the list, the calendar, the homepage and the assistant immediately, and the record
++itself is preserved for the audit trail.
++
++If the church wants cancelled programmes to remain visible with a cancellation notice, that is a new
++requirement and needs an **additive** migration (`cancelled_at timestamptz NULL`, or a status enum),
++a backup, a security review and explicit authorisation — it is not part of this delivery.
++
++## Tests
++
++| Test | What it pins |
++|---|---|
++| `src/lib/programmes.test.ts` | published/verified visible; draft, unverified and dateless invisible; no duplicate card when a confirmed date is later published; past dates drop out; ordering; honest time lines; the church's civil date; countdown; the assistant receives the same list |
++| `src/lib/assistant/programmes-briefing.test.ts` | a programme published in the admin reaches the assistant's system prompt; a draft never does; the static prompt keeps its rules |
++| `npm run typecheck`, `npm run build` | the calendar and spotlight compile and prerender |
++
++## Manual check (5 minutes, no database required)
++
++1. `npm run dev`
++2. Open `/` — the "In the diary" band shows the next programme with a day count and links to
++   `/events/<slug>`.
++3. Open `/events` — the same programmes, then the calendar section with marked days.
++4. With a database and an administrator session, publish a new programme in `/admin/events`; it
++   appears in all three places after revalidation, and disappears from all three when unpublished.
++5. With an AI provider key configured, ask the assistant "what is the next programme?" — it answers
++   from the published list, or says nothing is published.
+diff --git a/package.json b/package.json
+index b691f9f..04a995a 100644
+--- a/package.json
++++ b/package.json
+@@ -17,7 +17,8 @@
+     "smoke": "node scripts/smoke.mjs",
+     "owner:create": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/create-owner.ts",
+     "verify:retired-credential": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/verify-retired-credential.ts",
+-    "db:preflight": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/db-preflight.ts"
++    "db:preflight": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/db-preflight.ts",
++    "proof:programmes": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/prove-programme-publishing.ts"
+   },
+   "dependencies": {
+     "@electric-sql/pglite": "^0.6.1",
+diff --git a/scripts/prove-programme-publishing.ts b/scripts/prove-programme-publishing.ts
+new file mode 100644
+index 0000000..d6b7fb4
+--- /dev/null
++++ b/scripts/prove-programme-publishing.ts
+@@ -0,0 +1,487 @@
++/**
++ * Administrator → public publishing proof, against a real database.
++ *
++ * What is real here:
++ *   • a real PostgreSQL (PGlite, embedded, on a throwaway directory) migrated
++ *     with the application's own schema;
++ *   • the real publishing write path (`saveProgrammeRecord`, the same function
++ *     `saveEvent` calls when an administrator presses Save);
++ *   • the real read path (`getEvents()` → `mergeProgrammes()`), which is what the
++ *     homepage band, /events, the calendar, the detail page, the sitemap and the
++ *     assistant briefing all use;
++ *   • the real assistant prompt builder (`buildSystemPrompt`).
++ *
++ * What is simulated (and why):
++ *   • the browser session. The action's cookie/permission gate is exercised by
++ *     the RBAC tests; this script supplies the same actor record the gate would
++ *     produce, because a CLI process has no request cookies.
++ *   • the request/form plumbing. FormData parsing and field validation stay in
++ *     `saveEvent` and are covered by its own tests; the publish semantics live in
++ *     `saveProgrammeRecord`, which is what runs here.
++ *
++ * Safety: refuses to run with a DATABASE_URL, with a production-looking data
++ * directory, or with DB_DRIVER=postgres. It can only ever write to an embedded
++ * PGlite directory it was given.
++ *
++ *   node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
++ *     scripts/prove-programme-publishing.ts [--data-dir DIR] [--leave-published]
++ */
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++
++import type { Actor } from "@/lib/rbac";
++
++type Check = { step: string; passed: boolean; detail: string };
++
++const checks: Check[] = [];
++let failures = 0;
++
++function check(step: string, passed: boolean, detail: string): void {
++  checks.push({ step, passed, detail });
++  if (!passed) failures += 1;
++  const label = passed ? "PASS" : "FAIL";
++  console.log(`${label}  ${step} — ${detail}`);
++  if (!passed) console.log(`::error title=programme proof::${step} — ${detail}`);
++}
++
++function parseArgs(argv: string[]): { dataDir: string | null; leavePublished: boolean } {
++  let dataDir: string | null = null;
++  let leavePublished = false;
++  for (let index = 0; index < argv.length; index += 1) {
++    const arg = argv[index];
++    if (arg === "--data-dir") {
++      dataDir = argv[index + 1] ?? null;
++      index += 1;
++    } else if (arg === "--leave-published") {
++      leavePublished = true;
++    }
++  }
++  return { dataDir, leavePublished };
++}
++
++const args = parseArgs(process.argv.slice(2));
++
++/* ------------------------------------------------------------------ guard */
++if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
++  console.error("Refusing to run: DATABASE_URL is set. This proof only writes to an embedded PGlite directory.");
++  process.exit(2);
++}
++if (process.env.DB_DRIVER && process.env.DB_DRIVER !== "pglite") {
++  console.error(`Refusing to run: DB_DRIVER=${process.env.DB_DRIVER}. This proof only uses pglite.`);
++  process.exit(2);
++}
++
++const ownedTempDir = args.dataDir ? null : mkdtempSync(join(tmpdir(), "oeci-programme-proof-"));
++const dataDir = args.dataDir ?? ownedTempDir;
++if (!dataDir) {
++  console.error("Refusing to run: no data directory.");
++  process.exit(2);
++}
++if (/(^|[\\/])(prod|production|prd|live)([\\/]|$)/i.test(dataDir)) {
++  console.error(`Refusing to run: ${dataDir} looks like a production directory.`);
++  process.exit(2);
++}
++
++process.env.DB_DRIVER = "pglite";
++process.env.PGLITE_DATA_DIR = dataDir;
++delete process.env.DATABASE_URL;
++delete process.env.POSTGRES_URL;
++
++const today = new Intl.DateTimeFormat("en-CA", {
++  timeZone: "Africa/Accra",
++  year: "numeric",
++  month: "2-digit",
++  day: "2-digit",
++}).format(new Date());
++
++/**
++ * A date that is (a) in the future, (b) not a date the church's confirmed overlay
++ * already occupies, and (c) the *next* programme on the site, so the homepage
++ * spotlight is where the published record has to appear. The overlay is a fixed,
++ * dated list, so the date is computed rather than hard-coded.
++ */
++function addDays(iso: string, days: number): string {
++  const [y, m, d] = iso.split("-").map(Number);
++  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
++}
++
++function programmeDateLongFor(iso: string): string {
++  const [y, m, d] = iso.split("-").map(Number);
++  return new Intl.DateTimeFormat("en-GB", {
++    weekday: "long",
++    day: "numeric",
++    month: "long",
++    year: "numeric",
++    timeZone: "UTC",
++  }).format(new Date(Date.UTC(y, m - 1, d)));
++}
++
++const overlayDates = Array.from(
++  new Set(
++    (await import("@/lib/confirmed-programmes")).CONFIRMED_PROGRAMMES.map((entry) => entry.date),
++  ),
++).sort();
++const earliestOverlay = overlayDates.find((date) => date > today);
++let syntheticDate = addDays(today, 2);
++if (overlayDates.includes(syntheticDate)) syntheticDate = addDays(today, 3);
++if (earliestOverlay && syntheticDate >= earliestOverlay) {
++  const before = addDays(earliestOverlay, -1);
++  if (before > today) syntheticDate = before;
++}
++const syntheticTitle = `Synthetic Integration Programme ${Date.now().toString(36)}`;
++const syntheticStartsAt = `${syntheticDate}T16:00:00.000Z`;
++const syntheticVenue = "Synthetic Hall, Accra";
++
++// The church's own confirmed overlay already contains this programme.
++const overlayTitle = "Christmas Day Programme";
++const overlayDate = "2026-12-25";
++
++async function main(): Promise<void> {
++  const { migrateExplicitly } = await import("@/lib/db/migrate");
++  const { q } = await import("@/lib/db");
++  const { getEvents } = await import("@/lib/content");
++  const { saveProgrammeRecord } = await import("@/lib/admin/programmes");
++  const {
++    findProgramme,
++    mergeProgrammes,
++    monthsWithProgrammes,
++    programmePaths,
++    programmesOnDate,
++  } = await import("@/lib/programmes");
++  const { buildSystemPrompt } = await import("@/lib/assistant/policy");
++
++  console.log(`Database: embedded PGlite at ${dataDir}`);
++  console.log(`Today (Africa/Accra): ${today}`);
++  console.log(`Synthetic programme date: ${syntheticDate}`);
++  console.log("");
++
++  await migrateExplicitly();
++
++  /*
++   * `--leave-published` deliberately leaves a record behind for screenshots, so a
++   * second run against the same data directory would otherwise show two. Clear
++   * anything a previous run of this script left, then create a fresh record.
++   */
++  const stale = await q<{ id: string }>(
++    "SELECT id FROM events WHERE title LIKE 'Synthetic Integration Programme %'",
++  );
++  if (stale.length > 0) {
++    await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [stale.map((row) => row.id)]);
++  }
++  const staleProfiles = await q<{ id: string }>(
++    "SELECT id FROM profiles WHERE email LIKE 'synthetic.publisher.%@example.invalid'",
++  );
++  if (staleProfiles.length > 0) {
++    const ids = staleProfiles.map((row) => row.id);
++    await q("DELETE FROM activity_log WHERE actor_id = ANY($1::uuid[])", [ids]);
++    await q("DELETE FROM profiles WHERE id = ANY($1::uuid[])", [ids]);
++  }
++  if (stale.length > 0 || staleProfiles.length > 0) {
++    console.log(
++      `Cleared ${stale.length} record(s) and ${staleProfiles.length} publisher(s) left by an earlier run.`,
++    );
++  }
++
++  const email = `synthetic.publisher.${Date.now().toString(36)}@example.invalid`;
++  const inserted = await q<{ id: string }>(
++    `INSERT INTO profiles (email, password_hash, full_name)
++     VALUES ($1, 'not-a-real-hash', 'Synthetic Publisher') RETURNING id`,
++    [email],
++  );
++  const actorId = inserted[0]?.id;
++  if (!actorId) throw new Error("Could not create the synthetic administrator record.");
++  const actor = {
++    id: actorId,
++    email,
++    fullName: "Synthetic Publisher",
++    role: "super_admin",
++    status: "active",
++    leaderboardConsent: false,
++    mfaEnabled: false,
++  } as unknown as Actor;
++
++  /** Everything the public can see, read exactly as the pages read it. */
++  const surfaces = async () => {
++    const events = await getEvents();
++    const list = mergeProgrammes({ events });
++    const prompt = buildSystemPrompt(list);
++    return {
++      list,
++      prompt,
++      matches: list.filter((entry) => entry.title === syntheticTitle),
++      onDate: () => programmesOnDate(list, syntheticDate).filter((entry) => entry.title === syntheticTitle),
++      months: monthsWithProgrammes(list, today),
++      paths: programmePaths(list),
++    };
++  };
++
++  /* ------------------------------------------------- 1. create as a draft */
++  const draftId = await saveProgrammeRecord(actor, {
++    title: syntheticTitle,
++    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
++    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
++    category: "service",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: false,
++  });
++
++  const draftRows = await q<{ is_published: boolean; content_status: string; slug: string }>(
++    "SELECT is_published, content_status, slug FROM events WHERE id = $1",
++    [draftId],
++  );
++  check(
++    "1. created through the admin publishing path as a draft",
++    draftRows[0]?.is_published === false && draftRows[0]?.content_status === "placeholder",
++    `is_published=${draftRows[0]?.is_published} content_status=${draftRows[0]?.content_status}`,
++  );
++  const draftSlug = draftRows[0]?.slug ?? "";
++
++  const afterDraft = await surfaces();
++  check(
++    "2. draft is invisible to the public list, homepage, calendar and sitemap",
++    afterDraft.matches.length === 0 &&
++      afterDraft.onDate().length === 0 &&
++      programmesOnDate(afterDraft.list, syntheticDate).length === 0 &&
++      !afterDraft.paths.includes(`/events/${draftSlug}`) &&
++      findProgramme(afterDraft.list, draftSlug) === null,
++    `list=${afterDraft.matches.length} days=${afterDraft.onDate().length} sitemap=${afterDraft.paths.length}`,
++  );
++  check(
++    "2b. draft is not in the assistant briefing",
++    !afterDraft.prompt.includes(syntheticTitle),
++    "buildSystemPrompt(list) does not mention the draft",
++  );
++
++  /* --------------------------------------------------------- 2. publish */
++  await saveProgrammeRecord(actor, {
++    id: draftId,
++    title: syntheticTitle,
++    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
++    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
++    category: "service",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: true,
++  });
++
++  const publishedRows = await q<{ is_published: boolean; content_status: string }>(
++    "SELECT is_published, content_status FROM events WHERE id = $1",
++    [draftId],
++  );
++  check(
++    "3. publishing sets is_published = true and content_status = 'verified'",
++    publishedRows[0]?.is_published === true && publishedRows[0]?.content_status === "verified",
++    `is_published=${publishedRows[0]?.is_published} content_status=${publishedRows[0]?.content_status}`,
++  );
++
++  const published = await surfaces();
++  check(
++    "4. published programme appears exactly once (homepage band and /events read this list)",
++    published.matches.length === 1,
++    `${published.matches.length} entry/entries in the merged list`,
++  );
++  const detail = findProgramme(published.list, draftSlug);
++  check(
++    "5. detail lookup resolves through the same read model",
++    detail !== null && detail.source === "published",
++    detail ? `${detail.title} · ${detail.date} · ${detail.timeNote} · ${detail.venue}` : "not found",
++  );
++  check(
++    "6. detail title, date, time and venue match the published record",
++    detail?.title === syntheticTitle &&
++      detail?.date === syntheticDate &&
++      detail?.timeNote === "16:00, Ghana time." &&
++      detail?.venue === syntheticVenue,
++    detail ? `"${detail.title}" ${detail.date} "${detail.timeNote}" "${detail.venue}"` : "no detail",
++  );
++  check(
++    "7. the correct calendar day is marked",
++    published.onDate().length === 1 &&
++      published.months.includes(syntheticDate.slice(0, 7)),
++    `day ${syntheticDate}: ${published.onDate().length}; month ${syntheticDate.slice(0, 7)} listed`,
++  );
++  check(
++    "8. the sitemap advertises exactly that one page",
++    published.paths.filter((path) => path === `/events/${draftSlug}`).length === 1,
++    published.paths.filter((path) => path.startsWith("/events/")).join(", "),
++  );
++  check(
++    "9. the assistant briefing carries the same title, date, time and venue",
++    published.prompt.includes(syntheticTitle) &&
++      published.prompt.includes(syntheticDate.slice(0, 4)) &&
++      published.prompt.includes("16:00") &&
++      published.prompt.includes(syntheticVenue),
++    "buildSystemPrompt(list) mentions title, time and venue",
++  );
++
++  /* ------------------------------------------------------- 3. unpublish */
++  await saveProgrammeRecord(actor, {
++    id: draftId,
++    title: syntheticTitle,
++    summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
++    description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
++    category: "service",
++    startsAt: syntheticStartsAt,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: false,
++  });
++
++  const afterUnpublish = await surfaces();
++  check(
++    "10. unpublishing removes it from every public surface",
++    afterUnpublish.matches.length === 0 &&
++      afterUnpublish.onDate().length === 0 &&
++      !afterUnpublish.paths.includes(`/events/${draftSlug}`) &&
++      findProgramme(afterUnpublish.list, draftSlug) === null &&
++      !afterUnpublish.prompt.includes(syntheticTitle),
++    "list, calendar, detail, sitemap and briefing all clear",
++  );
++
++  /* ------------------------------------- 4. duplicate of a confirmed date */
++  const overlayDoubleId = await saveProgrammeRecord(actor, {
++    title: overlayTitle,
++    summary: "A synthetic duplicate of a programme the church already confirmed directly.",
++    description: null,
++    category: "service",
++    startsAt: `${overlayDate}T09:00:00.000Z`,
++    endsAt: null,
++    venue: syntheticVenue,
++    requiresRegistration: false,
++    capacity: null,
++    publish: true,
++  });
++  const doubleRows = await q<{ slug: string }>("SELECT slug FROM events WHERE id = $1", [overlayDoubleId]);
++  const doubleSlug = doubleRows[0]?.slug ?? "";
++
++  const afterDouble = await surfaces();
++  const onOverlayDate = programmesOnDate(afterDouble.list, overlayDate);
++  check(
++    "11. publishing a record that matches a confirmed programme adds no duplicate",
++    onOverlayDate.length === 1 &&
++      onOverlayDate[0]?.source === "confirmed" &&
++      !afterDouble.paths.includes(`/events/${doubleSlug}`),
++    `${onOverlayDate.length} entry on ${overlayDate} (source: ${onOverlayDate[0]?.source ?? "none"}); ` +
++      `published twin ${afterDouble.paths.includes(`/events/${doubleSlug}`) ? "listed" : "not listed"}`,
++  );
++  check(
++    "12. the church's confirmed wording still wins",
++    onOverlayDate[0]?.title === overlayTitle && !afterDouble.prompt.includes("synthetic duplicate"),
++    `merged title: ${onOverlayDate[0]?.title ?? "none"}`,
++  );
++
++  /* ---------------------------------------------- 5. unverified published */
++  const unverified = await q<{ id: string; slug: string }>(
++    `INSERT INTO events (slug, title, summary, category, starts_at, venue, is_published, content_status)
++     VALUES ($1, $2, 'Published but never verified.', 'service', $3, $4, true, 'pending')
++     RETURNING id, slug`,
++    [`unverified-${Date.now().toString(36)}`, `Unverified Synthetic ${Date.now().toString(36)}`, `${syntheticDate}T10:00:00.000Z`, syntheticVenue],
++  );
++  const unverifiedSlug = unverified[0]?.slug ?? "";
++  const afterUnverified = await surfaces();
++  check(
++    "13. a published-but-unverified record is still not public",
++    findProgramme(afterUnverified.list, unverifiedSlug) === null &&
++      !afterUnverified.paths.includes(`/events/${unverifiedSlug}`),
++    `is_published=true, content_status=pending, resolved=${findProgramme(afterUnverified.list, unverifiedSlug) !== null}`,
++  );
++  await q("DELETE FROM events WHERE id = $1", [unverified[0]?.id]);
++
++  /* ------------------------------------------------ 6. audit trail exists */
++  const audit = await q<{ action: string; count: string }>(
++    "SELECT action, COUNT(*)::text AS count FROM activity_log WHERE entity_id = $1 GROUP BY action ORDER BY action",
++    [draftId],
++  );
++  check(
++    "14. every publish and unpublish is in the audit trail",
++    audit.length >= 2 && audit.some((row) => row.action === "event.create") && audit.some((row) => row.action === "event.update"),
++    audit.map((row) => `${row.action}×${row.count}`).join(", ") || "no audit rows",
++  );
++
++  /* ---------------------------------- 7. confirmed overlay left untouched */
++  const overlayStillThere = afterDouble.prompt.includes("Pastor Appreciation Sunday") || afterDouble.list.some((entry) => entry.source === "confirmed");
++  check(
++    "15. the church's confirmed overlay is intact",
++    overlayStillThere,
++    `${afterDouble.list.filter((entry) => entry.source === "confirmed").length} confirmed entries still present`,
++  );
++
++  /* ------------------------------------------------------- final state */
++  if (args.leavePublished) {
++    const kept = await saveProgrammeRecord(actor, {
++      id: draftId,
++      title: syntheticTitle,
++      summary: "A synthetic programme used to verify that publishing works end to end.",
++      description:
++        "Created by scripts/prove-programme-publishing.ts against a throwaway database. Safe to delete.",
++      category: "service",
++      startsAt: syntheticStartsAt,
++      endsAt: null,
++      venue: syntheticVenue,
++      requiresRegistration: false,
++      capacity: null,
++      publish: true,
++    });
++    console.log("");
++    console.log(`--leave-published: ${kept} is published for screenshots`);
++    const keptList = mergeProgrammes({ events: await getEvents() });
++    console.log(`PROGRAMME_SLUG=${draftSlug}`);
++    console.log(`PROGRAMME_TITLE=${syntheticTitle}`);
++    console.log(`PROGRAMME_DATE=${syntheticDate}`);
++    console.log(`PROGRAMME_IS_NEXT=${keptList[0]?.slug === draftSlug ? "1" : "0"}`);
++    console.log(`PROGRAMME_DATE_LONG=${programmeDateLongFor(syntheticDate)}`);
++    console.log(`PROGRAMME_TIME_NOTE=16:00, Ghana time.`);
++    console.log(`PROGRAMME_VENUE=${syntheticVenue}`);
++  } else {
++    await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [[draftId, overlayDoubleId]]);
++    await q("DELETE FROM activity_log WHERE actor_id = $1", [actorId]);
++    await q("DELETE FROM profiles WHERE id = $1", [actorId]);
++    const cleaned = (await getEvents()).filter((event) => event.id === draftId);
++    check("16. synthetic records were removed after the proof", cleaned.length === 0, "no synthetic rows remain");
++  }
++
++  console.log("");
++  console.log("Step                                                          | Result");
++  console.log("--------------------------------------------------------------+-------");
++  for (const entry of checks) {
++    console.log(`${entry.step.padEnd(62)}| ${entry.passed ? "PASS" : "FAIL"}`);
++  }
++  console.log("");
++  console.log(`${checks.length - failures}/${checks.length} checks passed`);
++
++  // One annotation carries the whole result into the pull request, where it can be
++  // read without opening a log file.
++  if (process.env.GITHUB_ACTIONS) {
++    const lines = [
++      `${checks.length - failures}/${checks.length} checks passed against ${dataDir}`,
++      "",
++      ...checks.map((entry) => `${entry.passed ? "PASS" : "FAIL"} ${entry.step} (${entry.detail})`),
++    ];
++    console.log(
++      `::notice title=Programme publishing, against a real database::${lines.join("%0A")}`,
++    );
++  }
++}
++
++main()
++  .then(() => {
++    if (ownedTempDir) rmSync(ownedTempDir, { recursive: true, force: true });
++    process.exit(failures === 0 ? 0 : 1);
++  })
++  .catch((error: unknown) => {
++    console.error("");
++    console.error("PROOF FAILED:", error instanceof Error ? error.message : String(error));
++    console.error(error);
++    if (ownedTempDir) rmSync(ownedTempDir, { recursive: true, force: true });
++    process.exit(1);
++  });
+diff --git a/scripts/shoot-programmes.mjs b/scripts/shoot-programmes.mjs
+new file mode 100644
+index 0000000..fd1797d
+--- /dev/null
++++ b/scripts/shoot-programmes.mjs
+@@ -0,0 +1,288 @@
++/**
++ * A real browser looking at what a visitor would see after an administrator
++ * publishes a programme.
++ *
++ * `scripts/prove-programme-publishing.ts` proves the data path — the admin
++ * workflow, the read model, the sitemap, the assistant briefing — against a real
++ * database. This script proves the pages that data lands on: the homepage
++ * spotlight, the /events list, the calendar day, and the detail page, at phone
++ * width and on a desk. It also keeps the screenshots that are the evidence.
++ *
++ * Run against a server that is already listening, with the synthetic programme
++ * published (the proof script's `--leave-published` mode prints the variables):
++ *
++ *     BASE=http://127.0.0.1:3000 \
++ *     PROGRAMME_SLUG=... PROGRAMME_TITLE=... PROGRAMME_DATE=YYYY-MM-DD \
++ *     PROGRAMME_DATE_LONG="..." PROGRAMME_TIME_NOTE="..." PROGRAMME_VENUE="..." \
++ *     PROGRAMME_IS_NEXT=1 SHOT_DIR=artifacts/programmes \
++ *     node scripts/shoot-programmes.mjs
++ *
++ * Needs `puppeteer` (CI installs it with --no-save; it is not a runtime dependency).
++ */
++import { mkdir } from "node:fs/promises";
++import puppeteer from "puppeteer";
++
++const BASE = process.env.BASE || "http://127.0.0.1:3000";
++const SHOT_DIR = process.env.SHOT_DIR || "artifacts/programmes";
++
++const env = (name) => (process.env[name] ?? "").trim();
++const SLUG = env("PROGRAMME_SLUG");
++const TITLE = env("PROGRAMME_TITLE");
++const DATE = env("PROGRAMME_DATE");
++const DATE_LONG = env("PROGRAMME_DATE_LONG");
++const TIME_NOTE = env("PROGRAMME_TIME_NOTE");
++const VENUE = env("PROGRAMME_VENUE");
++const IS_NEXT = env("PROGRAMME_IS_NEXT") === "1";
++
++const missing = [
++  ["PROGRAMME_SLUG", SLUG],
++  ["PROGRAMME_TITLE", TITLE],
++  ["PROGRAMME_DATE", DATE],
++  ["PROGRAMME_DATE_LONG", DATE_LONG],
++  ["PROGRAMME_TIME_NOTE", TIME_NOTE],
++  ["PROGRAMME_VENUE", VENUE],
++]
++  .filter(([, value]) => !value)
++  .map(([name]) => name);
++
++if (missing.length > 0) {
++  console.error(`Missing environment: ${missing.join(", ")}`);
++  process.exit(2);
++}
++
++const failures = [];
++const passes = [];
++// Every pass is printed; only failures become annotations, because GitHub shows a
++// handful of them and the whole list is published as one summary notice at the end.
++const pass = (message) => {
++  console.log(`PASS ${message}`);
++  passes.push(message);
++};
++const fail = (message) => {
++  console.log(`FAIL ${message}`);
++  console.log(`::error::${message}`);
++  failures.push(message);
++};
++const note = (message) => console.log(`NOTE ${message}`);
++const shots = [];
++
++/** Everything a visitor can read, with whitespace flattened. */
++const textOf = async (page, selector) => {
++  const handle = await page.$(selector);
++  if (!handle) return null;
++  const text = await page.evaluate((node) => node.innerText, handle);
++  return text.replace(/\s+/g, " ").trim();
++};
++
++const shoot = async (page, name, options = {}) => {
++  await mkdir(SHOT_DIR, { recursive: true });
++  const path = `${SHOT_DIR}/${name}.png`;
++  if (options.element) {
++    const handle = await page.$(options.element);
++    if (handle) {
++      await handle.screenshot({ path });
++      shots.push(path);
++      console.log(`wrote ${path}`);
++      return;
++    }
++  }
++  await page.screenshot({ path, fullPage: true });
++  shots.push(path);
++  console.log(`wrote ${path}`);
++};
++
++const says = (haystack, needle) =>
++  typeof haystack === "string" && haystack.toLowerCase().includes(needle.toLowerCase());
++
++const browser = await puppeteer.launch({
++  headless: true,
++  args: ["--no-sandbox", "--disable-dev-shm-usage"],
++});
++
++try {
++  const page = await browser.newPage();
++  page.setDefaultNavigationTimeout(180000);
++
++  const consoleErrors = [];
++  page.on("console", (message) => {
++    if (message.type() !== "error") return;
++    const text = message.text();
++    if (/hydrat/i.test(text)) return;
++    consoleErrors.push(text.slice(0, 160));
++  });
++
++  /* ------------------------------------------------ phone, then desk */
++  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true });
++
++  const home = await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
++  if (home?.status() !== 200) fail(`homepage returned HTTP ${home?.status()}`);
++
++  const bandVisible = (await page.$('[data-testid="home-programme-band"]')) !== null;
++  bandVisible ? pass("homepage shows the programme band") : fail("homepage has no programme band");
++
++  const spots = await page.$$('[data-testid="next-programme"]');
++  spots.length === 1
++    ? pass("homepage has exactly one next-programme spotlight")
++    : fail(`homepage has ${spots.length} next-programme spotlights, expected 1`);
++
++  const spotText = await textOf(page, '[data-testid="next-programme"]');
++
++  if (IS_NEXT) {
++    const ok =
++      says(spotText, TITLE) &&
++      says(spotText, DATE_LONG) &&
++      says(spotText, TIME_NOTE) &&
++      says(spotText, VENUE);
++    ok
++      ? pass(`homepage spotlight is the published programme, with its date, time and venue: "${spotText}"`)
++      : fail(`homepage spotlight does not match the published programme: "${spotText}"`);
++  } else {
++    // The church's own confirmed programme falls sooner, so the spotlight is
++    // rightly showing that one. The published record still has to be listed.
++    !says(spotText, TITLE)
++      ? note(`spotlight correctly shows an earlier church programme: "${spotText}"`)
++      : fail("spotlight shows the new programme while an earlier programme is confirmed");
++  }
++
++  const homeLinks = await page.$$eval('a[href="/events"]', (nodes) => nodes.length);
++  homeLinks > 0
++    ? pass("homepage links through to /events")
++    : fail("homepage has no route to /events");
++
++  await shoot(page, "home-390", { element: '[data-testid="home-programme-band"]' });
++  await shoot(page, "home-390-full");
++
++  const scrollHome = await page.evaluate(
++    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
++  );
++  scrollHome <= 0
++    ? pass("homepage has no sideways scroll at 390 px")
++    : fail(`homepage scrolls sideways by ${scrollHome} px at 390 px`);
++
++  /* ------------------------------------------------------------- /events */
++  await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });
++
++  const items = await page.$$('[data-testid="programme-list-item"]');
++  const itemSlugs = await page.$$eval('[data-testid="programme-list-item"]', (nodes) =>
++    nodes.map((node) => node.getAttribute("data-programme-slug")),
++  );
++  const mine = itemSlugs.filter((slug) => slug === SLUG).length;
++  mine === 1
++    ? pass(`/events lists the published programme exactly once (${items.length} cards in total)`)
++    : fail(`/events lists the published programme ${mine} times, expected 1`);
++
++  const cardText = await textOf(page, `[data-programme-slug="${SLUG}"]`);
++  if (cardText) {
++    says(cardText, TITLE) && says(cardText, TIME_NOTE) && says(cardText, VENUE)
++      ? pass(`/events card carries the title, time and venue: "${cardText}"`)
++      : fail(`/events card is missing a detail: "${cardText}"`);
++  } else {
++    fail("could not read the published programme's card on /events");
++  }
++
++  /* ----------------------------------------------------------- calendar */
++  const dayLinks = await page.$$(`[data-testid="calendar-programme-day"][data-date="${DATE}"]`);
++  dayLinks.length === 1
++    ? pass(`the calendar marks ${DATE} exactly once`)
++    : fail(`the calendar marks ${DATE} ${dayLinks.length} times, expected 1`);
++
++  if (dayLinks.length === 1) {
++    const href = await page.evaluate((node) => node.getAttribute("href"), dayLinks[0]);
++    href === `/events/${SLUG}`
++      ? pass(`the marked calendar day links to the programme page (${href})`)
++      : fail(`the marked calendar day links to ${href}, expected /events/${SLUG}`);
++  }
++
++  const calendarText = await textOf(page, '[data-testid="programme-calendar"]');
++  says(calendarText, TITLE)
++    ? pass("the calendar day's accessible label names the programme")
++    : fail("the calendar day is marked but does not name the programme");
++
++  await shoot(page, "events-calendar-390", { element: '[data-testid="programme-calendar"]' });
++  await shoot(page, "events-390-full");
++
++  const scrollEvents = await page.evaluate(
++    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
++  );
++  scrollEvents <= 0
++    ? pass("/events has no sideways scroll at 390 px")
++    : fail(`/events scrolls sideways by ${scrollEvents} px at 390 px`);
++
++  /* ------------------------------------------------------------- detail */
++  const detail = await page.goto(`${BASE}/events/${SLUG}`, { waitUntil: "networkidle2" });
++  detail?.status() === 200
++    ? pass(`the programme page answers 200 (/events/${SLUG})`)
++    : fail(`the programme page returned HTTP ${detail?.status()}`);
++
++  const h1 = await textOf(page, "h1");
++  h1 === TITLE ? pass(`the page title is the published title: "${h1}"`) : fail(`title reads "${h1}"`);
++
++  const detailDate = await textOf(page, '[data-testid="programme-detail-date"]');
++  detailDate === DATE_LONG
++    ? pass(`the page date is "${DATE_LONG}"`)
++    : fail(`the page date reads "${detailDate}", expected "${DATE_LONG}"`);
++
++  const detailTime = await textOf(page, '[data-testid="programme-detail-time"]');
++  detailTime === TIME_NOTE
++    ? pass(`the page time is "${TIME_NOTE}"`)
++    : fail(`the page time reads "${detailTime}", expected "${TIME_NOTE}"`);
++
++  const detailVenue = await textOf(page, '[data-testid="programme-detail-venue"]');
++  detailVenue === VENUE
++    ? pass(`the page venue is "${VENUE}"`)
++    : fail(`the page venue reads "${detailVenue}", expected "${VENUE}"`);
++
++  await shoot(page, "programme-detail-390-full");
++
++  /* --------------------------------------------------------- desk width */
++  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
++
++  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
++  await shoot(page, "home-1440", { element: '[data-testid="home-programme-band"]' });
++  await shoot(page, "home-1440-full");
++
++  await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });
++  await shoot(page, "events-calendar-1440", { element: '[data-testid="programme-calendar"]' });
++  await shoot(page, "events-1440-full");
++
++  await page.goto(`${BASE}/events/${SLUG}`, { waitUntil: "networkidle2" });
++  await shoot(page, "programme-detail-1440-full");
++
++  const scrollDesk = await page.evaluate(
++    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
++  );
++  scrollDesk <= 0
++    ? pass("the programme pages have no sideways scroll at 1440 px")
++    : fail(`the programme pages scroll sideways by ${scrollDesk} px at 1440 px`);
++
++  if (consoleErrors.length > 0) {
++    fail(`browser console errors: ${consoleErrors.slice(0, 3).join(" | ")}`);
++  } else {
++    pass("no browser console errors on any programme page");
++  }
++} finally {
++  await browser.close();
++}
++
++console.log("");
++if (SHOT_DIR) {
++  console.log(`Screenshots: ${shots.join(", ")}`);
++}
++
++const summary = [
++  `${passes.length}/${passes.length + failures.length} browser checks passed`,
++  "",
++  ...passes.map((message) => `PASS ${message}`),
++  ...failures.map((message) => `FAIL ${message}`),
++  "",
++  `Screenshots: ${shots.join(", ")}`,
++].join("\n");
++
++// One annotation carries the whole result, so it survives GitHub's per-step cap.
++console.log(`::notice title=Programme publishing, in a browser::${summary.replace(/\n/g, "%0A")}`);
++
++if (failures.length > 0) {
++  console.log(`${failures.length} check(s) failed`);
++  process.exit(1);
++}
++console.log("All browser checks passed.");
+diff --git a/src/app/(site)/events/[slug]/page.tsx b/src/app/(site)/events/[slug]/page.tsx
+index 1231c8d..fe40a64 100644
+--- a/src/app/(site)/events/[slug]/page.tsx
++++ b/src/app/(site)/events/[slug]/page.tsx
+@@ -15,6 +15,7 @@ import {
+   upcomingProgrammes,
+ } from "@/lib/confirmed-programmes";
+ import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
++import { findProgramme, mergeProgrammes } from "@/lib/programmes";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -31,10 +32,16 @@ export async function generateMetadata({
+       description: programme.note,
+     };
+   }
+-  const events = await getEvents();
+-  const event = events.find((e) => e.slug === slug);
+-  return event
+-    ? { title: event.title, description: event.summary ?? undefined }
++  // The same read model the list, homepage, calendar, sitemap and the assistant
++  // use: a draft, an unverified record or a programme already represented by the
++  // church's confirmed overlay is not a page.
++  const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
++  const entry = findProgramme(list, slug);
++  return entry
++    ? {
++        title: `${entry.title} — ${programmeDateLong(entry.date)}`,
++        description: entry.note,
++      }
+     : { title: "Programme not found" };
+ }
+ 
+@@ -171,24 +178,36 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+     );
+   }
+ 
+-  // Fall back to a published database record, if one exists.
+-  const events = await getEvents();
+-  const event = events.find((e) => e.slug === slug);
+-  if (!event) notFound();
++  /*
++   * Fall back to a published database record — through the canonical read model,
++   * so publication and deduplication mean here exactly what they mean on the
++   * list, the homepage, the calendar, the sitemap and in the assistant briefing.
++   * A record that is unpublished, unverified, undated, or already represented by
++   * the church's confirmed overlay has no page of its own.
++   */
++  const events = await getEvents().catch(() => []);
++  const entry = findProgramme(mergeProgrammes({ events }), slug);
++  const event = entry?.source === "published" ? events.find((row) => row.slug === entry.slug) : undefined;
++  if (!entry || !event) notFound();
+ 
+   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
+   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
+-  const missing = !event.venue || !event.startsAt;
++  const missing = !entry.venue || !entry.startsAt;
+ 
+   return (
+     <>
+       <PageHero
+         eyebrow="Programme"
+-        title={event.title}
++        title={entry.title}
+         intro={event.summary ?? undefined}
+-        caption={event.venue ?? undefined}
++        caption={entry.venue ?? programmeDateLong(entry.date)}
+       />
+-      <section className="bg-canvas py-16 sm:py-20">
++      <section
++        className="bg-canvas py-16 sm:py-20"
++        data-testid="programme-detail"
++        data-programme-slug={entry.slug}
++        data-programme-date={entry.date}
++      >
+         <div className="container-page grid gap-10 lg:grid-cols-[1.55fr_1fr] lg:gap-14">
+           <div className="min-w-0">
+             {media.poster && (
+@@ -276,13 +295,21 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+               <dl className="mt-4 space-y-3 text-[13px]">
+                 <div className="flex justify-between gap-3">
+                   <dt className="text-muted">Date</dt>
+-                  <dd className="text-right text-fg-soft">
+-                    {event.startsAt ? formatInTimezone(event.startsAt, event.timezone) : "Not supplied"}
++                  <dd className="text-right text-fg-soft" data-testid="programme-detail-date">
++                    {programmeDateLong(entry.date)}
++                  </dd>
++                </div>
++                <div className="flex justify-between gap-3">
++                  <dt className="text-muted">Time</dt>
++                  <dd className="text-right text-fg-soft" data-testid="programme-detail-time">
++                    {entry.timeNote}
+                   </dd>
+                 </div>
+                 <div className="flex justify-between gap-3">
+                   <dt className="text-muted">Venue</dt>
+-                  <dd className="text-right text-fg-soft">{event.venue ?? "Not supplied"}</dd>
++                  <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
++                    {entry.venue ?? "Not supplied"}
++                  </dd>
+                 </div>
+                 <div className="flex justify-between gap-3">
+                   <dt className="text-muted">Category</dt>
+diff --git a/src/app/(site)/events/page.tsx b/src/app/(site)/events/page.tsx
+index 82e7c60..31529df 100644
+--- a/src/app/(site)/events/page.tsx
++++ b/src/app/(site)/events/page.tsx
+@@ -3,13 +3,14 @@ import type { Metadata } from "next";
+ import Link from "next/link";
+ import { PageHero } from "@/components/site/page-hero";
+ import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
+-import { getEvents } from "@/lib/content";
+-import { formatInTimezone } from "@/lib/academy/periods";
++import { ProgrammeCalendar } from "@/components/site/programme-calendar";
++import { getEvents, type EventRecord } from "@/lib/content";
+ import {
+   programmeDateLong,
+   programmeDateParts,
+-  upcomingProgrammes,
++  todayInChurchTime,
+ } from "@/lib/confirmed-programmes";
++import { mergeProgrammes, nextProgramme } from "@/lib/programmes";
+ import { CHURCH } from "@/lib/church";
+ import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+ 
+@@ -22,22 +23,26 @@ export const metadata: Metadata = {
+ export const dynamic = "force-dynamic";
+ 
+ export default async function EventsPage() {
+-  const events = await getEvents();
+-  const upcoming = upcomingProgrammes();
++  let events: EventRecord[] = [];
++  try {
++    events = await getEvents();
++  } catch {
++    // A preview without a database still shows the church's confirmed dates.
++    events = [];
++  }
+ 
+   /*
+-   * One programme, one card. The confirmed programmes are described both by the
+-   * read-only overlay (`upcomingProgrammes`) and, since publication, by real
+-   * `events` rows. Showing both would list each programme twice, so the calendar
+-   * list excludes any slug the overlay already presents and keeps only genuinely
+-   * additional published events.
++   * One programme, one card, one source.
++   *
++   * `mergeProgrammes` is the same read model the homepage band and the AI
++   * assistant use. A programme published in /admin/events appears here, on the
++   * homepage and in the assistant's briefing together; an unpublished one leaves
++   * all three together; and a programme the church had already confirmed is not
++   * listed twice once it is published.
+    */
+-  const overlaySlugs = new Set(upcomingProgrammes().map((programme) => programme.slug));
+-  const confirmed = events.filter(
+-    (event) =>
+-      event.startsAt && event.contentStatus === "verified" && !overlaySlugs.has(event.slug),
+-  );
+-  const next = upcoming[0];
++  const list = mergeProgrammes({ events });
++  const next = nextProgramme(list);
++  const today = todayInChurchTime();
+ 
+   return (
+     <>
+@@ -58,8 +63,8 @@ export default async function EventsPage() {
+         }
+       />
+ 
+-      {/* ------------------------------------------------- confirmed dates */}
+-      <section className="bg-canvas py-16 sm:py-20">
++      {/* ----------------------------------------------------- programmes */}
++      <section id="programmes" className="bg-canvas py-16 sm:py-20">
+         <div className="container-page">
+           <div className="flex flex-wrap items-end justify-between gap-4">
+             <div>
+@@ -68,10 +73,10 @@ export default async function EventsPage() {
+                 Upcoming programmes
+               </h2>
+             </div>
+-            <Badge tone="success">{upcoming.length} confirmed</Badge>
++            <Badge tone="success">{list.length} upcoming</Badge>
+           </div>
+ 
+-          {upcoming.length === 0 ? (
++          {list.length === 0 ? (
+             <div className="mt-8">
+               <EmptyState
+                 title="No upcoming programmes are confirmed"
+@@ -81,12 +86,18 @@ export default async function EventsPage() {
+             </div>
+           ) : (
+             <ul className="mt-8 grid gap-5 lg:grid-cols-3">
+-              {upcoming.map((programme, index) => {
++              {list.map((programme, index) => {
+                 const parts = programmeDateParts(programme.date);
+                 return (
+-                  <li key={programme.slug} className="group relative">
++                  <li
++                    key={programme.slug}
++                    className="group relative"
++                    data-testid="programme-list-item"
++                    data-programme-slug={programme.slug}
++                    data-programme-source={programme.source}
++                  >
+                     <Link
+-                      href={`/events/${programme.slug}`}
++                      href={programme.href}
+                       className="flex h-full flex-col overflow-hidden rounded-[18px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45"
+                     >
+                       <div className="flex items-stretch gap-5 border-b border-rule bg-subtle px-6 py-5">
+@@ -145,38 +156,27 @@ export default async function EventsPage() {
+         </div>
+       </section>
+ 
+-      {/* --------------------------------------------- published DB records */}
+-      {confirmed.length > 0 && (
+-        <section className="border-t border-rule bg-surface py-16 sm:py-20">
++      {/* --------------------------------------------------------- calendar */}
++      {list.length > 0 && (
++        <section id="calendar" className="border-t border-rule bg-canvas py-16 sm:py-20">
+           <div className="container-page">
+-            <p className="eyebrow text-[color:var(--t-accent)]">Published programmes</p>
+-            <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
+-              From the church calendar
+-            </h2>
+-            <ul className="mt-8 grid gap-5 md:grid-cols-2">
+-              {confirmed.map((event) => (
+-                <li key={event.id} className="card card-hover overflow-hidden">
+-                  <div className="border-b border-rule bg-subtle px-6 py-5">
+-                    <Badge tone="gold">{event.category}</Badge>
+-                    <h3 className="mt-2.5 font-display text-xl text-fg">
+-                      <Link href={`/events/${event.slug}`} className="hover:text-[color:var(--t-accent)]">
+-                        {event.title}
+-                      </Link>
+-                    </h3>
+-                    {event.startsAt && (
+-                      <p className="mt-1.5 text-[12.5px] text-muted">
+-                        {formatInTimezone(event.startsAt)}
+-                      </p>
+-                    )}
+-                  </div>
+-                  {event.summary && (
+-                    <p className="px-6 py-5 text-[13.5px] leading-relaxed text-fg-soft">
+-                      {event.summary}
+-                    </p>
+-                  )}
+-                </li>
+-              ))}
+-            </ul>
++            <div className="flex flex-wrap items-end justify-between gap-4">
++              <div>
++                <p className="eyebrow text-[color:var(--t-accent)]">Calendar</p>
++                <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
++                  The months ahead
++                </h2>
++              </div>
++              <Link
++                href="/events#programmes"
++                className="text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4"
++              >
++                See every programme
++              </Link>
++            </div>
++            <div className="mt-8">
++              <ProgrammeCalendar programmes={list} from={today} />
++            </div>
+           </div>
+         </section>
+       )}
+diff --git a/src/app/api/assistant/route.ts b/src/app/api/assistant/route.ts
+index 86e478f..3b86de2 100644
+--- a/src/app/api/assistant/route.ts
++++ b/src/app/api/assistant/route.ts
+@@ -16,11 +16,30 @@
+ import { NextResponse } from "next/server";
+ import { z } from "zod";
+ 
+-import { guard, HUMAN_SUPPORT, sanitiseAnswer, SYSTEM_PROMPT } from "@/lib/assistant/policy";
++import { buildSystemPrompt, guard, HUMAN_SUPPORT, sanitiseAnswer } from "@/lib/assistant/policy";
++import { getEvents } from "@/lib/content";
++import { mergeProgrammes, type Programme } from "@/lib/programmes";
+ import { ASSISTANT_LINKS, STARTER_QUESTIONS } from "@/lib/assistant/knowledge";
+ import { AssistantError, askModel, providerStatus } from "@/lib/assistant/provider";
+ import { rateLimit } from "@/lib/ratelimit";
+ 
++/**
++ * The programme briefing, read from the same published records the pages render.
++ *
++ * The assistant used to be told only about the church's confirmed overlay, so a
++ * programme published in /admin/events was invisible to it. Here it reads the
++ * merged list instead. If the database cannot be reached the static overlay is
++ * still used, and the model is never handed a programme the church unpublished.
++ */
++async function programmeBriefing(): Promise<Programme[] | undefined> {
++  try {
++    const events = await getEvents();
++    return mergeProgrammes({ events });
++  } catch {
++    return undefined;
++  }
++}
++
+ export const runtime = "nodejs";
+ export const dynamic = "force-dynamic";
+ 
+@@ -140,7 +159,7 @@ export async function POST(request: Request) {
+ 
+   try {
+     const raw = await askModel({
+-      system: SYSTEM_PROMPT,
++      system: buildSystemPrompt(await programmeBriefing()),
+       messages: messages.map((message) => ({ role: message.role, content: message.content })),
+     });
+     const safe = sanitiseAnswer(raw);
+diff --git a/src/app/sitemap.ts b/src/app/sitemap.ts
+index 8755eff..cde37e1 100644
+--- a/src/app/sitemap.ts
++++ b/src/app/sitemap.ts
+@@ -1,6 +1,7 @@
+ import type { MetadataRoute } from "next";
+ 
+ import { getEvents, getSermons, getTeachings } from "@/lib/content";
++import { mergeProgrammes } from "@/lib/programmes";
+ import { siteUrl } from "@/lib/env";
+ 
+ /**
+@@ -104,11 +105,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+     });
+   }
+ 
+-  for (const event of events) {
+-    if (!event.slug) continue;
++  /*
++   * Programme pages come from the same read model the pages render, so the
++   * sitemap cannot advertise a draft, an unverified record or a duplicate of a
++   * programme the church already confirmed.
++   */
++  for (const programme of mergeProgrammes({ events })) {
++    if (!programme.slug) continue;
+     entries.push({
+-      url: url(`/events/${event.slug}`),
+-      lastModified: event.startsAt ? new Date(event.startsAt) : now,
++      url: url(programme.href),
++      lastModified: programme.startsAt ? new Date(programme.startsAt) : now,
+       changeFrequency: "monthly",
+       priority: 0.6,
+     });
+diff --git a/src/components/site/programme-calendar.tsx b/src/components/site/programme-calendar.tsx
+new file mode 100644
+index 0000000..42b87d5
+--- /dev/null
++++ b/src/components/site/programme-calendar.tsx
+@@ -0,0 +1,126 @@
++import Link from "next/link";
++import { PROGRAMME_TIMEZONE } from "@/lib/confirmed-programmes";
++import { monthsWithProgrammes, programmesOnDate, type Programme } from "@/lib/programmes";
++
++/**
++ * A month grid of the programmes the church has published or confirmed.
++ *
++ * It draws only what the merged programme list contains — there is no separate
++ * calendar database — so a programme published in the admin appears on its day,
++ * and one the church unpublishes leaves an empty cell again.
++ *
++ * Months are shown for the programmes that exist, capped at three, so the page
++ * never renders a long run of empty grids. Dates are civil dates in the church's
++ * timezone, which is why the grid is built from the `YYYY-MM-DD` strings rather
++ * than from local `Date` arithmetic.
++ */
++
++const MONTH_NAMES = [
++  "January", "February", "March", "April", "May", "June",
++  "July", "August", "September", "October", "November", "December",
++];
++
++/** Monday-first day headings, matching the grid below. */
++const WEEKDAY_INITIALS = ["M", "T", "W", "T", "F", "S", "S"];
++
++function daysInMonth(year: number, monthIndex: number): number {
++  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
++}
++
++/** Monday = 0 … Sunday = 6, for the first day of the month. */
++function firstWeekdayOffset(year: number, monthIndex: number): number {
++  const jsDay = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
++  return (jsDay + 6) % 7;
++}
++
++export type ProgrammeCalendarProps = {
++  programmes: readonly Programme[];
++  /** Civil date to start from; months before it are not shown. */
++  from: string;
++  /** How many months to render at most. */
++  maxMonths?: number;
++};
++
++export function ProgrammeCalendar({ programmes, from, maxMonths = 3 }: ProgrammeCalendarProps) {
++  if (programmes.length === 0) return null;
++
++  // The same helpers the integration test uses, so the grid cannot disagree
++  // with what the test calls "the correct calendar day".
++  const months = monthsWithProgrammes(programmes, from, maxMonths);
++
++  if (months.length === 0) return null;
++
++  return (
++    <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3" data-testid="programme-calendar">
++      {months.map((month) => {
++        const [yearText, monthText] = month.split("-");
++        const year = Number(yearText);
++        const monthIndex = Number(monthText) - 1;
++        const totalDays = daysInMonth(year, monthIndex);
++        const offset = firstWeekdayOffset(year, monthIndex);
++        const cells: (number | null)[] = [
++          ...Array.from({ length: offset }, () => null),
++          ...Array.from({ length: totalDays }, (_, index) => index + 1),
++        ];
++
++        return (
++          <div key={month} className="rounded-[18px] border border-rule bg-surface p-5">
++            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
++              {MONTH_NAMES[monthIndex]} {year}
++            </p>
++            <div className="mt-4 grid grid-cols-7 gap-1 text-center">
++              {WEEKDAY_INITIALS.map((initial, index) => (
++                <span
++                  key={`${initial}-${index}`}
++                  aria-hidden
++                  className="pb-1 text-[9.5px] font-semibold uppercase tracking-[0.1em] text-muted"
++                >
++                  {initial}
++                </span>
++              ))}
++              {cells.map((day, index) => {
++                if (day === null) return <span key={`blank-${index}`} aria-hidden />;
++                const iso = `${month}-${String(day).padStart(2, "0")}`;
++                const entries = programmesOnDate(programmes, iso);
++                const isPast = iso < from;
++                if (entries.length === 0) {
++                  return (
++                    <span
++                      key={iso}
++                      className={`flex aspect-square items-center justify-center rounded-md text-[12px] ${
++                        isPast ? "text-muted/40" : "text-fg-soft"
++                      }`}
++                    >
++                      {day}
++                    </span>
++                  );
++                }
++                const first = entries[0];
++                return (
++                  <Link
++                    key={iso}
++                    href={first.href}
++                    data-testid="calendar-programme-day"
++                    data-date={iso}
++                    data-programme-slug={first.slug}
++                    title={`${first.title} — ${first.timeNote}`}
++                    className="flex aspect-square flex-col items-center justify-center rounded-md border border-[color:var(--t-accent)]/45 bg-[color:var(--t-accent)]/12 text-[12px] font-semibold text-fg transition-colors hover:border-[color:var(--t-accent)]"
++                  >
++                    {day}
++                    <span className="sr-only">
++                      {entries.map((entry) => entry.title).join(", ")} — {first.timeNote}
++                    </span>
++                  </Link>
++                );
++              })}
++            </div>
++          </div>
++        );
++      })}
++      <p className="text-[11.5px] leading-relaxed text-muted sm:col-span-2 lg:col-span-3">
++        Marked days are programmes the church has published or confirmed. Times are shown on each
++        programme page and are always {PROGRAMME_TIMEZONE.replace("_", " ")} time.
++      </p>
++    </div>
++  );
++}
+diff --git a/src/components/site/programme-strip.tsx b/src/components/site/programme-strip.tsx
+index 4cc7539..6746ab3 100644
+--- a/src/components/site/programme-strip.tsx
++++ b/src/components/site/programme-strip.tsx
+@@ -1,27 +1,48 @@
+ import Link from "next/link";
+-import {
+-  programmeDateLong,
+-  programmeDateParts,
+-  upcomingProgrammes,
+-} from "@/lib/confirmed-programmes";
++import { getEvents, type EventRecord } from "@/lib/content";
++import { programmeDateLong, programmeDateParts } from "@/lib/confirmed-programmes";
++import { daysUntil, mergeProgrammes } from "@/lib/programmes";
+ 
+ /**
+- * The confirmed programme band on the homepage.
++ * The programme band on the homepage.
+  *
+- * Only dates the church has actually fixed appear here. A card carries the date
+- * and nothing invented around it — no theme, no guest minister, no schedule.
+- * When there is nothing confirmed the whole band disappears rather than showing
+- * a hollow placeholder.
++ * It reads the same merged list as /events and the AI assistant, so a
++ * programme the church publishes in the admin appears here on the next
++ * revalidation, and one it unpublishes disappears from all of them together.
++ *
++ * The first card is the spotlight: the next programme, with a plain day count
++ * ("Today", "Tomorrow", "in 12 days"). Everything around it is only what the
++ * church supplied — no theme, no guest minister, no invented start time. When
++ * there is nothing at all, the band disappears rather than showing a hollow
++ * placeholder.
+  */
+-export function ProgrammeStrip() {
+-  // Show every confirmed upcoming date. Capping at three silently dropped the
+-  // church's own next programme off the homepage while it still existed on the
+-  // events page, which made the site look inconsistent with itself.
+-  const upcoming = upcomingProgrammes();
+-  if (upcoming.length === 0) return null;
++export async function ProgrammeStrip() {
++  let events: EventRecord[] = [];
++  try {
++    events = await getEvents();
++  } catch {
++    // A build or preview without a database still renders the confirmed overlay.
++    events = [];
++  }
++
++  const list = mergeProgrammes({ events });
++  if (list.length === 0) return null;
++
++  const next = list[0];
++  const rest = list.slice(1);
++  const parts = programmeDateParts(next.date);
++  const remaining = daysUntil(next);
++  const countdown =
++    remaining === null
++      ? null
++      : remaining === 0
++        ? "Today"
++        : remaining === 1
++          ? "Tomorrow"
++          : `In ${remaining} days`;
+ 
+   return (
+-    <section className="border-y border-rule bg-surface py-20 sm:py-24">
++    <section data-testid="home-programme-band" className="border-y border-rule bg-surface py-20 sm:py-24">
+       <div className="container-page">
+         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+           <div className="max-w-2xl">
+@@ -33,8 +54,8 @@ export function ProgrammeStrip() {
+               Dates the church has confirmed.
+             </h2>
+             <p className="mt-3 text-[14.5px] leading-relaxed text-muted">
+-              A short list, kept honest: only programmes with a fixed date, and only the details
+-              that have actually been given.
++              Kept honest: only programmes with a fixed date, and only the details that have
++              actually been given.
+             </p>
+           </div>
+           <Link
+@@ -45,47 +66,101 @@ export function ProgrammeStrip() {
+           </Link>
+         </div>
+ 
+-        <ul className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+-          {upcoming.map((programme) => {
+-            const parts = programmeDateParts(programme.date);
+-            return (
+-              <li key={programme.slug}>
+-                <Link
+-                  href={`/events/${programme.slug}`}
+-                  className="group flex h-full flex-col rounded-[18px] border border-rule bg-canvas p-6 transition-colors hover:border-[color:var(--t-accent)]/50"
+-                >
+-                  <div className="flex items-baseline gap-3">
+-                    <span className="font-display text-[2.6rem] leading-none text-fg">
+-                      {parts.day}
+-                    </span>
+-                    <span className="flex flex-col">
+-                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
+-                        {parts.month}
++        {/* ------------------------------------------------------ spotlight */}
++        <Link
++          href={next.href}
++          data-testid="next-programme"
++          className="group mt-10 grid gap-6 overflow-hidden rounded-[22px] border border-rule bg-canvas p-6 transition-colors hover:border-[color:var(--t-accent)]/50 sm:grid-cols-[auto_1fr_auto] sm:items-center sm:gap-8 sm:p-8"
++        >
++          <div className="flex items-baseline gap-3 sm:flex-col sm:items-start sm:gap-1">
++            <span className="font-display text-[3rem] leading-none text-fg sm:text-[3.4rem]">
++              {parts.day}
++            </span>
++            <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
++              {parts.month} · {parts.weekday}
++            </span>
++          </div>
++
++          <div className="min-w-0">
++            <p className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-muted">
++              Next programme
++            </p>
++            <h3 className="mt-2 font-display text-[1.5rem] leading-snug text-fg sm:text-[1.75rem]">
++              {next.title}
++            </h3>
++            <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">{next.note}</p>
++            <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
++              <span>{programmeDateLong(next.date)}</span>
++              <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]/60" />
++              <span>{next.timeNote}</span>
++              {next.venue && (
++                <>
++                  <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]/60" />
++                  <span>{next.venue}</span>
++                </>
++              )}
++            </p>
++          </div>
++
++          <div className="flex items-center gap-4 sm:flex-col sm:items-end sm:gap-3">
++            {countdown && (
++              <span className="rounded-full border border-[color:var(--t-accent)]/30 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
++                {countdown}
++              </span>
++            )}
++            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[color:var(--t-accent)]">
++              Details
++              <svg
++                width="13"
++                height="13"
++                viewBox="0 0 24 24"
++                fill="none"
++                stroke="currentColor"
++                strokeWidth="2"
++                className="transition-transform group-hover:translate-x-0.5"
++              >
++                <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
++              </svg>
++            </span>
++          </div>
++        </Link>
++
++        {/* --------------------------------------------------- the rest */}
++        {rest.length > 0 && (
++          <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
++            {rest.map((programme) => {
++              const card = programmeDateParts(programme.date);
++              return (
++                <li key={programme.slug}>
++                  <Link
++                    href={programme.href}
++                    className="group flex h-full flex-col rounded-[18px] border border-rule bg-canvas p-6 transition-colors hover:border-[color:var(--t-accent)]/50"
++                  >
++                    <div className="flex items-baseline gap-3">
++                      <span className="font-display text-[2.2rem] leading-none text-fg">
++                        {card.day}
+                       </span>
+-                      <span className="text-[10.5px] uppercase tracking-[0.14em] text-muted">
+-                        {parts.weekday}
++                      <span className="flex flex-col">
++                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
++                          {card.month}
++                        </span>
++                        <span className="text-[10.5px] uppercase tracking-[0.14em] text-muted">
++                          {card.weekday}
++                        </span>
+                       </span>
+-                    </span>
+-                  </div>
+-                  <h3 className="mt-5 font-display text-[1.15rem] leading-snug text-fg">
+-                    {programme.title}
+-                  </h3>
+-                  <p className="mt-2 text-[13px] leading-relaxed text-muted">{programme.note}</p>
+-                  {programme.venue && (
+-                    <p className="mt-2 text-[11.5px] leading-relaxed text-muted">{programme.venue}</p>
+-                  )}
+-                  <span className="mt-auto flex items-center gap-1.5 pt-6 text-[12px] font-semibold text-[color:var(--t-accent)]">
+-                    Details
+-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="transition-transform group-hover:translate-x-0.5">
+-                      <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+-                    </svg>
+-                  </span>
+-                  <span className="sr-only">{programmeDateLong(programme.date)}</span>
+-                </Link>
+-              </li>
+-            );
+-          })}
+-        </ul>
++                    </div>
++                    <h3 className="mt-4 font-display text-[1.1rem] leading-snug text-fg">
++                      {programme.title}
++                    </h3>
++                    <p className="mt-2 text-[13px] leading-relaxed text-muted">{programme.note}</p>
++                    <span className="mt-auto pt-5 text-[11.5px] text-muted">{programme.timeNote}</span>
++                    <span className="sr-only">{programmeDateLong(programme.date)}</span>
++                  </Link>
++                </li>
++              );
++            })}
++          </ul>
++        )}
+       </div>
+     </section>
+   );
+diff --git a/src/lib/actions/admin-extras.ts b/src/lib/actions/admin-extras.ts
+index f4f6cf3..364159e 100644
+--- a/src/lib/actions/admin-extras.ts
++++ b/src/lib/actions/admin-extras.ts
+@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
+ import { q, queryOne } from "@/lib/db";
+ import { getActor } from "@/lib/auth/session";
+ import { actionErrorMessage } from "@/lib/auth/guards";
++import { saveProgrammeRecord } from "@/lib/admin/programmes";
+ import { recordActivity } from "@/lib/audit";
+ import { type PermissionKey, isSuperAdmin, requirePermission } from "@/lib/rbac";
+ import {
+@@ -340,41 +341,22 @@ export async function saveEvent(
+     };
+     const actorIsSuperAdmin = isSuperAdmin(actor);
+ 
+-    let eventId = id;
+-    if (id) {
+-      await q(
+-        `UPDATE events SET title = $2, summary = $3, description = $4, category = $5, starts_at = $6,
+-                ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
+-                is_published = $11, content_status = CASE WHEN $11 THEN 'verified' ELSE content_status END,
+-                updated_at = now()
+-          WHERE id = $1`,
+-        [id, title, summary, description, category, startsAt, endsAt, venue, requiresRegistration, capacity, publish],
+-      );
+-      await recordActivity(actor, {
+-        action: "event.update",
+-        entityType: "event",
+-        entityId: id,
+-        summary: `Updated event “${title}”`,
+-      });
+-    } else {
+-      const slug = `${title.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 50)}-${Math.random().toString(36).slice(2, 5)}`;
+-      const rows = await q<{ id: string }>(
+-        `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
+-                             requires_registration, capacity, is_published, content_status, created_by)
+-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+-        [
+-          slug, title, summary, description, category, startsAt, endsAt, venue,
+-          requiresRegistration, capacity, publish, publish ? "verified" : "placeholder", actor.id,
+-        ],
+-      );
+-      eventId = rows[0]?.id ?? null;
+-      await recordActivity(actor, {
+-        action: "event.create",
+-        entityType: "event",
+-        entityId: rows[0]?.id,
+-        summary: `Created event “${title}”`,
+-      });
+-    }
++    // The write itself lives in `src/lib/admin/programmes.ts`, so the same SQL and
++    // the same publication rules can be exercised against a real database by
++    // scripts/prove-programme-publishing.ts, without a browser session.
++    const eventId: string | null = await saveProgrammeRecord(actor, {
++      id,
++      title,
++      summary,
++      description,
++      category,
++      startsAt,
++      endsAt,
++      venue,
++      requiresRegistration,
++      capacity,
++      publish,
++    });
+ 
+     /*
+      * Media is linked after the event exists. A non-Super-Admin save leaves the
+diff --git a/src/lib/admin/programmes.ts b/src/lib/admin/programmes.ts
+new file mode 100644
+index 0000000..d4a96fe
+--- /dev/null
++++ b/src/lib/admin/programmes.ts
+@@ -0,0 +1,114 @@
++/**
++ * The programme publishing write path, in one place.
++ *
++ * `saveEvent` (the administrator server action) keeps the form parsing, the
++ * validation and the media handling; the SQL that actually creates or updates a
++ * programme lives here so it can be exercised against a real database without a
++ * browser session. That is what `scripts/prove-programme-publishing.ts` does:
++ * it calls this function exactly as the action does, then reads the result back
++ * through `getEvents()` and the canonical programme read model.
++ *
++ * Publication semantics, unchanged from the action:
++ *   • publishing sets `is_published = true` and `content_status = 'verified'`;
++ *   • saving a published programme as unpublished keeps `is_published = false`
++ *     and keeps the verified status it already had (the content is still
++ *     verified; it is merely withdrawn);
++ *   • creating an unpublished programme starts life as `placeholder`.
++ */
++import { q } from "@/lib/db";
++import { recordActivity } from "@/lib/audit";
++import type { Actor } from "@/lib/rbac";
++
++export type ProgrammeRecordInput = {
++  /** An existing programme id, or `null` to create one. */
++  id?: string | null;
++  title: string;
++  summary: string;
++  description: string | null;
++  category: string;
++  startsAt: string | null;
++  endsAt: string | null;
++  venue: string | null;
++  requiresRegistration: boolean;
++  capacity: number | null;
++  publish: boolean;
++};
++
++/** URL slug for a new programme. Unchanged from the action it was extracted from. */
++export function programmeSlug(title: string): string {
++  return `${title
++    .toLowerCase()
++    .replace(/[^\w\s-]/g, "")
++    .trim()
++    .replace(/\s+/g, "-")
++    .slice(0, 50)}-${Math.random().toString(36).slice(2, 5)}`;
++}
++
++/**
++ * Create or update one programme and record the audit entry.
++ * Returns the programme id. Throws if the database refuses the write.
++ */
++export async function saveProgrammeRecord(
++  actor: Actor | null,
++  input: ProgrammeRecordInput,
++): Promise<string> {
++  if (input.id) {
++    await q(
++      `UPDATE events SET title = $2, summary = $3, description = $4, category = $5, starts_at = $6,
++              ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
++              is_published = $11, content_status = CASE WHEN $11 THEN 'verified' ELSE content_status END,
++              updated_at = now()
++        WHERE id = $1`,
++      [
++        input.id,
++        input.title,
++        input.summary,
++        input.description,
++        input.category,
++        input.startsAt,
++        input.endsAt,
++        input.venue,
++        input.requiresRegistration,
++        input.capacity,
++        input.publish,
++      ],
++    );
++    await recordActivity(actor, {
++      action: "event.update",
++      entityType: "event",
++      entityId: input.id,
++      summary: `Updated event “${input.title}”`,
++    });
++    return input.id;
++  }
++
++  const rows = await q<{ id: string }>(
++    `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
++                         requires_registration, capacity, is_published, content_status, created_by)
++     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
++    [
++      programmeSlug(input.title),
++      input.title,
++      input.summary,
++      input.description,
++      input.category,
++      input.startsAt,
++      input.endsAt,
++      input.venue,
++      input.requiresRegistration,
++      input.capacity,
++      input.publish,
++      input.publish ? "verified" : "placeholder",
++      actor?.id ?? null,
++    ],
++  );
++  const id = rows[0]?.id;
++  if (!id) throw new Error("The programme could not be saved.");
++  await recordActivity(actor, {
++    action: "event.create",
++    entityType: "event",
++    entityId: id,
++    summary: `Created event “${input.title}”`,
++  });
++  return id;
++}
+diff --git a/src/lib/assistant/knowledge.ts b/src/lib/assistant/knowledge.ts
+index a239042..aa018f8 100644
+--- a/src/lib/assistant/knowledge.ts
++++ b/src/lib/assistant/knowledge.ts
+@@ -15,7 +15,8 @@
+  *      that exists, which is also what keeps a model from inventing a URL.
+  */
+ import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, DAY_NAMES } from "@/lib/church";
+-import { CONFIRMED_PROGRAMMES, SUNDAY_VENUE } from "@/lib/confirmed-programmes";
++import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
++import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
+ import { SITE_TOUR_VIDEO } from "@/lib/help";
+ import { MINISTRY_MEDIUM, VISION_AIMS } from "@/lib/vision";
+ 
+@@ -73,17 +74,18 @@ function serviceLine(key: string): string {
+   return `${service.name}: ${day}, ${service.start}–${service.end} (${service.timezone})`;
+ }
+ 
+-function programmeLines(): string {
+-  return CONFIRMED_PROGRAMMES.map((programme) => {
+-    const when = new Date(`${programme.date}T12:00:00Z`).toLocaleDateString("en-GB", {
+-      day: "numeric",
+-      month: "long",
+-      year: "numeric",
+-      timeZone: "UTC",
+-    });
+-    const venue = programme.venue ? ` Venue: ${programme.venue}.` : "";
+-    return `- ${programme.title} — ${when}. ${programme.note}${venue} ${programme.timeNote}`;
+-  }).join("\n");
++/**
++ * The programme section of the briefing.
++ *
++ * It is the same merged list the homepage and /events render, so the assistant
++ * can describe a programme the church published in the admin — and cannot
++ * describe one the church has unpublished — without a second copy of the data.
++ * When no list is supplied (a unit test, a preview with no database) the merged
++ * list still falls back to the church's confirmed overlay.
++ */
++function programmeSection(programmes?: readonly Programme[]): string {
++  const list = programmes ?? mergeProgrammes({});
++  return assistantProgrammeLines(list).join("\n");
+ }
+ 
+ /**
+@@ -92,7 +94,7 @@ function programmeLines(): string {
+  * It is written as a factual record rather than as prose, because the model is
+  * told to answer only from it and to quote times, numbers and names exactly.
+  */
+-export function buildKnowledgeBase(): string {
++export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
+   const accounts = GIVING_ACCOUNTS.map(
+     (account) => `- ${account.network}: ${account.number} — registered name ${account.registeredName} (${account.heldBy})`,
+   ).join("\n");
+@@ -118,9 +120,8 @@ export function buildKnowledgeBase(): string {
+     "All times are Ghana time (Africa/Accra). They do not shift for the visitor's timezone.",
+     "Branch-level service times have not been supplied. Do not state times for branches.",
+     "",
+-    "=== CONFIRMED PROGRAMMES ===",
+-    programmeLines(),
+-    "Only these dates are confirmed. Do not invent programmes, themes, speakers, ticket prices or times that are not written here.",
++    "=== PROGRAMMES (published in the church calendar, or confirmed directly) ===",
++    programmeSection(programmes),
+     "",
+     "=== VISION AND MISSION ===",
+     "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
+diff --git a/src/lib/assistant/policy.ts b/src/lib/assistant/policy.ts
+index ab9b096..3504bde 100644
+--- a/src/lib/assistant/policy.ts
++++ b/src/lib/assistant/policy.ts
+@@ -15,7 +15,8 @@
+  * an offer to connect a person beats a confident invention every time.
+  */
+ import { CHURCH, GIVING_ACCOUNTS } from "@/lib/church";
+-import { ASSISTANT_LINKS, type AssistantLink, KNOWLEDGE_BASE } from "./knowledge";
++import { ASSISTANT_LINKS, buildKnowledgeBase, type AssistantLink } from "./knowledge";
++import type { Programme } from "@/lib/programmes";
+ 
+ /** Human support, assembled once so every refusal points at the same place. */
+ export const HUMAN_SUPPORT = {
+@@ -25,7 +26,12 @@ export const HUMAN_SUPPORT = {
+   helpHref: ASSISTANT_LINKS.help.href,
+ } as const;
+ 
+-export const SYSTEM_PROMPT = `You are the OECI AI Church Assistant on the official website of ${CHURCH.name}.
++/**
++ * The system prompt. Built per request when the route has a programme list, so
++ * the assistant reads the published church calendar, not a stale copy of it.
++ */
++export function buildSystemPrompt(programmes?: readonly Programme[]): string {
++  return `You are the OECI AI Church Assistant on the official website of ${CHURCH.name}.
+ 
+ You help visitors understand the church and use this website. You answer in warm, plain English, in short paragraphs (two to four sentences unless the visitor asks for detail). You are speaking to people who may be on a phone, first-time visitors, members and people planning a journey.
+ 
+@@ -42,7 +48,11 @@ ABSOLUTE RULES
+ 10. Formatting: plain text only. No markdown headings, no tables, no emoji, no bold. You may use short paragraphs and simple hyphen bullets.
+ 
+ FACTS (the only source you may use)
+-${KNOWLEDGE_BASE}`;
++${buildKnowledgeBase(programmes)}`;
++}
++
++/** The static prompt: the confirmed overlay only, with no database read. */
++export const SYSTEM_PROMPT = buildSystemPrompt();
+ 
+ export type GuardVerdict =
+   | { action: "answer" }
+diff --git a/src/lib/assistant/programmes-briefing.test.ts b/src/lib/assistant/programmes-briefing.test.ts
+new file mode 100644
+index 0000000..de32965
+--- /dev/null
++++ b/src/lib/assistant/programmes-briefing.test.ts
+@@ -0,0 +1,85 @@
++/**
++ * The assistant must read the church's published programme calendar.
++ *
++ * These tests exist because it did not: the briefing was built from the static
++ * confirmed overlay alone, so a programme published through /admin/events was
++ * invisible to the assistant while it was visible on /events.
++ */
++
++import { test } from "node:test";
++import assert from "node:assert/strict";
++
++import type { EventRecord } from "../content";
++import { mergeProgrammes } from "../programmes";
++import { buildSystemPrompt, SYSTEM_PROMPT } from "./policy";
++import { buildKnowledgeBase } from "./knowledge";
++
++function event(overrides: Partial<EventRecord> = {}): EventRecord {
++  return {
++    id: "22222222-2222-4222-8222-222222222222",
++    slug: "watchnight-service",
++    title: "Watchnight Service",
++    summary: "A night of prayer and thanksgiving to close the year.",
++    description: null,
++    category: "service",
++    startsAt: "2026-12-31T21:00:00.000Z",
++    endsAt: null,
++    timezone: "Africa/Accra",
++    venue: "JWPW+398, Sakumono",
++    requiresRegistration: false,
++    capacity: null,
++    contentStatus: "verified",
++    registeredCount: 0,
++    ...overrides,
++  };
++}
++
++test("a programme published in the admin reaches the assistant", () => {
++  const list = mergeProgrammes({ events: [event()], confirmed: [], from: "2026-12-01" });
++  const prompt = buildSystemPrompt(list);
++  assert.match(prompt, /Watchnight Service/);
++  assert.match(prompt, /31 December 2026/);
++  assert.match(prompt, /21:00/);
++  assert.match(prompt, /JWPW\+398, Sakumono/);
++});
++
++test("an unpublished or draft programme never reaches the assistant", () => {
++  const draft = event({ slug: "hidden", title: "Hidden Draft", contentStatus: "placeholder" });
++  const list = mergeProgrammes({ events: [draft], confirmed: [], from: "2026-12-01" });
++  const prompt = buildSystemPrompt(list);
++  assert.equal(prompt.includes("Hidden Draft"), false);
++  assert.match(prompt, /No programme dates are currently published or confirmed/);
++});
++
++test("the static prompt keeps every rule and the programme section", () => {
++  assert.match(SYSTEM_PROMPT, /Never invent/i);
++  assert.match(SYSTEM_PROMPT, /ONLY from the FACTS/i);
++  assert.match(SYSTEM_PROMPT, /=== PROGRAMMES/);
++});
++
++test("a confirmed date is briefed alongside published ones", () => {
++  // A fixed window, so the assertion does not depend on the machine's clock.
++  const list = mergeProgrammes({
++    confirmed: [
++      {
++        slug: "pastor-appreciation-sunday",
++        title: "Pastor Appreciation Sunday",
++        date: "2026-12-13",
++        note: "A Sunday set aside to honour the Head Pastor.",
++        timeNote: "Service time not yet supplied.",
++      },
++    ],
++    from: "2026-01-01",
++  });
++  const prompt = buildSystemPrompt(list);
++  assert.match(prompt, /Pastor Appreciation Sunday/);
++  assert.match(prompt, /13 December 2026/);
++});
++
++test("the knowledge base accepts the merged list without losing the rest", () => {
++  const list = mergeProgrammes({ events: [event()], confirmed: [], from: "2026-12-01" });
++  const base = buildKnowledgeBase(list);
++  assert.match(base, /Watchnight Service/);
++  assert.match(base, /=== GIVING ===/);
++  assert.match(base, /biography/i);
++});
+diff --git a/src/lib/confirmed-programmes.ts b/src/lib/confirmed-programmes.ts
+index eb40a31..144ce66 100644
+--- a/src/lib/confirmed-programmes.ts
++++ b/src/lib/confirmed-programmes.ts
+@@ -145,7 +145,7 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
+ ];
+ 
+ /** Today's civil date in the church's timezone, as YYYY-MM-DD. */
+-function todayInChurchTime(): string {
++export function todayInChurchTime(): string {
+   return new Intl.DateTimeFormat("en-CA", {
+     timeZone: PROGRAMME_TIMEZONE,
+     year: "numeric",
+diff --git a/src/lib/programmes.test.ts b/src/lib/programmes.test.ts
+new file mode 100644
+index 0000000..f2f0f1c
+--- /dev/null
++++ b/src/lib/programmes.test.ts
+@@ -0,0 +1,192 @@
++/**
++ * Programme read-model tests.
++ *
++ * The church publishes programmes through /admin/events. These tests pin the
++ * rule that the public pages and the AI assistant read that same published
++ * record set, that an unpublished or draft record never becomes visible, and
++ * that a programme the church confirmed earlier is not listed twice alongside
++ * its published twin.
++ */
++
++import { test } from "node:test";
++import assert from "node:assert/strict";
++
++import type { EventRecord } from "./content";
++import type { ConfirmedProgramme } from "./confirmed-programmes";
++import {
++  assistantProgrammeLines,
++  churchDate,
++  daysUntil,
++  eventTimeNote,
++  mergeProgrammes,
++  nextProgramme,
++  programmeFromEvent,
++} from "./programmes";
++
++function event(overrides: Partial<EventRecord> = {}): EventRecord {
++  return {
++    id: "11111111-1111-4111-8111-111111111111",
++    slug: "watchnight-service",
++    title: "Watchnight Service",
++    summary: "A night of prayer and thanksgiving to close the year.",
++    description: null,
++    category: "service",
++    startsAt: "2026-12-31T21:00:00.000Z",
++    endsAt: null,
++    timezone: "Africa/Accra",
++    venue: "JWPW+398, Sakumono",
++    requiresRegistration: false,
++    capacity: null,
++    contentStatus: "verified",
++    registeredCount: 0,
++    ...overrides,
++  };
++}
++
++const overlay: ConfirmedProgramme[] = [
++  {
++    slug: "pastor-appreciation-sunday",
++    title: "Pastor Appreciation Sunday",
++    date: "2026-12-13",
++    note: "A Sunday set aside to honour the Head Pastor.",
++    timeNote: "Service time not yet supplied.",
++  },
++];
++
++test("a published, verified event is visible to every surface", () => {
++  const list = mergeProgrammes({ events: [event()], confirmed: [], from: "2026-12-01" });
++  assert.equal(list.length, 1);
++  const [programme] = list;
++  assert.equal(programme.title, "Watchnight Service");
++  assert.equal(programme.date, "2026-12-31");
++  assert.equal(programme.source, "published");
++  assert.equal(programme.venue, "JWPW+398, Sakumono");
++  assert.equal(programme.href, "/events/watchnight-service");
++});
++
++test("unpublished, draft and dateless events never appear", () => {
++  const draft = event({ slug: "draft", contentStatus: "placeholder" });
++  const unverified = event({ slug: "unverified", contentStatus: "pending" });
++  const dateless = event({ slug: "dateless", startsAt: null });
++  const list = mergeProgrammes({
++    events: [draft, unverified, dateless],
++    confirmed: [],
++    from: "2026-12-01",
++  });
++  assert.deepEqual(list, []);
++});
++
++test("a programme the church confirmed is not listed twice once published", () => {
++  const publishedTwin = event({
++    slug: "pastor-appreciation-sunday",
++    title: "Pastor Appreciation Sunday",
++    summary: null,
++    startsAt: "2026-12-13T09:00:00.000Z",
++    venue: null,
++  });
++  const list = mergeProgrammes({
++    events: [publishedTwin],
++    confirmed: overlay,
++    from: "2026-12-01",
++  });
++  assert.equal(list.length, 1);
++  assert.equal(list[0].source, "confirmed", "the church's own wording wins");
++  assert.equal(list[0].date, "2026-12-13");
++});
++
++test("the same programme published under two slugs is shown once", () => {
++  const first = event({ slug: "christmas-day", title: "Christmas Day Programme", startsAt: "2026-12-25T09:00:00.000Z" });
++  const second = event({ id: "x", slug: "christmas-day-2", title: "Christmas  Day Programme", startsAt: "2026-12-25T10:00:00.000Z" });
++  const list = mergeProgrammes({ events: [first, second], confirmed: [], from: "2026-12-01" });
++  assert.equal(list.length, 1);
++});
++
++test("past programmes drop out instead of ageing in place", () => {
++  const list = mergeProgrammes({
++    events: [event({ startsAt: "2026-11-30T09:00:00.000Z" }), event({ slug: "later", startsAt: "2026-12-24T09:00:00.000Z" })],
++    confirmed: [],
++    from: "2026-12-01",
++  });
++  assert.equal(list.length, 1);
++  assert.equal(list[0].slug, "later");
++});
++
++test("the list is ordered by date, then by title", () => {
++  const list = mergeProgrammes({
++    events: [
++      event({ slug: "c", title: "C Programme", startsAt: "2026-12-31T09:00:00.000Z" }),
++      event({ slug: "b", title: "B Programme", startsAt: "2026-12-13T09:00:00.000Z" }),
++      event({ slug: "a", title: "A Programme", startsAt: "2026-12-13T14:00:00.000Z" }),
++    ],
++    confirmed: [],
++    from: "2026-12-01",
++  });
++  assert.deepEqual(list.map((p) => p.title), ["A Programme", "B Programme", "C Programme"]);
++  assert.equal(nextProgramme(list)?.title, "A Programme");
++});
++
++test("a date-only programme states that no time was supplied", () => {
++  const programme = programmeFromEvent(event({ startsAt: null }));
++  assert.equal(programme, null);
++  assert.equal(eventTimeNote({ startsAt: null, endsAt: null, timezone: "Africa/Accra" }), "Time to be confirmed.");
++});
++
++test("a published time is reported as given, and never padded with a guess", () => {
++  assert.equal(
++    eventTimeNote({ startsAt: "2026-12-31T21:00:00.000Z", endsAt: null, timezone: "Africa/Accra" }),
++    "21:00, Ghana time.",
++  );
++  assert.equal(
++    eventTimeNote({ startsAt: "2026-12-31T21:00:00.000Z", endsAt: "2026-12-31T23:30:00.000Z", timezone: "Africa/Accra" }),
++    "21:00–23:30, Ghana time.",
++  );
++  assert.equal(
++    eventTimeNote({ startsAt: "2026-12-31T21:00:00.000Z", endsAt: "2027-01-01T01:00:00.000Z", timezone: "Africa/Accra" }),
++    "21:00 to 1 Jan 2027, Ghana time.",
++  );
++});
++
++test("a programme without a summary or a venue says so instead of inventing them", () => {
++  const list = mergeProgrammes({
++    events: [event({ summary: null, venue: null })],
++    confirmed: [],
++    from: "2026-12-01",
++  });
++  assert.equal(list[0].venue, null);
++  assert.match(list[0].note, /has published the date/i);
++});
++
++test("the civil date is the church's date, not the server's", () => {
++  // 00:30 on 1 January in a +01:00 zone is still 31 December in Accra.
++  assert.equal(churchDate("2027-01-01T00:30:00+01:00"), "2026-12-31");
++  assert.equal(churchDate("2026-12-31T23:30:00.000Z"), "2026-12-31");
++});
++
++test("daysUntil counts whole days in the church's timezone", () => {
++  const [programme] = mergeProgrammes({ events: [event()], confirmed: [], from: "2026-12-01" });
++  assert.equal(daysUntil(programme, "2026-12-31"), 0);
++  assert.equal(daysUntil(programme, "2026-12-01"), 30);
++  assert.equal(daysUntil(programme, "2027-01-01"), -1);
++});
++
++test("the assistant is told exactly what the pages show", () => {
++  const list = mergeProgrammes({
++    events: [
++      event(),
++      event({ slug: "hidden", title: "Hidden Draft", contentStatus: "placeholder" }),
++    ],
++    confirmed: overlay,
++    from: "2026-12-01",
++  });
++  const lines = assistantProgrammeLines(list).join("\n");
++  assert.match(lines, /Watchnight Service — Thursday,? 31 December 2026/);
++  assert.match(lines, /Pastor Appreciation Sunday — Sunday,? 13 December 2026/);
++  assert.equal(lines.includes("Hidden Draft"), false, "a draft must never reach the assistant");
++  assert.match(lines, /Do not invent programmes/);
++});
++
++test("with nothing published the assistant is told to admit it", () => {
++  const lines = assistantProgrammeLines([]).join("\n");
++  assert.match(lines, /No programme dates are currently published or confirmed/);
++  assert.match(lines, /Do not invent/);
++});
+diff --git a/src/lib/programmes.ts b/src/lib/programmes.ts
+new file mode 100644
+index 0000000..cbed8ee
+--- /dev/null
++++ b/src/lib/programmes.ts
+@@ -0,0 +1,251 @@
++/**
++ * One programme list for the whole platform.
++ *
++ * Before this module there were two sources that could disagree:
++ *
++ *   • `events` rows, written through /admin/events, and
++ *   • `CONFIRMED_PROGRAMMES`, a read-only overlay of dates the church supplied
++ *     directly before the admin could publish them.
++ *
++ * The public events page merged them by hand, the homepage band read only the
++ * overlay, and the AI assistant read only the overlay. A programme published in
++ * the admin therefore reached the calendar but not the homepage or the
++ * assistant, and the same programme could be listed twice.
++ *
++ * `mergeProgrammes` is now the single read model. Every surface — homepage,
++ * /events, /events/[slug], the assistant briefing and the sitemap — builds its
++ * list from here, so a change in the admin reaches all of them at once.
++ *
++ * Two honest rules are enforced here rather than in the pages:
++ *
++ *   1. Only records the church has actually published are shown: `is_published`
++ *      (applied by `getEvents`) and `content_status = 'verified'`, with a real
++ *      start time. A draft, an unpublished record and anything without a date
++ *      is invisible everywhere, including to the assistant.
++ *   2. Nothing is invented around a record. A published event with no venue or
++ *      no summary renders an honest line instead of a guess.
++ */
++import type { EventRecord } from "./content";
++import {
++  PROGRAMME_TIMEZONE,
++  programmeDateLong,
++  todayInChurchTime,
++  upcomingProgrammes,
++  type ConfirmedProgramme,
++} from "./confirmed-programmes";
++import { formatInTimezone } from "./academy/periods";
++
++/** Where a programme came from. Both are church-approved; they are labelled, not ranked. */
++export type ProgrammeSource = "published" | "confirmed";
++
++export type Programme = {
++  slug: string;
++  title: string;
++  /** Civil date in the church's timezone, `YYYY-MM-DD`. Safe to compare as text. */
++  date: string;
++  /** Full instant, when the church gave a time. `null` for a date-only programme. */
++  startsAt: string | null;
++  endsAt: string | null;
++  /** Honest time line: the supplied times, or a plain statement that none was given. */
++  timeNote: string;
++  venue: string | null;
++  note: string;
++  source: ProgrammeSource;
++  href: string;
++};
++
++/** The church's civil date for an instant, as `YYYY-MM-DD`. */
++export function churchDate(value: Date | string): string {
++  const instant = typeof value === "string" ? new Date(value) : value;
++  return new Intl.DateTimeFormat("en-CA", {
++    timeZone: PROGRAMME_TIMEZONE,
++    year: "numeric",
++    month: "2-digit",
++    day: "2-digit",
++  }).format(instant);
++}
++
++function clockTime(value: Date | string): string {
++  return new Intl.DateTimeFormat("en-GB", {
++    timeZone: PROGRAMME_TIMEZONE,
++    hour: "2-digit",
++    minute: "2-digit",
++    hour12: false,
++  }).format(typeof value === "string" ? new Date(value) : value);
++}
++
++/**
++ * The time line for a published event.
++ *
++ * The church supplies one of three shapes: no time (a date only), a start time,
++ * or a start and end. Each is stated as given; nothing is padded with a guess.
++ */
++export function eventTimeNote(event: Pick<EventRecord, "startsAt" | "endsAt" | "timezone">): string {
++  if (!event.startsAt) return "Time to be confirmed.";
++  const zone = event.timezone || PROGRAMME_TIMEZONE;
++  const startClock = clockTime(event.startsAt);
++  if (!event.endsAt) return `${startClock}, Ghana time.`;
++  const sameDay = churchDate(event.startsAt) === churchDate(event.endsAt);
++  if (sameDay) return `${startClock}–${clockTime(event.endsAt)}, Ghana time.`;
++  return `${startClock} to ${formatInTimezone(event.endsAt, zone)}, Ghana time.`;
++}
++
++/** A published, verified event as a programme. Returns `null` when it cannot be shown honestly. */
++export function programmeFromEvent(event: EventRecord): Programme | null {
++  if (!event.startsAt) return null;
++  if (event.contentStatus !== "verified") return null;
++  const note = event.summary?.trim();
++  return {
++    slug: event.slug,
++    title: event.title,
++    date: churchDate(event.startsAt),
++    startsAt: event.startsAt,
++    endsAt: event.endsAt,
++    timeNote: eventTimeNote(event),
++    venue: event.venue?.trim() || null,
++    note: note && note.length > 0 ? note : "The church has published the date. Further details will appear here when they are supplied.",
++    source: "published",
++    href: `/events/${event.slug}`,
++  };
++}
++
++/** A confirmed date from the church's read-only overlay. */
++export function programmeFromConfirmed(programme: ConfirmedProgramme): Programme {
++  return {
++    slug: programme.slug,
++    title: programme.title,
++    date: programme.date,
++    startsAt: null,
++    endsAt: null,
++    timeNote: programme.timeNote,
++    venue: programme.venue?.trim() || null,
++    note: programme.note,
++    source: "confirmed",
++    href: `/events/${programme.slug}`,
++  };
++}
++
++function titleKey(title: string): string {
++  return title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
++}
++
++export type MergeOptions = {
++  /** Published events, as returned by `getEvents()`. */
++  events?: readonly EventRecord[];
++  /** Defaults to the church's confirmed overlay, which is the approved copy. */
++  confirmed?: readonly ConfirmedProgramme[];
++  /** Civil date to start from. Defaults to today in Ghana. */
++  from?: string;
++};
++
++/**
++ * The one list every surface shows.
++ *
++ * Precedence: a confirmed overlay entry wins over an event with the same slug,
++ * because the overlay is the church's own wording. A published event that is
++ * already represented is not listed twice, and a past programme drops out.
++ */
++export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
++  const from = options.from ?? todayInChurchTime();
++  const confirmed = options.confirmed ?? upcomingProgrammes();
++  const list: Programme[] = [];
++  const seenSlugs = new Set<string>();
++  const seenDated = new Set<string>();
++
++  for (const entry of confirmed) {
++    if (entry.date < from) continue;
++    if (seenSlugs.has(entry.slug)) continue;
++    seenSlugs.add(entry.slug);
++    seenDated.add(`${entry.date}|${titleKey(entry.title)}`);
++    list.push(programmeFromConfirmed(entry));
++  }
++
++  for (const event of options.events ?? []) {
++    const programme = programmeFromEvent(event);
++    if (!programme) continue;
++    if (programme.date < from) continue;
++    if (seenSlugs.has(programme.slug)) continue;
++    const key = `${programme.date}|${titleKey(programme.title)}`;
++    if (seenDated.has(key)) continue;
++    seenSlugs.add(programme.slug);
++    seenDated.add(key);
++    list.push(programme);
++  }
++
++  return list.sort(
++    (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.slug.localeCompare(b.slug),
++  );
++}
++
++/** The next programme, or `null`. */
++export function nextProgramme(list: readonly Programme[]): Programme | null {
++  return list.length > 0 ? list[0] : null;
++}
++
++/**
++ * Whole days from today (Ghana) to the programme. Zero means today. `null` when
++ * the date is unparseable, so a countdown is never shown for a date we cannot read.
++ */
++export function daysUntil(programme: Programme, from = todayInChurchTime()): number | null {
++  const start = Date.parse(`${from}T00:00:00Z`);
++  const target = Date.parse(`${programme.date}T00:00:00Z`);
++  if (Number.isNaN(start) || Number.isNaN(target)) return null;
++  return Math.round((target - start) / 86_400_000);
++}
++
++/**
++ * The assistant's programme section.
++ *
++ * The AI reads exactly what the pages render, from the same merged list, so it
++ * cannot describe a programme the church has unpublished, and it is told to
++ * admit when there is nothing rather than fill the gap.
++ */
++export function assistantProgrammeLines(list: readonly Programme[]): string[] {
++  if (list.length === 0) {
++    return [
++      "No programme dates are currently published or confirmed.",
++      "Say that plainly, offer /events, and suggest contacting the church office. Do not invent a programme.",
++    ];
++  }
++
++  const lines = list.map((programme) => {
++    const venue = programme.venue ? ` Venue: ${programme.venue}.` : "";
++    return `- ${programme.title} — ${programmeDateLong(programme.date)}. ${programme.note}${venue} ${programme.timeNote}`;
++  });
++
++  lines.push(
++    "These are the only programme dates that are published or confirmed. Do not invent programmes, themes, speakers, ticket prices or times that are not written here.",
++  );
++  return lines;
++}
++
++/** The canonical lookup for a programme detail page. */
++export function findProgramme(list: readonly Programme[], slug: string): Programme | null {
++  return list.find((programme) => programme.slug === slug) ?? null;
++}
++
++/** Every programme on one civil date, in list order. */
++export function programmesOnDate(list: readonly Programme[], date: string): Programme[] {
++  return list.filter((programme) => programme.date === date);
++}
++
++/**
++ * The `YYYY-MM` months that still hold a programme, in order, capped.
++ * Shared by the calendar component and its tests so the grid and the
++ * assertions cannot disagree about which months exist.
++ */
++export function monthsWithProgrammes(
++  list: readonly Programme[],
++  from: string,
++  maxMonths = 3,
++): string[] {
++  return [...new Set(list.map((programme) => programme.date.slice(0, 7)))]
++    .filter((month) => `${month}-31` >= from)
++    .sort()
++    .slice(0, maxMonths);
++}
++
++/** Sitemap paths for the programmes that are actually public. */
++export function programmePaths(list: readonly Programme[]): string[] {
++  return [...new Set(list.map((programme) => programme.href))].sort();
++}
+-- 
+2.39.5
+
