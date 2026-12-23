@@ -258,15 +258,20 @@ jobs:
 
           $log = Join-Path $env:RUNNER_TEMP 'cleanup-suite.log'
           try {
-              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-cleanup.tests.ps1 2>&1 | Tee-Object -FilePath $log
+              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-cleanup.tests.ps1 *>&1 | Tee-Object -FilePath $log
               $code = $LASTEXITCODE
               Write-Output "::notice title=cleanup::suite exit code $code"
 
               if ($code -ne 0) {
                   if (Test-Path -LiteralPath $log) {
-                      foreach ($line in (Get-Content -LiteralPath $log -Tail 50)) {
-                          Write-Output ('::error title=cleanup-log::' + $line)
-                      }
+                      # One annotation, not fifty: GitHub keeps only ten per level,
+                      # which hid the interesting lines. Warnings are folded in.
+                      $interesting = @(Get-Content -LiteralPath $log |
+                          Where-Object { $_ -match '^FAIL|WARNING|Keeping|Could not|may still be running' })
+                      $joined = ($interesting -join ' || ')
+                      if ($joined.Length -gt 6000) { $joined = $joined.Substring(0, 6000) }
+                      if ($joined -eq '') { $joined = ((Get-Content -LiteralPath $log -Tail 20) -join ' || ') }
+                      Write-Output ('::error title=cleanup failures::' + $joined)
                   }
                   throw "backup cleanup suite failed with exit $code"
               }
