@@ -2,7 +2,11 @@
 
 **Branch:** `arena/db6a8615-overcomersembassychurchinterna`
 **Commit:** see the head of the pull request (#22); this file is committed with it
-**Live preview (this workspace):** <https://3000-ih0zibg8wc9a6tf5qoqy7.e2b.app>
+**Workspace preview (verified here, HTTP 200):** <https://3000-ih0zibg8wc9a6tf5qoqy7.e2b.app>
+**Vercel preview (commit `69c314e`, state READY):** <https://overcomers-embassy-church-kwn9vg2as-frimpongrobert67-9984.vercel.app>
+— branch alias: <https://overcomers-embassy-church-git-aren-ca315a-frimpongrobert67-9984.vercel.app>.
+The Vercel preview is behind the project's deployment protection, so it opens for a signed-in member of the
+Vercel team, not for an anonymous visitor.
 **Preview mode:** no production database; the page renders the church's confirmed overlay, which is
 the same list the pipeline produces when the database is unreachable.
 
@@ -54,7 +58,7 @@ T
 | Proven | Not proven by this page |
 |---|---|
 | The homepage reads the merged programme list and shows a next-programme spotlight | A programme published in `/admin/events` reaching it — that needs a database and an administrator session (see the manual check below) |
-| `/events` lists the same programmes and renders a month grid with marked days | Screenshots at 390 px, which are captured by the `Mobile layout check` workflow (artifact `layout-screenshots`, files `home-programme-band.png` and `events-calendar.png`) |
+| `/events` lists the same programmes and renders a month grid with marked days | Screenshots at 390 px: captured by the `Mobile layout check` workflow, which passed with `PASS the homepage shows the next programme on a phone` and `PASS the events calendar marks 2 programme day(s) at 390 px`, writing `home-programme-band.png` and `events-calendar.png` to the `layout-screenshots` artifact |
 | Nothing was invented: no time, venue or theme appears beyond what the church supplied | Production deployment — the code is not on `main` yet |
 
 ## Manual check with the real publishing flow
