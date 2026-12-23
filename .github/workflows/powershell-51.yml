@@ -273,11 +273,20 @@ jobs:
           }
           Write-Host 'Harness parses cleanly under Windows PowerShell 5.1.'
 
-          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\backup-cleanup.tests.ps1
+          $log = Join-Path $env:RUNNER_TEMP 'cleanup-suite.log'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\backup-cleanup.tests.ps1 2>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
 
           Write-Host ''
           Write-Host "Cleanup suite exit code: $code"
-          if ($code -ne 0) { throw "backup cleanup suite failed with exit $code" }
+          if ($code -ne 0) {
+              Write-Output "::error title=cleanup-suite::the suite exited $code"
+              if (Test-Path -LiteralPath $log) {
+                  foreach ($line in (Get-Content -LiteralPath $log -Tail 60)) {
+                      Write-Output ("::error title=cleanup-log::" + $line)
+                  }
+              }
+              throw "backup cleanup suite failed with exit $code"
+          }
           Write-Host 'Every cleanup assertion passed.'
           exit 0
