@@ -51,9 +51,12 @@ if (missing.length > 0) {
 }
 
 const failures = [];
+const passes = [];
+// Every pass is printed; only failures become annotations, because GitHub shows a
+// handful of them and the whole list is published as one summary notice at the end.
 const pass = (message) => {
   console.log(`PASS ${message}`);
-  console.log(`::notice::PASS ${message}`);
+  passes.push(message);
 };
 const fail = (message) => {
   console.log(`FAIL ${message}`);
@@ -61,6 +64,7 @@ const fail = (message) => {
   failures.push(message);
 };
 const note = (message) => console.log(`NOTE ${message}`);
+const shots = [];
 
 /** Everything a visitor can read, with whitespace flattened. */
 const textOf = async (page, selector) => {
@@ -77,12 +81,14 @@ const shoot = async (page, name, options = {}) => {
     const handle = await page.$(options.element);
     if (handle) {
       await handle.screenshot({ path });
-      console.log(`::notice::wrote ${path}`);
+      shots.push(path);
+      console.log(`wrote ${path}`);
       return;
     }
   }
   await page.screenshot({ path, fullPage: true });
-  console.log(`::notice::wrote ${path}`);
+  shots.push(path);
+  console.log(`wrote ${path}`);
 };
 
 const says = (haystack, needle) =>
@@ -259,6 +265,22 @@ try {
 }
 
 console.log("");
+if (SHOT_DIR) {
+  console.log(`Screenshots: ${shots.join(", ")}`);
+}
+
+const summary = [
+  `${passes.length}/${passes.length + failures.length} browser checks passed`,
+  "",
+  ...passes.map((message) => `PASS ${message}`),
+  ...failures.map((message) => `FAIL ${message}`),
+  "",
+  `Screenshots: ${shots.join(", ")}`,
+].join("\n");
+
+// One annotation carries the whole result, so it survives GitHub's per-step cap.
+console.log(`::notice title=Programme publishing, in a browser::${summary.replace(/\n/g, "%0A")}`);
+
 if (failures.length > 0) {
   console.log(`${failures.length} check(s) failed`);
   process.exit(1);

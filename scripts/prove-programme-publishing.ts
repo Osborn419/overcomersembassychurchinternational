@@ -421,8 +421,9 @@ async function main(): Promise<void> {
     const kept = await saveProgrammeRecord(actor, {
       id: draftId,
       title: syntheticTitle,
-      summary: "A synthetic programme created by the publishing proof. No visitor should see it.",
-      description: "Created by scripts/prove-programme-publishing.ts. Safe to delete.",
+      summary: "A synthetic programme used to verify that publishing works end to end.",
+      description:
+        "Created by scripts/prove-programme-publishing.ts against a throwaway database. Safe to delete.",
       category: "service",
       startsAt: syntheticStartsAt,
       endsAt: null,
@@ -457,6 +458,19 @@ async function main(): Promise<void> {
   }
   console.log("");
   console.log(`${checks.length - failures}/${checks.length} checks passed`);
+
+  // One annotation carries the whole result into the pull request, where it can be
+  // read without opening a log file.
+  if (process.env.GITHUB_ACTIONS) {
+    const lines = [
+      `${checks.length - failures}/${checks.length} checks passed against ${dataDir}`,
+      "",
+      ...checks.map((entry) => `${entry.passed ? "PASS" : "FAIL"} ${entry.step} (${entry.detail})`),
+    ];
+    console.log(
+      `::notice title=Programme publishing, against a real database::${lines.join("%0A")}`,
+    );
+  }
 }
 
 main()
