@@ -75,7 +75,7 @@ function Assert-RoundTripEqual {
     $sourceValue = Get-SingleRow -Rows $Source -What ($What + ' in the source database')
     $restoredValue = Get-SingleRow -Rows $Restored -What ($What + ' in the restored database')
 
-    if ($sourceValue -ne $restoredValue) {
+    if (-not [string]::Equals($sourceValue, $restoredValue, [System.StringComparison]::Ordinal)) {
         throw ("{0} did not survive the round trip (source '{1}', restored '{2}')." -f $What, $sourceValue, $restoredValue)
     }
 
@@ -102,7 +102,7 @@ function Assert-LengthField {
     if ($parts[0] -ne ([string]$Expected)) {
         throw ("{0} is {1} characters, not {2}." -f $What, $parts[0], $Expected)
     }
-    if ($parts[1] -notmatch '^[0-9a-f]{32}$') {
+    if ($parts[1] -cnotmatch '^[0-9a-f]{32}$') {
         throw ("{0} returned a malformed md5 ('{1}')." -f $What, $parts[1])
     }
 
@@ -120,7 +120,7 @@ function Assert-Md5 {
         [Parameter(Mandatory)][string]$What
     )
 
-    if ($Value -notmatch '^[0-9a-f]{32}$') {
+    if ($Value -cnotmatch '^[0-9a-f]{32}$') {
         throw ("{0} is not an md5 hex digest ('{1}')." -f $What, $Value)
     }
 
@@ -139,7 +139,9 @@ function Assert-ExactValue {
         [Parameter(Mandatory)][string]$What
     )
 
-    if ($Value -ne $Expected) {
+    # Ordinal, not -ne: PowerShell's comparison operators ignore case, and this
+    # check exists to prove the complete value, character for character.
+    if (-not [string]::Equals($Value, $Expected, [System.StringComparison]::Ordinal)) {
         throw ("{0} is '{1}', expected '{2}'." -f $What, $Value, $Expected)
     }
 

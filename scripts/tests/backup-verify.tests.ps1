@@ -173,7 +173,7 @@ try {
     Assert-True ($main -match 'Get-SingleRow') 'single-row results go through Get-SingleRow'
     Assert-True ($main -match 'Get-MultiRow') 'multi-row results go through Get-MultiRow'
     Assert-True ($main -match 'Assert-LengthField -Value \$wide -Expected 20000') 'the 20,000 character length is checked in full'
-    Assert-True ($main -match "Assert-ExactValue -Value \$anon -Expected 'false'") 'the anon privilege is checked in full'
+    Assert-True ($main -match 'Assert-ExactValue -Value \$anon -Expected ''false''') 'the anon privilege is checked in full'
     Assert-True ($main -match 'Assert-RoundTripEqual') 'the source and restored values are compared as a whole'
     Assert-True ($main -match 'Wrong passphrase rejected \(expected\)') 'the expected wrong-passphrase failure is reported as expected'
     Assert-True (-not ($main -match 'THIS-IS-NOT-THE-PASSPHRASE'' \$Archive \| Out-Null')) 'the wrong passphrase output is no longer discarded'
