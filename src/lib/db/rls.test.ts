@@ -41,7 +41,9 @@ const CLIENT_ROLES = ["anon", "authenticated"] as const;
 async function openLikeSupabase(): Promise<PGlite> {
   const pg = await PGlite.create();
 
-  await pg.exec("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;");
+  await pg.exec(
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;",
+  );
 
   const last = MIGRATIONS[MIGRATIONS.length - 1];
   assert.equal(last?.name, "010_message_delivery", "010 must remain the last migration");
@@ -51,8 +53,12 @@ async function openLikeSupabase(): Promise<PGlite> {
   }
 
   /* Supabase's default privileges: existing tables and every table created later. */
-  await pg.exec("GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;");
-  await pg.exec("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;");
+  await pg.exec(
+    "GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
+  );
 
   await pg.exec(last!.sql);
 
@@ -240,4 +246,101 @@ test("the application role keeps working after the hardening", async (t) => {
             (SELECT count(*)::int FROM contact_message_write_failures) AS failures`,
   );
   assert.deepEqual(counts.rows[0], { messages: 1, notes: 1, events: 1, outbox: 1, failures: 1 });
+});
+
+/*
+ * The default-privilege half of the fix. Revoking on the five existing tables
+ * only helps until the next migration creates a table, at which point Supabase's
+ * default ACL hands it to `anon` and `authenticated` again. This proves the
+ * ALTER DEFAULT PRIVILEGES statement in 010 closes that path, and that it did
+ * not touch `service_role`.
+ */
+test("a table created after the migration is not born exposed", async (t) => {
+  const pg = await openLikeSupabase();
+  t.after(() => pg.close());
+
+  await pg.exec("CREATE TABLE public.rls_default_probe (id integer PRIMARY KEY, note text)");
+  await pg.exec("INSERT INTO public.rls_default_probe (id, note) VALUES (1, 'synthetic')");
+
+  const probe = await pg.query<{ acl: string | null }>(
+    `SELECT array_to_string(c.relacl, ',') AS acl
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'rls_default_probe'`,
+  );
+  const acl = probe.rows[0]?.acl ?? "";
+  assert.ok(acl.length > 0, "the probe table carries an ACL, so the assertion below means something");
+
+  for (const role of CLIENT_ROLES) {
+    assert.equal(
+      new RegExp(`(^|,)\\s*${role}=`).test(acl),
+      false,
+      `a new table must not carry a grant for ${role}`,
+    );
+  }
+  assert.match(
+    acl,
+    /(^|,)\s*service_role=/,
+    "service_role keeps its default privilege: only anon and authenticated were revoked",
+  );
+
+  await assertDenied(pg, "anon", "SELECT note FROM public.rls_default_probe", "future table read");
+  await assertDenied(
+    pg,
+    "authenticated",
+    "SELECT note FROM public.rls_default_probe",
+    "future table read",
+  );
+  await assertDenied(
+    pg,
+    "anon",
+    "INSERT INTO public.rls_default_probe (id, note) VALUES (2, 'x')",
+    "future table write",
+  );
+
+  const owned = await pg.query<{ note: string }>("SELECT note FROM public.rls_default_probe");
+  assert.equal(owned.rows[0]?.note, "synthetic", "the owner still reads the row normally");
+
+  /* The stored defaults themselves no longer name either client role. */
+  const defaults = await pg.query<{ acl: string | null }>(
+    `SELECT array_to_string(defaclacl, ',') AS acl
+       FROM pg_default_acl
+      WHERE defaclobjtype = 'r'`,
+  );
+  assert.ok(defaults.rows.length > 0, "the service_role default is still recorded");
+  for (const row of defaults.rows) {
+    for (const role of CLIENT_ROLES) {
+      assert.equal(
+        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        false,
+        `no default privilege may name ${role}`,
+      );
+    }
+  }
+
+  /*
+   * The control. Put Supabase's default back, exactly as it was before 010, and
+   * show that a new table then DOES carry the grant. Without this, the test above
+   * could pass simply because the harness never granted anything.
+   */
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;",
+  );
+  await pg.exec("CREATE TABLE public.rls_default_control (id integer PRIMARY KEY)");
+  const control = await pg.query<{ acl: string | null }>(
+    `SELECT array_to_string(c.relacl, ',') AS acl
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'rls_default_control'`,
+  );
+  for (const role of CLIENT_ROLES) {
+    assert.match(
+      control.rows[0]?.acl ?? "",
+      new RegExp(`(^|,)\\s*${role}=`),
+      `control: with the default restored, a new table is exposed to ${role}`,
+    );
+  }
+
+  await pg.exec("DROP TABLE public.rls_default_control");
+  await pg.exec("DROP TABLE public.rls_default_probe");
 });

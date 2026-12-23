@@ -700,8 +700,17 @@ ALTER TABLE contact_messages
   ADD COLUMN IF NOT EXISTS updated_at    timestamptz NOT NULL DEFAULT now();
 
 -- Backfill only what is missing. Content, sender details and status are untouched.
--- Twenty characters, matching REFERENCE_LENGTH in src/lib/messages/types.ts: the
--- id is a v4 UUID, so the first 80 of its 122 random bits are 80 bits of entropy.
+-- Twenty characters, matching REFERENCE_LENGTH in src/lib/messages/types.ts.
+--
+-- Entropy, stated precisely: the id is a UUIDv4 and the first 20 hex characters
+-- are its first 80 bits, but six of those bits are fixed by the format - the
+-- version nibble is always '4' (4 bits) and the top two bits of the variant
+-- nibble are always '10'. That leaves 74 random bits, not 80. New references
+-- written by the application come from crypto.getRandomValues() and do carry a
+-- full 80 random bits; only this migration backfill is 74. The backfill is kept
+-- as it is because it is deterministic, needs no extension, and 2^74 is far more
+-- than enough for the handful of pre-Phase-1b rows, whose collision space is
+-- still guarded by the unique index and the writer's retry.
 UPDATE contact_messages
    SET reference = upper(left(replace(id::text, '-', ''), 20))
  WHERE reference IS NULL;
@@ -844,6 +853,34 @@ BEGIN
       END LOOP;
     END IF;
   END LOOP;
+END
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Future tables: production's default privileges grant every table privilege
+-- to 'anon' and 'authenticated' for tables created by 'postgres'. Without this
+-- statement a table added in a later migration would be born exposed, exactly
+-- as these five would have been.
+--
+-- Guarded twice: the roles must exist (PGlite, CI and plain PostgreSQL have no
+-- Supabase roles) and the executing role must be able to speak for 'postgres'
+-- (superusers and postgres itself can; a member of the role can). When the
+-- guard does not hold the defaults are left alone, and the check must then be
+-- applied by hand - docs/security/contact-message-rls.md lists the exact
+-- statement and the creator-role exceptions.
+--
+-- Only the defaults of 'postgres' in 'public' are touched. Defaults belonging to
+-- 'supabase_admin' or any other creator role are deliberately left alone, and
+-- 'service_role' is not mentioned anywhere.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated';
+  END IF;
 END
 $$;
 `;

@@ -106,6 +106,14 @@ zero page errors**.
   quoting one.
 * Backfill: a reference derived from the id, and `category = 'general'` where null. **No other
   column is written.** Sender, wording, status and creation time are untouched.
+* Entropy of the backfill, stated honestly: the backfilled reference is the first 20 hex characters
+  of a UUIDv4, which is 80 bits of the UUID but only **74 random bits** — the version nibble is
+  always `4` (4 fixed bits) and the top two bits of the variant nibble are always `10` (2 fixed
+  bits). The 80-bit figure above describes references written by the *application* from
+  `crypto.getRandomValues()`; it does not describe backfilled rows. The backfill is kept because it
+  is deterministic, needs no extension, and 74 bits is ample for the pre-Phase-1b rows (the
+  collision bound is n² / 2^75, about 1 in 3.8 × 10¹⁵ at 10,000 rows), with the unique index and
+  the writer's retry as the operative guarantee.
 * New tables: `contact_message_notes`, `contact_message_events`, `message_outbox` and
   `contact_message_write_failures` (+ indexes).
 * Every statement is `IF NOT EXISTS`; re-running it against a populated schema is tested.
@@ -237,7 +245,8 @@ Coverage of the required list, in `src/lib/messages/store.test.ts`:
 * permission matrix;
 * preservation of an old-shape row across read → in progress → responded → archived;
 * idempotent migration with backfill that leaves content untouched;
-* an 80-bit reference, with 8-, 12- and 20-character forms accepted and nothing else;
+* a 20-character reference — 80 random bits from the application, 74 from the migration's UUID
+  backfill — with 8-, 12- and 20-character forms accepted and nothing else;
 * a blocked timeline write: the message is saved, the failure is recorded as `timeline`, and the
   notification is still queued;
 * a blocked queue write: the failure is recorded as `queue`, distinctly, and the timeline was

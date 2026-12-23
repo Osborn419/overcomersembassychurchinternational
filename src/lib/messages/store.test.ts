@@ -622,7 +622,7 @@ test("the migration is idempotent and backfills the old row without changing its
       [id],
     );
     const row = rows.rows[0]!;
-    assert.match(row.reference, /^[0-9A-F]{20}$/, "an 80-bit reference is backfilled");
+    assert.match(row.reference, /^[0-9A-F]{20}$/, "a 20-character (74-bit) reference is backfilled");
     assert.equal(
       row.reference,
       id.replace(/-/g, "").slice(0, 20).toUpperCase(),

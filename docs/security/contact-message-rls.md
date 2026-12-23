@@ -60,6 +60,28 @@ Appended to `010_message_delivery` (idempotent, additive, no data change):
    automation.
 4. `FORCE ROW LEVEL SECURITY` is deliberately **not** used: the owner must keep
    full access.
+5. The **default privileges** of `postgres` in `public` are corrected:
+
+   ```sql
+   ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+     REVOKE ALL ON TABLES FROM anon, authenticated;
+   ```
+
+   Without it, revoking on five tables only helps until the next migration creates
+   a table, which would be born with `anon=arwdDxtm` again. It runs inside a `DO`
+   block that requires the roles to exist **and** the executing role to be able to
+   speak for `postgres` (`pg_has_role(current_user, 'postgres', 'MEMBER')`). If
+   either guard fails — a plain PostgreSQL server, or a migration run by some other
+   role — the statement is skipped and must be applied by hand; the runbook's new
+   post-migration check reports it.
+
+   **Creator-role exceptions.** Only `postgres` defaults are changed. Anything
+   created by `supabase_admin` (Supabase's own tooling, the dashboard's SQL editor
+   runs as `postgres`, not this), by `supabase_storage_admin`, or by any other role
+   keeps that role's own default ACL, and a table such a role creates in `public`
+   would still be exposed. No such role creates application tables today; if one
+   ever does, the fix is the same statement with `FOR ROLE <that role>`.
+   `service_role` is named nowhere and keeps full privileges.
 
 Two independent barriers: with no policy, even a re-granted `SELECT` returns
 zero rows; the revoke removes the grant as well.
@@ -150,14 +172,27 @@ the tables exist, then every migration — and proves:
    INSERT/DELETE where they try to write;
 4. with a `SELECT` grant deliberately re-added, `anon` still sees **0 rows**
    while the owner sees the row — the RLS layer alone;
-5. the owner can still insert a message (20-character, 80-bit reference), add a
-   note, an event, an outbox row and a failure record, and read them back.
+5. the owner can still insert a message (a 20-character reference; the
+   application writes 80 random bits, the migration's UUID backfill carries 74),
+   add a note, an event, an outbox row and a failure record, and read them back;
+6. **a table created after the migration is not born exposed** — the probe table
+   carries no `anon` or `authenticated` entry, still carries `service_role`, is
+   refused to both client roles for read and write, and the stored default ACL no
+   longer names either client role. The same probe table created without the
+   statement carries `anon=arwdDxtm`, which is what makes this test meaningful.
 
 ## 7. Residual risks
 
 - **36 tables remain at `anon=arwdDxtm` with RLS off** until the waves above
   land. This is the largest outstanding exposure and is not fixed by 010.
 - **Data API exposure is unverified** (see §4). Confirm the exposed-schema list.
+- **Default privileges are corrected for `postgres` only.** A table created by
+  another role keeps that role's defaults; none does today, but the exception is
+  real and is checked after the migration.
+- **The default-privilege statement is skipped when the guard fails.** If 010 is
+  ever run by a role that is not a member of `postgres`, the five tables are still
+  closed (RLS plus revoke, both unguarded by role membership) but future tables are
+  not. The post-migration check must report zero `anon` defaults.
 - **`service_role` keeps full access** by design; if that key leaks, RLS is
   irrelevant.
 - **The application role is `postgres`**, which bypasses RLS. The application is
@@ -178,7 +213,8 @@ the tables exist, then every migration — and proves:
    Stage 6a status check and the Stage 6b verification.
 5. **New post-migration check**, read-only, immediately after 010:
    `pg_class.relrowsecurity` is true for the five tables, `pg_policies` has no
-   row for them, and `relacl` carries no `anon=` / `authenticated=` entry.
+   row for them, `relacl` carries no `anon=` / `authenticated=` entry, and
+   `pg_default_acl` for tables in `public` names neither client role.
 6. Merge PR #22 and let Vercel deploy; production currently runs `c3660de`,
    which predates 010 and would fail on the missing columns, so the migration
    must not be left half-done after the merge.

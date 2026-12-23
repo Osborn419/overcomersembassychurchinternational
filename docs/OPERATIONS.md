@@ -101,10 +101,113 @@ stated on the enrolment page itself rather than hidden.
 
 ## Backups
 
-* Enable the provider's automated daily backups with point-in-time recovery if available.
-* Take a manual encrypted dump before any schema migration and store it outside the server.
-* Perform a restore drill into a scratch database once a quarter and record the result;
-  an untested backup is not a backup.
+**The church project runs on Supabase Free. That plan has no automated database backups and no
+point-in-time recovery.** Nothing in these documents may assume otherwise: there is no daily
+snapshot to fall back on and no "restore to yesterday" button. The manual procedure below *is* the
+backup.
+
+Run it before every migration that touches production (010 included), weekly while the contact inbox
+is receiving messages, and before any deliberate irreversible change.
+
+Never describe the result as a full-project backup. It exports the **application schema only**.
+
+### What is exported
+
+One `pg_dump` of the database, restricted to schema `public`:
+
+| Included | Detail |
+| --- | --- |
+| Tables and rows | all 37 tables today (41 after 010), every row, including `contact_messages`, `profiles`, `sessions`, `prayer_requests` and the `media_assets` metadata |
+| Sequences | current values, so new ids do not collide after a restore |
+| Indexes, constraints, triggers | those defined in `public` |
+| Functions | any function defined in `public` |
+| Ownership and ACLs | deliberately **not** included (`--no-owner --no-privileges`); the restore target assigns them |
+
+### What is not exported
+
+| Excluded | Why it matters |
+| --- | --- |
+| Supabase-managed schemas: `auth`, `storage`, `realtime`, `graphql`, `graphql_public`, `extensions`, `vault`, `supabase_functions`, `supabase_migrations`, `net`, `cron` | the application does not use Supabase Auth — sessions are its own `sessions` table — so `auth` holds nothing the application reads. If that ever changes, this list changes with it |
+| Storage bucket objects | `media_assets` and `media_links` store paths and URLs, not bytes. A restored database will point at files that were never exported. Download the bucket separately if uploaded media must survive |
+| Project configuration | API keys, Auth providers, Edge functions, custom domains, pooler settings, database roles and role memberships |
+| The extensions themselves | `gen_random_uuid()` comes from core/`pgcrypto`; the extension must exist on the restore target before the dump is replayed |
+| Everything outside the database | Vercel project settings and environment variables, DNS, the email provider |
+
+### Encryption, with no plaintext dump on disk
+
+`pg_dump` writes to a pipe and `gpg` writes only ciphertext, so no `.dump` file ever exists:
+
+```bash
+# 1. passphrase, read without echo. It is never an argument and never reaches the
+#    shell history. Keep it in the church's password manager: if it is lost the
+#    backup is unrecoverable, by design.
+read -rs BACKUP_PASSPHRASE
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT="oeci-public-$STAMP.dump.gpg"
+
+# 2. dump | encrypt, one pipe
+pg_dump --format=custom --no-owner --no-privileges \
+        --schema=public --dbname="$DATABASE_URL" |
+  gpg --batch --yes --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 \
+      --passphrase-fd 3 --output "$OUT" 3< <(printf %s "$BACKUP_PASSPHRASE")
+
+unset BACKUP_PASSPHRASE
+
+# 3. integrity record for the ciphertext
+sha256sum "$OUT" > "$OUT.sha256"
+```
+
+Use a PostgreSQL **17** `pg_dump` against the Supabase database, or run the same commands in a
+`postgres:17` container with the output directory mounted. A newer client dumping an older server is
+fine; the reverse is not.
+
+Copy `$OUT` and `$OUT.sha256` to two places — the church's OneDrive folder and a second, independent
+medium — and confirm both copies exist before removing anything locally.
+
+### Verifying the archive
+
+1. `sha256sum -c "$OUT.sha256"` — the file is the one that was written.
+2. `gpg --list-packets "$OUT"` — needs no passphrase; proves the file is a well-formed OpenPGP
+   message and names the cipher. It does **not** prove the passphrase works.
+3. The restore drill below — the only check that proves the backup can be restored at all.
+
+### The restore drill (quarterly, and before every migration)
+
+```bash
+# a scratch server, never production
+docker run -d --name oeci-drill -e POSTGRES_PASSWORD=drill -p 55432:5432 postgres:17
+docker exec oeci-drill createdb -U postgres -T template0 drill
+
+# decrypt into a pipe: pg_restore reads the archive from stdin, so no plaintext
+# dump is written to disk during the drill either
+gpg --decrypt --passphrase-fd 3 "$OUT" 3< <(printf %s "$BACKUP_PASSPHRASE") |
+  docker exec -i oeci-drill pg_restore -U postgres -d drill \
+      --no-owner --no-privileges --exit-on-error
+```
+
+Then prove the contents, not just the exit code:
+
+```sql
+SELECT relname, n_live_tup FROM pg_stat_user_tables ORDER BY relname;
+SELECT count(*) FROM contact_messages;
+SELECT count(*) FROM profiles;
+SELECT count(*) FROM prayer_requests;
+```
+
+Compare against the same read-only counts on production and record the numbers and the date in the
+operations log. A drill that "restored" but cannot show the contact messages is a failed drill.
+
+Finally: `docker rm -f oeci-drill`.
+
+### What this procedure cannot promise
+
+* **Recovery point.** Data written since the last export is gone. Weekly exports mean up to seven
+  days; a migration-only schedule would mean up to three months, which is not acceptable for a live
+  inbox.
+* **Recovery time.** Roughly one to two hours: provision, restore, verify, repoint `DATABASE_URL`,
+  redeploy.
+* **Anything outside `public`.** See the exclusion table.
+* **One encrypted file on one disk is not a backup.** The second copy is part of the procedure.
 
 ## Migrations — explicit, never automatic
 
@@ -162,8 +265,11 @@ problem this rule exists to prevent.
   creation time;
 * creates `contact_message_notes`, `contact_message_events`, `message_outbox` and
   `contact_message_write_failures` with indexes;
-* backfills 20-character (80-bit) references; an older 8- or 12-character reference is left as it
-  is, because a visitor may already be quoting it.
+* backfills 20-character references; an older 8- or 12-character reference is left as it is,
+  because a visitor may already be quoting it. The backfill carries **74 random bits**, not 80: it
+  takes the first 80 bits of a UUIDv4, of which 4 version bits and 2 variant bits are fixed. New
+  references, written by the application from `crypto.getRandomValues()`, do carry the full 80.
+  The unique index and the three-attempt retry are the operative guarantee either way.
 
 **Release order matters.** `ensureMigrated()` verifies in production that every migration is
 recorded, so the schema step must run **before** the new deployment receives traffic:
