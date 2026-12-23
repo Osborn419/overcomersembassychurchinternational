@@ -173,8 +173,10 @@ It runs the complete chain, end to end:
    Supabase role names and drops the template's `public` schema;
 4. runs `pg_dump --schema=public` against the source and forwards its bytes into `7z.exe`
    (`-t7z -mhe=on`, AES-256 with encrypted headers) through .NET streams — no plaintext dump, ever;
-5. verifies the archive: SHA-256 recomputed, a deliberately wrong passphrase **must** fail, the real
-   passphrase must list `oeci.dump`, and `7z t` must pass;
+5. verifies the archive: SHA-256 recomputed, a deliberately wrong passphrase **must** fail (its
+   output is captured and reported as `Wrong passphrase rejected (expected)`, so the run does not
+   look broken when it is behaving correctly), the real passphrase must list `oeci.dump`, and
+   `7z t` must pass;
 6. restores by forwarding `7z x -so` into `pg_restore --exit-on-error` on the 55433 cluster;
 7. compares the **table-name sets** and then the **exact `count(*)` for every table** between the two
    local databases, and spot-checks that the 20,000-character message is still 20,000 characters
@@ -201,9 +203,20 @@ Every native call — `initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, `7z`, `
 followed immediately by an exit-code check; `$ErrorActionPreference = 'Stop'` alone does not catch
 native exit codes in Windows PowerShell 5.1, so the script never relies on it.
 
+The content checks compare **complete values**. PowerShell unrolls an array returned from a
+function, so a query that yields one row arrives as a bare string and `$value[0]` is only its first
+character — that compared `2` with `20000` and failed a perfect restore on the first Windows 11 run.
+Every `psql` result is therefore wrapped in `@(...)`, its row count is checked before anything is
+indexed, and the comparisons are done on whole values: the full `length:md5` of the 20,000-character
+message (with the length field checked to be exactly `20000`), the full md5 of the non-ASCII
+message, and the full `false` privilege result for `anon`. A missing row or a duplicate row fails
+closed with a message naming what was being checked. `scripts/tests/backup-verify.tests.ps1` pins
+all of that under Windows PowerShell 5.1.
+
 Expected output ends with:
 
 ```
+   Wrong passphrase rejected (expected), 7-Zip exit code 2.
   contact_message_notes|2
   contact_messages|3
   prayer_requests|3

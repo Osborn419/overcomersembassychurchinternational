@@ -94,6 +94,14 @@ if (-not (Test-Path -LiteralPath $cleanupLibrary)) {
 }
 . $cleanupLibrary
 
+# Comparing query results, which is where PowerShell array unrolling bites,
+# lives in its own tested file too.
+$verifyLibrary = Join-Path $PSScriptRoot 'backup-verify.ps1'
+if (-not (Test-Path -LiteralPath $verifyLibrary)) {
+    throw "Missing verification library: $verifyLibrary"
+}
+. $verifyLibrary
+
 function Invoke-Native {
     param(
         [Parameter(Mandatory)][string]$FilePath,
@@ -250,9 +258,11 @@ DROP SCHEMA public CASCADE;
     $actual   = (Get-FileHash -Algorithm SHA256 -Path $Archive).Hash
     if ($actual -ne $expected) { throw 'The archive SHA-256 does not match the value just written.' }
 
-    & $SevenZip t -bd '-pTHIS-IS-NOT-THE-PASSPHRASE' $Archive | Out-Null
-    $wrongCode = $LASTEXITCODE
-    if ($wrongCode -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+    # A wrong passphrase is supposed to fail, so its output is captured and
+    # reported as the expected outcome instead of scrolling past like a fault.
+    $wrong = Invoke-CapturedProcess -FilePath $SevenZip -Arguments @('t', '-bd', '-pTHIS-IS-NOT-THE-PASSPHRASE', ('"' + $Archive + '"')) -TimeoutSeconds 300
+    if ($wrong.ExitCode -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+    Write-Host ('   Wrong passphrase rejected (expected), 7-Zip exit code ' + $wrong.ExitCode + '.')
 
     $listing = & $SevenZip l -bd ('-p' + $archivePass) $Archive
     $listCode = $LASTEXITCODE
@@ -318,13 +328,15 @@ SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS row
  WHERE n.nspname = 'public' AND c.relkind = 'r'
 '@
 
-    $sourceCountSql = Invoke-Psql -Port $SourcePort  -Database rehearsal -Query $gen
-    $restoreCountSql = Invoke-Psql -Port $RestorePort -Database drill     -Query $gen
-    if (-not $sourceCountSql -or -not $restoreCountSql) { throw 'Could not build the count query on one of the two databases.' }
+    # Every query result goes through @(...): PowerShell unrolls an array that
+    # one function returns to another, so a single-row result arrives as a bare
+    # string and $value[0] would be its first character. The row count is
+    # checked before anything is indexed, and missing or duplicate rows fail.
+    $sourceCountSql = Get-SingleRow -Rows @(Invoke-Psql -Port $SourcePort -Database rehearsal -Query $gen) -What 'the count query generator on the source database'
+    $restoreCountSql = Get-SingleRow -Rows @(Invoke-Psql -Port $RestorePort -Database drill -Query $gen) -What 'the count query generator on the restored database'
 
-    $sourceLines  = @(Invoke-Psql -Port $SourcePort  -Database rehearsal -Query ($sourceCountSql  -join ' '))
-    $restoreLines = @(Invoke-Psql -Port $RestorePort -Database drill     -Query ($restoreCountSql -join ' '))
-    if ($sourceLines.Count -eq 0 -or $restoreLines.Count -eq 0) { throw 'One of the count queries returned nothing.' }
+    $sourceLines = Get-MultiRow -Rows @(Invoke-Psql -Port $SourcePort -Database rehearsal -Query $sourceCountSql) -What 'the per-table row counts on the source database'
+    $restoreLines = Get-MultiRow -Rows @(Invoke-Psql -Port $RestorePort -Database drill -Query $restoreCountSql) -What 'the per-table row counts on the restored database'
 
     $sourceNames  = @($sourceLines  | ForEach-Object { ($_ -split '\|')[0] })
     $restoreNames = @($restoreLines | ForEach-Object { ($_ -split '\|')[0] })
@@ -338,21 +350,27 @@ SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS row
 
     # ------------------------------------------------- 7. spot checks on content
     Write-Host '7. Checking content, RLS state and grants...'
-    $wide = Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT length(message)::text || ':' || md5(message) FROM contact_messages WHERE reference = 'CCCCCCCCCCCCCCCCCCCC'"
-    $wideSource = Invoke-Psql -Port $SourcePort -Database rehearsal -Query "SELECT length(message)::text || ':' || md5(message) FROM contact_messages WHERE reference = 'CCCCCCCCCCCCCCCCCCCC'"
-    if ($wide[0] -ne $wideSource[0]) { throw 'The 20,000-character message did not survive the round trip.' }
-    if (($wide[0] -split ':')[0] -ne '20000') { throw 'The restored message is not 20,000 characters.' }
 
-    $uni = Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT md5(message) FROM contact_messages WHERE reference = 'AAAAAAAAAAAAAAAAAAAA'"
-    $uniSource = Invoke-Psql -Port $SourcePort -Database rehearsal -Query "SELECT md5(message) FROM contact_messages WHERE reference = 'AAAAAAAAAAAAAAAAAAAA'"
-    if ($uni[0] -ne $uniSource[0]) { throw 'The non-ASCII message did not survive the round trip.' }
+    # The complete "length:md5" value of the 20,000-character message, compared
+    # in full and then checked against the expected length.
+    $wideSourceRows = @(Invoke-Psql -Port $SourcePort -Database rehearsal -Query "SELECT length(message)::text || ':' || md5(message) FROM contact_messages WHERE reference = 'CCCCCCCCCCCCCCCCCCCC'")
+    $wideRestoredRows = @(Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT length(message)::text || ':' || md5(message) FROM contact_messages WHERE reference = 'CCCCCCCCCCCCCCCCCCCC'")
+    $wide = Assert-RoundTripEqual -Source $wideSourceRows -Restored $wideRestoredRows -What 'the 20,000-character message'
+    $null = Assert-LengthField -Value $wide -Expected 20000 -What 'the restored 20,000-character message'
 
-    $rls = Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT relname || '=' || relrowsecurity::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity ORDER BY relname"
+    # The complete md5 of the non-ASCII message, not its first character.
+    $uniSourceRows = @(Invoke-Psql -Port $SourcePort -Database rehearsal -Query "SELECT md5(message) FROM contact_messages WHERE reference = 'AAAAAAAAAAAAAAAAAAAA'")
+    $uniRestoredRows = @(Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT md5(message) FROM contact_messages WHERE reference = 'AAAAAAAAAAAAAAAAAAAA'")
+    $uni = Assert-RoundTripEqual -Source $uniSourceRows -Restored $uniRestoredRows -What 'the non-ASCII message hash'
+    $null = Assert-Md5 -Value $uni -What 'the restored non-ASCII message hash'
+
+    $rls = Get-MultiRow -Rows @(Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT relname || '=' || relrowsecurity::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity ORDER BY relname") -What 'the row level security list on the restored database'
     if (-not ($rls -contains 'contact_messages=true')) { throw 'RLS is not enabled on contact_messages after the restore.' }
     if (-not ($rls -contains 'prayer_requests=true')) { throw 'RLS is not enabled on prayer_requests after the restore.' }
 
-    $anon = Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT has_table_privilege('anon', 'public.contact_messages', 'SELECT')::text"
-    if ($anon[0] -ne 'false') { throw 'anon can read contact_messages in the restored database.' }
+    # The complete 'false' privilege result, not its first character.
+    $anon = Get-SingleRow -Rows @(Invoke-Psql -Port $RestorePort -Database drill -Query "SELECT has_table_privilege('anon', 'public.contact_messages', 'SELECT')::text") -What 'the anon SELECT privilege on contact_messages in the restored database'
+    $null = Assert-ExactValue -Value $anon -Expected 'false' -What 'the anon SELECT privilege on contact_messages in the restored database'
 
     $rows = @($restoreLines)
     Write-Host ''

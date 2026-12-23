@@ -293,3 +293,53 @@ jobs:
           name: cleanup-suite-log
           path: ${{ runner.temp }}/cleanup-suite.log
           if-no-files-found: warn
+
+  # The owner's Windows 11 rehearsal failed in the content checks because a
+  # one-row psql result arrives as a bare string, so this suite pins the row
+  # shape, the full-length and full-digest comparisons, and the captured
+  # expected failure. No PostgreSQL, no 7-Zip, no credentials.
+  backup-verify-tests:
+    name: backup verification regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the query-shape and comparison suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "::notice title=verify::step starting, PS $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
+
+          $log = Join-Path $env:RUNNER_TEMP 'verify-suite.log'
+          try {
+              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-verify.tests.ps1 *>&1 | Tee-Object -FilePath $log
+              $code = $LASTEXITCODE
+              Write-Output "::notice title=verify::suite exit code $code"
+
+              if ($code -ne 0) {
+                  if (Test-Path -LiteralPath $log) {
+                      $interesting = @(Get-Content -LiteralPath $log |
+                          Where-Object { $_ -match '^FAIL|WARNING|Unexpected' })
+                      $joined = ($interesting -join ' || ')
+                      if ($joined.Length -gt 6000) { $joined = $joined.Substring(0, 6000) }
+                      if ($joined -eq '') { $joined = ((Get-Content -LiteralPath $log -Tail 20) -join ' || ') }
+                      Write-Output ('::error title=verify failures::' + $joined)
+                  }
+                  throw "backup verification suite failed with exit $code"
+              }
+
+              Write-Host 'Every verification assertion passed.'
+              exit 0
+          }
+          catch {
+              Write-Output ('::error title=verify-step::' + $_.Exception.Message)
+              throw
+          }
+
+      - name: Attach the verification suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-suite-log
+          path: ${{ runner.temp }}/verify-suite.log
+          if-no-files-found: warn

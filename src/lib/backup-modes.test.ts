@@ -152,6 +152,7 @@ test("production stages never point at the rehearsal clusters", () => {
 /* ---------------------------------------------------- cleanup contract */
 
 const CLEANUP = readFileSync("scripts/backup-cluster-cleanup.ps1", "utf8");
+const VERIFY = readFileSync("scripts/backup-verify.ps1", "utf8");
 
 test("cleanup checks the stop exit code and proves the cluster is down first", () => {
   assert.match(
@@ -236,4 +237,71 @@ test("cleanup success gates the rehearsal's exit code", () => {
     /if \(\$Passed -and \$CleanupOk\)/,
     "success must require both the run and the cleanup",
   );
+});
+
+/* ------------------------------------------- query result shape contract */
+
+test("no psql result is indexed before its row count is known", () => {
+  const psqlCalls = SCRIPT.split(/\r?\n/).filter((line) => line.includes("Invoke-Psql -Port"));
+  assert.ok(psqlCalls.length >= 6, "the rehearsal still runs several queries");
+  for (const line of psqlCalls) {
+    assert.ok(
+      line.includes("@(Invoke-Psql"),
+      `every psql result must be wrapped in @(...) at the call site: ${line.trim()}`,
+    );
+  }
+  for (const trap of ["$wide[0]", "$uni[0]", "$anon[0]", "$rls[0]"]) {
+    assert.equal(SCRIPT.includes(trap), false, `no direct indexing of ${trap} may remain`);
+  }
+  assert.match(SCRIPT, /Get-SingleRow/, "single-row results go through the checked helper");
+  assert.match(SCRIPT, /Get-MultiRow/, "multi-row results go through the checked helper");
+  assert.match(
+    SCRIPT,
+    /Assert-LengthField -Value \$wide -Expected 20000/,
+    "the 20,000 character value is checked by its full length field",
+  );
+  assert.match(
+    SCRIPT,
+    /Assert-ExactValue -Value \$anon -Expected 'false'/,
+    "the anon privilege is checked as the complete string",
+  );
+  assert.match(SCRIPT, /Assert-RoundTripEqual/, "source and restored values are compared whole");
+  assert.match(SCRIPT, /Assert-Md5/, "the unicode digest is validated as a full md5");
+});
+
+test("an expected failure is reported as expected, not as a crash", () => {
+  assert.match(
+    SCRIPT,
+    /Wrong passphrase rejected \(expected\)/,
+    "the wrong passphrase must be reported as the expected outcome",
+  );
+  assert.equal(
+    /THIS-IS-NOT-THE-PASSPHRASE' \$Archive \| Out-Null/.test(SCRIPT),
+    false,
+    "the wrong passphrase output must not be discarded",
+  );
+  assert.match(SCRIPT, /Invoke-CapturedProcess/, "the expected failure is captured with its exit code");
+  assert.match(
+    SCRIPT,
+    /if \(\$wrong\.ExitCode -eq 0\) \{ throw/,
+    "a wrong passphrase that opens the archive must still fail the run",
+  );
+});
+
+test("the verification helpers fail closed on a missing or ambiguous row", () => {
+  assert.match(VERIFY, /function Get-SingleRow/, "the single-row helper must exist");
+  assert.match(VERIFY, /function Get-MultiRow/, "the multi-row helper must exist");
+  assert.match(VERIFY, /function Assert-RoundTripEqual/, "the round-trip comparison must exist");
+  assert.match(VERIFY, /function Assert-LengthField/, "the length:md5 check must exist");
+  assert.match(VERIFY, /function Assert-Md5/, "the md5 shape check must exist");
+  assert.match(VERIFY, /function Assert-ExactValue/, "the exact value check must exist");
+  assert.match(VERIFY, /function Invoke-CapturedProcess/, "the captured-process helper must exist");
+  assert.match(VERIFY, /\$items\.Count -eq 0/, "no rows must be rejected");
+  assert.match(VERIFY, /\$items\.Count -gt 1/, "duplicate rows must be rejected");
+  assert.match(
+    VERIFY,
+    /\$parts\[0\] -ne \(\[string\]\$Expected\)/,
+    "the length field is compared as a whole",
+  );
+  assert.match(VERIFY, /return , \$items/, "the multi-row helper must not unroll a single row");
 });
