@@ -260,6 +260,19 @@ jobs:
               throw 'This job must run Windows PowerShell 5.1.'
           }
 
+          # Parse first, so a syntax error is reported as an annotation rather
+          # than as an unexplained exit code.
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts\tests\backup-cleanup.tests.ps1').Path, [ref]$tokens, [ref]$errors)
+          if (@($errors).Count -gt 0) {
+              foreach ($e in $errors) {
+                  Write-Output "::error title=harness-parse::$($e.Message) (line $($e.Extent.StartLineNumber))"
+              }
+              throw 'The cleanup harness does not parse under Windows PowerShell 5.1.'
+          }
+          Write-Host 'Harness parses cleanly under Windows PowerShell 5.1.'
+
           & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\backup-cleanup.tests.ps1
           $code = $LASTEXITCODE
 
