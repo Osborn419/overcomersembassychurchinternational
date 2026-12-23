@@ -358,7 +358,10 @@ try {
   } else {
     await (await rejectCard.$('[data-testid^="reject-toggle-"]')).click();
     await (await rejectCard.$("textarea")).type("The venue is not confirmed yet.", { delay: 5 });
-    await (await rejectCard.$('[data-testid^="reject-"]')).click();
+    /* `[data-testid^="reject-"]` also matches the toggle that opened the form. */
+    await (
+      await rejectCard.$('button[data-testid^="reject-"]:not([data-testid^="reject-toggle-"])')
+    ).click();
     await page.waitForFunction(
       (wanted) =>
         !Array.from(document.querySelectorAll('[data-testid="pending-programme"]')).some(
