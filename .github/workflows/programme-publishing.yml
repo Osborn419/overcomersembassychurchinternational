@@ -12,8 +12,15 @@ on:
   pull_request:
     paths:
       - "src/lib/programmes.ts"
-      - "src/lib/admin/programmes.ts"
+      - "src/lib/admin/**"
       - "src/lib/actions/admin-extras.ts"
+      - "src/lib/actions/admin-approvals.ts"
+      - "src/lib/media/**"
+      - "src/lib/rbac.ts"
+      - "src/lib/content.ts"
+      - "src/lib/db/schema.ts"
+      - "src/app/admin/**"
+      - "src/components/admin/**"
       - "src/app/(site)/events/**"
       - "src/app/sitemap.ts"
       - "src/app/api/assistant/**"
@@ -21,6 +28,7 @@ on:
       - "src/components/site/programme-*.tsx"
       - "scripts/prove-programme-publishing.ts"
       - "scripts/shoot-programmes.mjs"
+      - "scripts/shoot-confirmation-workflow.mjs"
       - ".github/workflows/programme-publishing.yml"
   workflow_dispatch:
 
