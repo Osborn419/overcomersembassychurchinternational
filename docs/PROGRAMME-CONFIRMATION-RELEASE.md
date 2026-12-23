@@ -1,10 +1,11 @@
 # Programme confirmation — the second commit
 
 **Status:** built, proven against a real database and in a browser in CI (run `51335710703`: 23/23
-data checks, 41/41 browser checks), and waiting to be added to pull request #23
-(`release/programme-publishing`). Nothing is deployed, and no production record was touched.
-**On top of:** `f03172fd402ef9e994649feef03dc60b2b410278` — the head of pull request #23. This change
-does not rewrite, replace or amend anything in it.
+data checks, 41/41 browser checks), and ready to open as its own pull request against `main`.
+Nothing is deployed, and no production record was touched.
+**On top of:** `main` at `d6c8c00` — the squash merge of pull request #23, whose tree is identical to
+`f03172fd402ef9e994649feef03dc60b2b410278`. This change does not rewrite, replace or amend anything
+that is already on `main`; the patch applies to `d6c8c00` and to `f03172f` alike.
 **Needs:** migration `011_programme_confirmation`, applied **before** the code goes live. This is the
 one thing this commit asks of the database, and it is additive.
 
@@ -121,31 +122,37 @@ CREATE INDEX IF NOT EXISTS events_approval_idx
 | `scripts/shoot-confirmation-workflow.mjs` (Chromium, three roles) | The event administrator's whole journey, the invisible check on list/home/sitemap, the Super Admin's queue with media, a rejection with a reason, an approval, every public surface, direct-API attempts (super `200`, events admin `200`, pastor `403`, anonymous `401`, pastor delete `403`, pastor queue redirect), the edit → withdraw → approve → new venue path, 1440 px and 390 px screenshots with sideways-scroll checks |
 | `npm test` | 437 pass, 0 fail on the branch behind #22 (361 in the focused tree — #22's own suites are not there); 12 of them are the new `approval-policy.test.ts` |
 | `npx tsc --noEmit`, `npm run build` | clean |
-| The patch, re-applied to a clean `f03172f` | `git am --3way` applies without a conflict; in that tree `tsc` is clean, `npm test` is 373/373, the proof is 23/23 and `npm run build` succeeds |
+| The patch, re-applied to a clean `main` (`d6c8c00`) | `git am --3way` applies without a conflict; in that tree `tsc` is clean, `npm test` is 373/373, the proof is 23/23 and `npm run build` succeeds. The same patch was also applied to `f03172f` — identical tree, identical results |
 
 Local `curl` walkthrough against the same dev server confirmed the same refusals outside the browser:
 the events administrator reaching `/admin/approvals` is sent to `/admin?denied=1`, and the media
 endpoints answer `403` for a pastor and `401` for an anonymous request with the plain message shown
 above.
 
-## How to add it to pull request #23
+## How to open it
 
-The agent session that produced this is restricted to its own branch, so it could not push to
-`release/programme-publishing` itself. The change is frozen as a patch and also reachable as files.
+Pull request #23 was merged into `main` as `d6c8c00`, so this is a follow-up pull request against
+`main`, not another commit on the branch that was merged. The agent session that produced this is
+restricted to its own branch, so it could not create that branch itself. The change is frozen as a
+patch and is also reachable as files.
 
 **Route A — the patch (what was verified):**
 
 ```bash
 git fetch origin
-git switch release/programme-publishing          # at f03172f
-git am --3way release/programme-confirmation.patch
-git push origin release/programme-publishing     # one new commit, nothing rewritten
+git switch --detach origin/main                  # d6c8c00
+git switch -c release/programme-confirmation
+git am --3way release/programme-confirmation.patch   # one commit, nothing rewritten
+git push -u origin release/programme-confirmation
+gh pr create --base main --head release/programme-confirmation \
+  --title "Programme confirmation: only the Super Admin publishes" \
+  --body-file docs/PROGRAMME-CONFIRMATION-RELEASE.md
 ```
 
 **Route B — the same files from the branch:**
 
 ```bash
-git switch release/programme-publishing
+git switch --detach origin/main && git switch -c release/programme-confirmation
 git checkout origin/arena/db6a8615-overcomersembassychurchinterna -- \
   src/lib/rbac.ts src/lib/media/guard.ts src/lib/admin \
   src/lib/actions/admin-extras.ts src/lib/actions/admin-approvals.ts \
@@ -163,17 +170,17 @@ Two things route B deliberately leaves out:
   built on `f03172f` — migration 011 and nothing else; with route B, add the `PROGRAMME_CONFIRMATION`
   block and its `MIGRATIONS` entry by hand, from
   `docs/runbooks/migration-011-programme-confirmation.md`.
-* **`src/lib/db/rls.test.ts`** belongs to #22's security suite and changes only when both workstreams
-  meet on one branch — on `release/programme-publishing` there is nothing to change, because
-  migration 010 is not there.
+* **`src/lib/db/rls.test.ts`** belongs to #22's security suite. On `main` there is no migration 010,
+  so the release patch leaves that file alone; the branch's own version of it changes when #22 is
+  eventually rebased onto `main`.
 
 ## Release steps
 
-1. Add the commit to #23 and wait for **Programme publishing proof** (both jobs), **Mobile layout
-   check**, **Windows regression tests** and **PowerShell 5.1**.
+1. Open the pull request against `main` and wait for **Programme publishing proof** (both jobs),
+   **Mobile layout check**, **Windows regression tests** and **PowerShell 5.1**.
 2. Back up the production database (`scripts/backup-*`), then apply migration 011 with the church's
    approval. It is additive; the site keeps working on the old code until the deploy.
-3. Merge #23; Vercel promotes `main` to `overcomers-embassy-church.vercel.app`.
+3. Merge the pull request; Vercel promotes `main` to `overcomers-embassy-church.vercel.app`.
 4. Check on production: `/events` lists the same programmes as before, each once; the programme pages,
    the calendar, the homepage spotlight and `/sitemap.xml` agree; `/admin/approvals` shows an empty
    queue; `/admin/events` shows the same programmes as drafts/published as before.
