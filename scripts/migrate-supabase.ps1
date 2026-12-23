@@ -372,7 +372,8 @@ catch {
 finally {
     # ----------------------------------------------------------------- cleanup
     # Every step is isolated, so one failing operation cannot stop the rest, and
-    # cleanup never touches $exitCode: the migration result survives cleanup.
+    # cleanup never reassigns the exit-code variable, so the migration result
+    # survives cleanup.
 
     $restoreProblems = @()
 

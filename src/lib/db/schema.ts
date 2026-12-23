@@ -792,6 +792,60 @@ CREATE INDEX IF NOT EXISTS contact_message_write_failures_open_idx
   ON contact_message_write_failures (created_at DESC) WHERE resolved_at IS NULL;
 CREATE INDEX IF NOT EXISTS contact_message_write_failures_message_idx
   ON contact_message_write_failures (message_id, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- Security: contact messages and everything hanging off them are server-only.
+--
+-- The application connects with DATABASE_URL as the database role 'postgres'
+-- (scripts/verify-connection-identity.ts proves it) and owns these tables. RLS
+-- is therefore not enforced for the application, which is why no policy is
+-- needed for it to keep working.
+--
+-- Supabase grants 'anon' and 'authenticated' broad privileges on public tables
+-- by default. Without these statements an anon key could read private contact
+-- messages, internal notes, the outbox and the failure records through the Data
+-- API. Two independent barriers are installed:
+--
+--   1. RLS enabled with NO policy, so no row is visible to a non-owner even if
+--      a grant is later re-added by hand or by a default privilege.
+--   2. REVOKE of every privilege, so the grant itself is gone.
+--
+-- contact_messages is included because it holds the private messages. The other
+-- public tables are deliberately untouched here: they are covered by the
+-- table-by-table audit in docs/security/contact-message-rls.md.
+--
+-- service_role is deliberately left alone. It bypasses RLS by design, it is not
+-- used by this application, and revoking from it would break other automations.
+-- ---------------------------------------------------------------------------
+ALTER TABLE contact_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE message_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_write_failures ENABLE ROW LEVEL SECURITY;
+
+-- The REVOKE is guarded so this migration stays runnable on any PostgreSQL
+-- engine: 'anon' and 'authenticated' are Supabase roles and do not exist on a
+-- local PGlite database or a plain server. Nothing is created here.
+DO $$
+DECLARE
+  client_role  text;
+  target_table text;
+BEGIN
+  FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+      FOREACH target_table IN ARRAY ARRAY[
+        'contact_messages',
+        'contact_message_notes',
+        'contact_message_events',
+        'message_outbox',
+        'contact_message_write_failures'
+      ] LOOP
+        EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', target_table, client_role);
+      END LOOP;
+    END IF;
+  END LOOP;
+END
+$$;
 `;
 
 export const MIGRATIONS: MigrationStep[] = [

@@ -66,6 +66,21 @@ verify it as a completed migration.
 | any | unknown (status query failed) | the schema state is unproven | Stop. The exit code stands; nothing may be inferred about the schema |
 | any other | any | undocumented | Stop and investigate |
 
+## Statement audit note (security hardening)
+
+`010_message_delivery` now also enables Row Level Security on the five contact
+tables and revokes `anon` / `authenticated` access to them, inside a guarded `DO`
+block (see `docs/security/contact-message-rls.md`). The Stage 4 audit therefore
+has two revised rules:
+
+- `REVOKE` from `anon` and `authenticated` is expected and must be present; it is
+  no longer a forbidden statement.
+- `GRANT` remains forbidden, and no policy may be created for those tables.
+
+The previous statement counts (17 statements, 1 `ALTER TABLE` / 7 columns /
+2 backfills / 4 tables / 10 indexes) no longer describe 010. Count the statements
+from the file when auditing; do not reuse those numbers.
+
 ## What changed from the earlier revision
 
 - **`0 + 0/0`.** The earlier note said this could be a failed migration masked by
