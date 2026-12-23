@@ -258,6 +258,28 @@ try {
     consoleErrors.push(value.slice(0, 200));
   });
 
+  /*
+   * Anything the pages ask for and the server does not have. Chrome reports this
+   * to the console as one line without the address, so the address is collected
+   * from the response instead. `/favicon.ico` is the browser's own speculative
+   * request for a file this site does not publish (the icons are linked in the
+   * document head), so it is the one harmless exception.
+   */
+  const missingResources = new Set();
+  page.on("response", (response) => {
+    if (response.status() !== 404) return;
+    let path;
+    try {
+      const url = new URL(response.url());
+      if (url.origin !== BASE) return;
+      path = url.pathname;
+    } catch {
+      return;
+    }
+    if (path === "/favicon.ico") return;
+    missingResources.add(path);
+  });
+
   /* Media fixtures: a real PNG each, made here so the upload path is exercised. */
   await mkdir(SHOT_DIR, { recursive: true });
   const posterPath = `${SHOT_DIR}/fixture-banner.png`;
@@ -601,6 +623,12 @@ try {
   await signIn(page, EVENTS_ADMIN, "the events administrator");
   await page.goto(`${BASE}/admin/events`, { waitUntil: "networkidle2" });
   await shoot(page, "admin-events-390");
+
+  if (missingResources.size > 0) {
+    fail(`a page asked for something the site does not have: ${[...missingResources].join(", ")}`);
+  } else {
+    pass("every image, script and page the browser asked for was served");
+  }
 
   if (consoleErrors.length > 0) {
     fail(`browser console errors: ${consoleErrors.slice(0, 3).join(" | ")}`);
