@@ -155,18 +155,6 @@ try {
     $lib = Get-Content -LiteralPath $library -Raw
     Assert-True ($lib -match '-m fast -w stop[\s\S]{0,200}\$LASTEXITCODE') 'the stop exit code is read immediately'
     Assert-True ($lib -match 'Test-ClusterRunning') 'the running check is used before deletion'
-}
-catch {
-    $detail = $_.Exception.Message
-    $where = ''
-    if ($_.InvocationInfo) { $where = ' at line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim() }
-    [void]$failures.Add('Unexpected error: ' + $detail + $where)
-    Write-Host ('FAIL  unexpected error: ' + $detail + $where)
-    Write-Output ('::error title=cleanup-fatal::' + $detail + $where)
-}
-finally {
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-}
 
     # ------------------------------- 8. the default run leaves nothing behind
     $workRoot = Join-Path $root 'stage0'
@@ -272,6 +260,19 @@ finally {
     Assert-True ($kept.Ok -eq $true) 'keeping the archive on request is still a successful cleanup'
     Assert-True (Test-Path -LiteralPath $keepArchive) 'the archive is kept when asked for'
     Assert-True (-not (Test-Path -LiteralPath $keepDir)) 'but the cluster directory is still removed'
+
+}
+catch {
+    $detail = $_.Exception.Message
+    $where = ''
+    if ($_.InvocationInfo) { $where = ' at line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim() }
+    [void]$failures.Add('Unexpected error: ' + $detail + $where)
+    Write-Host ('FAIL  unexpected error: ' + $detail + $where)
+    Write-Output ('::error title=cleanup-fatal::' + $detail + $where)
+}
+finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host ''
 Write-Host ("Assertions: " + $checks + ", failures: " + $failures.Count)
