@@ -91,8 +91,36 @@ test("a programme the church confirmed is not listed twice once published", () =
     from: "2026-12-01",
   });
   assert.equal(list.length, 1);
-  assert.equal(list[0].source, "confirmed", "the church's own wording wins");
+  assert.equal(list[0].source, "published", "the editable admin row replaces the static copy");
   assert.equal(list[0].date, "2026-12-13");
+});
+
+test("editing Christmas replaces only 25 December and keeps 31st Night separate", () => {
+  const christmas = event({
+    slug: "christmas-day-programme-2026-12-25",
+    title: "Special Christmas Service",
+    startsAt: "2026-12-25T08:20:00.000Z",
+    endsAt: "2026-12-25T10:30:00.000Z",
+  });
+  const christmasOverlay: ConfirmedProgramme = {
+    slug: "christmas-day-programme-2026-12-25",
+    title: "Christmas Day Programme",
+    date: "2026-12-25",
+    note: "Original confirmed wording.",
+    timeNote: "8:20 AM – 10:30 AM.",
+  };
+  const watchnight: ConfirmedProgramme = {
+    slug: "31st-night-service-2026-12-31",
+    title: "31st Night Service",
+    date: "2026-12-31",
+    note: "The watch-night service.",
+    timeNote: "7:20 PM – midnight.",
+  };
+  const list = mergeProgrammes({ events: [christmas], confirmed: [christmasOverlay, watchnight], from: "2026-12-01" });
+  assert.deepEqual(list.map((programme) => [programme.title, programme.date]), [
+    ["Special Christmas Service", "2026-12-25"],
+    ["31st Night Service", "2026-12-31"],
+  ]);
 });
 
 test("the same programme published under two slugs is shown once", () => {

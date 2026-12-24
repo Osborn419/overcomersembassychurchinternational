@@ -32,6 +32,7 @@
  *     keeps `approved` (see migration 011) and a draft stays a draft.
  */
 import { q, queryOne } from "@/lib/db";
+import { CONFIRMED_PROGRAMMES, PROGRAMME_TIMEZONE } from "@/lib/confirmed-programmes";
 import { recordActivity } from "@/lib/audit";
 import { ForbiddenError, isSuperAdmin, requirePermission, type Actor } from "@/lib/rbac";
 
@@ -53,6 +54,8 @@ export type ProgrammeRecordInput = {
   publish: boolean;
   /** Anyone who may manage events: send it to the Super Admin for confirmation. */
   submit?: boolean;
+  /** Stable key of a church-confirmed programme this row replaces. */
+  replacementSlug?: string | null;
 };
 
 export type ProgrammeRecordResult = {
@@ -103,6 +106,28 @@ export async function saveProgrammeRecord(
     );
   }
   if (wantsPublish) requirePermission(actor, "events.approve");
+
+  const replacement = input.replacementSlug
+    ? CONFIRMED_PROGRAMMES.find((programme) => programme.slug === input.replacementSlug)
+    : undefined;
+  if (input.replacementSlug && !replacement) {
+    throw new Error("That confirmed programme cannot be replaced from this form.");
+  }
+  if (replacement) {
+    if (!input.startsAt) throw new Error("Enter the confirmed programme's date and start time.");
+    const replacementDate = new Intl.DateTimeFormat("en-CA", {
+      timeZone: PROGRAMME_TIMEZONE,
+      year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date(input.startsAt));
+    if (replacementDate !== replacement.date) {
+      throw new Error("Keep this edit on the original confirmed programme date.");
+    }
+    const slugOwner = await queryOne<{ id: string }>(
+      "SELECT id FROM events WHERE slug = $1 AND ($2::uuid IS NULL OR id <> $2) LIMIT 1",
+      [replacement.slug, input.id ?? null],
+    );
+    if (slugOwner) throw new Error("Another event already uses this confirmed programme. Edit that event instead.");
+  }
 
   const existing = input.id
     ? await queryOne<ExistingRow>(
@@ -186,18 +211,19 @@ export async function saveProgrammeRecord(
 
   if (input.id) {
     const rows = await q<{ id: string }>(
-      `UPDATE events SET title = $2, summary = $3, description = $4, category = $5,
-              starts_at = $6, ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
-              is_published = $11, content_status = $12, approval_status = $13,
-              submitted_by = $14, submitted_at = $15,
-              reviewed_by = COALESCE($16, reviewed_by), reviewed_at = COALESCE($17, reviewed_at),
-              review_note = CASE WHEN $16::uuid IS NULL THEN review_note ELSE $18 END,
-              published_by = COALESCE($19, published_by), published_at = COALESCE($20, published_at),
+      `UPDATE events SET slug = COALESCE($2, slug), title = $3, summary = $4, description = $5, category = $6,
+              starts_at = $7, ends_at = $8, venue = $9, requires_registration = $10, capacity = $11,
+              is_published = $12, content_status = $13, approval_status = $14,
+              submitted_by = $15, submitted_at = $16,
+              reviewed_by = COALESCE($17, reviewed_by), reviewed_at = COALESCE($18, reviewed_at),
+              review_note = CASE WHEN $17::uuid IS NULL THEN review_note ELSE $19 END,
+              published_by = COALESCE($20, published_by), published_at = COALESCE($21, published_at),
               updated_at = now()
         WHERE id = $1
         RETURNING id`,
       [
         input.id,
+        replacement?.slug ?? null,
         input.title,
         input.summary,
         input.description,
@@ -235,7 +261,7 @@ export async function saveProgrammeRecord(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
        RETURNING id`,
       [
-        programmeSlug(input.title),
+        replacement?.slug ?? programmeSlug(input.title),
         input.title,
         input.summary,
         input.description,

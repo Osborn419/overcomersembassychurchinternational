@@ -153,8 +153,8 @@ export type MergeOptions = {
 /**
  * The one list every surface shows.
  *
- * Precedence: a confirmed overlay entry wins over an event with the same slug,
- * because the overlay is the church's own wording. A published event that is
+ * Precedence: a published editable event replaces its matching confirmed overlay entry,
+ * while unmatched church-confirmed entries remain visible. A published event that is
  * already represented is not listed twice, and a past programme drops out.
  */
 export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
@@ -164,8 +164,17 @@ export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
   const seenSlugs = new Set<string>();
   const seenDated = new Set<string>();
 
+  // An approved editable row replaces its matching confirmed overlay entry.
+  const publishedSlugs = new Set<string>();
+  for (const event of options.events ?? []) {
+    const programme = programmeFromEvent(event);
+    if (programme && programme.date >= from) {
+      publishedSlugs.add(programme.slug);
+    }
+  }
+
   for (const entry of confirmed) {
-    if (entry.date < from) continue;
+    if (entry.date < from || publishedSlugs.has(entry.slug)) continue;
     if (seenSlugs.has(entry.slug)) continue;
     seenSlugs.add(entry.slug);
     seenDated.add(`${entry.date}|${titleKey(entry.title)}`);

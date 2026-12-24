@@ -242,6 +242,7 @@ export async function saveEvent(
   try {
     const actor = await guard("events.manage");
     const id = String(formData.get("id") ?? "") || null;
+    const replacementSlug = String(formData.get("replacementSlug") ?? "").trim() || null;
     const title = String(formData.get("title") ?? "").trim();
     const summary = String(formData.get("summary") ?? "").trim();
     const description = String(formData.get("description") ?? "").trim() || null;
@@ -370,6 +371,7 @@ export async function saveEvent(
       capacity,
       publish,
       submit,
+      replacementSlug,
     });
     const eventId = saved.id;
 
@@ -391,6 +393,7 @@ export async function saveEvent(
     revalidatePath("/admin/events");
     revalidatePath("/admin/approvals");
     revalidatePath("/events");
+    revalidatePath("/");
 
     const message =
       saved.approvalStatus === "approved"

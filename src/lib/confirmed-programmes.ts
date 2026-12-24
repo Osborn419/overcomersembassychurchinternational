@@ -17,9 +17,9 @@
  *   1. The brief forbids database writes in this pass. Writing them would also
  *      make them look like records the church had curated in the admin, when in
  *      fact they came through the brief.
- *   2. Nothing may be invented around them. The supplied dates carry no start
- *      time, end time, venue, guest minister or programme. Those fields stay
- *      empty and the UI says so, instead of being filled with guesses.
+ *   2. Nothing may be invented around them. Each entry stores only the dates,
+ *      time ranges, venues and descriptions that the church actually supplied.
+ *      Guest ministers and programme order remain absent until supplied.
  *
  * A date is only shown as "upcoming" while it is genuinely in the future; once
  * it passes it drops out of the upcoming list rather than ageing in place.
@@ -31,8 +31,11 @@
 export type ConfirmedProgramme = {
   slug: string;
   title: string;
-  /** Calendar date, ISO. Time of day was not supplied. */
+  /** Calendar date in the church's timezone, ISO. */
   date: string;
+  /** Structured confirmed times for the admin editor, when supplied. */
+  startsAt?: string;
+  endsAt?: string;
   /** Short, factual description. No theme, speaker or schedule is implied. */
   note: string;
   /** Stated time, or an honest note when the church has not confirmed one. */
@@ -123,6 +126,8 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     slug: "pastor-appreciation-sunday-2026-12-13",
     title: "Pastor Appreciation Sunday",
     date: "2026-12-13",
+    startsAt: "2026-12-13T08:20:00.000Z",
+    endsAt: "2026-12-13T10:30:00.000Z",
     note: "A Sunday set aside to honour the Head Pastor and the pastoral team.",
     timeNote: "Held during the regular Sunday service, 8:20 AM – 10:30 AM.",
   },
@@ -130,6 +135,8 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     slug: "christmas-day-programme-2026-12-25",
     title: "Christmas Day Programme",
     date: "2026-12-25",
+    startsAt: "2026-12-25T08:20:00.000Z",
+    endsAt: "2026-12-25T10:30:00.000Z",
     note: "The church gathers on Christmas morning to celebrate the birth of Christ.",
     timeNote: "8:20 AM – 10:30 AM, the same hours as the regular Sunday Morning Service.",
     venue: SUNDAY_VENUE_FULL,
@@ -138,6 +145,8 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     slug: "31st-night-service-2026-12-31",
     title: "31st Night Service",
     date: "2026-12-31",
+    startsAt: "2026-12-31T19:20:00.000Z",
+    endsAt: "2027-01-01T00:00:00.000Z",
     note: "The church's watch-night service to close the year.",
     timeNote: "7:20 PM – 12:00 AM (midnight at the start of 1 January 2027).",
     venue: SUNDAY_VENUE_FULL,

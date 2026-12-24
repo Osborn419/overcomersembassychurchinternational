@@ -192,7 +192,8 @@ export function EventForm({
   event,
 }: {
   event?: {
-    id: string;
+    id?: string;
+    replacementSlug?: string;
     title: string;
     summary: string | null;
     description: string | null;
@@ -222,7 +223,13 @@ export function EventForm({
     <form action={action} className="space-y-4">
       {state?.ok && <Notice tone="success">{state.message}</Notice>}
       {state && !state.ok && state.message && <Notice tone="error">{state.message}</Notice>}
-      {event && <input type="hidden" name="id" value={event.id} />}
+      {event?.id && <input type="hidden" name="id" value={event.id} />}
+      {event?.replacementSlug && <input type="hidden" name="replacementSlug" value={event.replacementSlug} />}
+      {event?.replacementSlug && (
+        <p className="rounded-lg border border-rule bg-subtle px-3 py-2 text-[11.5px] leading-relaxed text-fg-soft">
+          This entry replaces the church-confirmed programme on its original date. Saving it updates that programme; it does not create a second copy. Other programme dates remain separate.
+        </p>
+      )}
 
       <Field label="Event title" name="title" required defaultValue={event?.title} error={state?.fieldErrors?.title} />
       <Field
@@ -301,7 +308,7 @@ export function EventForm({
           : "A programme you submit is not public until the Super Admin confirms it. Changes to an approved programme are reviewed the same way."}
       </p>
 
-      {event && <ApprovalNote event={event} canPublish={canPublish} />}
+      {event?.id && <ApprovalNote event={event} canPublish={canPublish} />}
 
       <button type="submit" className="btn btn-primary" disabled={pending} data-testid="save-event">
         {pending ? "Saving…" : canPublish ? "Save & publish" : "Save & submit"}
