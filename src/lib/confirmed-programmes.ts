@@ -132,16 +132,6 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     timeNote: "Held during the regular Sunday service, 8:20 AM – 10:30 AM.",
   },
   {
-    slug: "christmas-day-programme-2026-12-25",
-    title: "Christmas Day Programme",
-    date: "2026-12-25",
-    startsAt: "2026-12-25T08:20:00.000Z",
-    endsAt: "2026-12-25T10:30:00.000Z",
-    note: "The church gathers on Christmas morning to celebrate the birth of Christ.",
-    timeNote: "8:20 AM – 10:30 AM, the same hours as the regular Sunday Morning Service.",
-    venue: SUNDAY_VENUE_FULL,
-  },
-  {
     slug: "31st-night-service-2026-12-31",
     title: "31st Night Service",
     date: "2026-12-31",
