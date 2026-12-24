@@ -11,6 +11,8 @@ import {
   todayInChurchTime,
 } from "@/lib/confirmed-programmes";
 import { mergeProgrammes } from "@/lib/programmes";
+import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
+import { ProgrammeMedia } from "@/components/site/programme-media";
 import { CHURCH } from "@/lib/church";
 import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
@@ -41,6 +43,12 @@ export default async function EventsPage() {
    * listed twice once it is published.
    */
   const list = mergeProgrammes({ events });
+  const eventBySlug = new Map<string, EventRecord>(
+    events.map((event): [string, EventRecord] => [event.slug, event]),
+  );
+  const mediaByEvent = await getEventMedia(events.map((event) => event.id)).catch(
+    () => new Map<string, EventMedia>(),
+  );
   const today = todayInChurchTime();
 
   return (
@@ -60,7 +68,7 @@ export default async function EventsPage() {
                 Each programme, separately
               </h2>
               <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-muted">
-                Every confirmed programme has its own card, date and details.
+                Each programme has its own card, including its poster, photographs and video whenever supplied.
               </p>
             </div>
             <Badge tone="success">{list.length} {list.length === 1 ? "programme" : "programmes"}</Badge>
@@ -76,8 +84,10 @@ export default async function EventsPage() {
             </div>
           ) : (
             <div className="mt-8 grid gap-5 md:grid-cols-2">
-              {list.map((programme) => {
+              {list.map((programme, index) => {
                 const parts = programmeDateParts(programme.date);
+                const event = eventBySlug.get(programme.slug);
+                const media = event ? mediaByEvent.get(event.id) ?? EMPTY_EVENT_MEDIA : EMPTY_EVENT_MEDIA;
                 return (
                   <article
                     key={programme.slug}
@@ -85,7 +95,7 @@ export default async function EventsPage() {
                     data-programme-date={programme.date}
                     data-programme-slug={programme.slug}
                     data-programme-source={programme.source}
-                    className="flex flex-col overflow-hidden rounded-[22px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45"
+                    className={`flex flex-col overflow-hidden rounded-[22px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45 ${index === 0 ? "md:col-span-2" : ""}`}
                   >
                     <div className="flex items-center gap-5 border-b border-rule bg-subtle px-6 py-5">
                       <div className="flex h-[4.25rem] w-[4.25rem] shrink-0 flex-col items-center justify-center rounded-xl border border-rule bg-surface">
@@ -97,6 +107,7 @@ export default async function EventsPage() {
                         <h3 className="mt-1 font-display text-lg leading-tight text-fg">{programmeDateLong(programme.date)}</h3>
                       </div>
                     </div>
+                    <ProgrammeMedia title={programme.title} media={media} />
                     <Link
                       href={programme.href}
                       className="group flex flex-1 flex-col justify-between gap-5 px-6 py-6 transition-colors hover:bg-subtle/50"
