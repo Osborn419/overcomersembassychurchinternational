@@ -10,7 +10,7 @@ import {
   programmeDateParts,
   todayInChurchTime,
 } from "@/lib/confirmed-programmes";
-import { groupProgrammesByDate, mergeProgrammes } from "@/lib/programmes";
+import { mergeProgrammes } from "@/lib/programmes";
 import { CHURCH } from "@/lib/church";
 import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 
@@ -41,7 +41,6 @@ export default async function EventsPage() {
    * listed twice once it is published.
    */
   const list = mergeProgrammes({ events });
-  const groups = groupProgrammesByDate(list);
   const today = todayInChurchTime();
 
   return (
@@ -49,22 +48,22 @@ export default async function EventsPage() {
       <PageHero
         eyebrow="Programmes"
         title="Gather, celebrate, belong."
-        intro="Every confirmed activity is arranged in one church programme, grouped by date and kept in chronological order."      />
+        intro="Every confirmed programme is shown separately with its own date, time and details."      />
 
       {/* ----------------------------------------------------- one programme schedule */}
       <section id="programmes" className="bg-canvas py-16 sm:py-20">
         <div className="container-page">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="eyebrow text-[color:var(--t-accent)]">One church programme</p>
+              <p className="eyebrow text-[color:var(--t-accent)]">Upcoming programmes</p>
               <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
-                Every date, together
+                Each programme, separately
               </h2>
               <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-muted">
-                All confirmed programme activities are kept in one schedule. Activities on the same date appear together beneath that date.
+                Every confirmed programme has its own card, date and details.
               </p>
             </div>
-            <Badge tone="success">{groups.length} dates</Badge>
+            <Badge tone="success">{list.length} {list.length === 1 ? "programme" : "programmes"}</Badge>
           </div>
 
           {list.length === 0 ? (
@@ -76,53 +75,46 @@ export default async function EventsPage() {
               />
             </div>
           ) : (
-            <div className="mt-8 overflow-hidden rounded-[22px] border border-rule bg-surface">
-              {groups.map((group) => {
-                const parts = programmeDateParts(group.date);
+            <div className="mt-8 grid gap-5 md:grid-cols-2">
+              {list.map((programme) => {
+                const parts = programmeDateParts(programme.date);
                 return (
-                  <section
-                    key={group.date}
-                    data-testid="programme-date-group"
-                    data-programme-date={group.date}
-                    className="border-b border-rule last:border-b-0"
+                  <article
+                    key={programme.slug}
+                    data-testid="programme-list-item"
+                    data-programme-date={programme.date}
+                    data-programme-slug={programme.slug}
+                    data-programme-source={programme.source}
+                    className="flex flex-col overflow-hidden rounded-[22px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45"
                   >
-                    <div className="flex flex-wrap items-center gap-5 bg-subtle px-6 py-5 sm:px-8">
+                    <div className="flex items-center gap-5 border-b border-rule bg-subtle px-6 py-5">
                       <div className="flex h-[4.25rem] w-[4.25rem] shrink-0 flex-col items-center justify-center rounded-xl border border-rule bg-surface">
                         <span className="font-display text-2xl leading-none text-fg">{parts.day}</span>
                         <span className="mt-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">{parts.month}</span>
                       </div>
                       <div>
                         <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">{parts.weekday}</p>
-                        <h3 className="mt-1 font-display text-xl leading-tight text-fg">{programmeDateLong(group.date)}</h3>
-                        <p className="mt-1 text-[11.5px] text-muted">
-                          {group.programmes.length} {group.programmes.length === 1 ? "activity" : "activities"}
-                        </p>
+                        <h3 className="mt-1 font-display text-lg leading-tight text-fg">{programmeDateLong(programme.date)}</h3>
                       </div>
                     </div>
-                    <ul className="divide-y divide-rule">
-                      {group.programmes.map((programme) => (
-                        <li key={programme.slug} data-testid="programme-list-item" data-programme-slug={programme.slug} data-programme-source={programme.source}>
-                          <Link
-                            href={programme.href}
-                            className="group flex flex-col gap-3 px-6 py-5 transition-colors hover:bg-subtle/70 sm:flex-row sm:items-start sm:justify-between sm:px-8"
-                          >
-                            <div className="min-w-0">
-                              <h4 className="font-display text-[1.1rem] leading-snug text-fg">{programme.title}</h4>
-                              <p className="mt-2 max-w-3xl text-[13.5px] leading-relaxed text-fg-soft">{programme.note}</p>
-                              <p className="mt-3 text-[12px] leading-relaxed text-muted">{programme.timeNote}</p>
-                              {programme.venue && <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{programme.venue}</p>}
-                            </div>
-                            <span className="inline-flex shrink-0 items-center gap-1.5 pt-1 text-[12px] font-semibold text-[color:var(--t-accent)]">
-                              Details
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="transition-transform group-hover:translate-x-0.5">
-                                <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-                              </svg>
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
+                    <Link
+                      href={programme.href}
+                      className="group flex flex-1 flex-col justify-between gap-5 px-6 py-6 transition-colors hover:bg-subtle/50"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="font-display text-xl leading-snug text-fg">{programme.title}</h4>
+                        <p className="mt-3 text-[13.5px] leading-relaxed text-fg-soft">{programme.note}</p>
+                        <p className="mt-4 text-[12px] leading-relaxed text-muted">{programme.timeNote}</p>
+                        {programme.venue && <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{programme.venue}</p>}
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-[color:var(--t-accent)]">
+                        View programme details
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="transition-transform group-hover:translate-x-0.5">
+                          <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                    </Link>
+                  </article>
                 );
               })}
             </div>
