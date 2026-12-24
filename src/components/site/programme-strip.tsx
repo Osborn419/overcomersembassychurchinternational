@@ -3,7 +3,8 @@ import { getEvents, type EventRecord } from "@/lib/content";
 import { programmeDateLong } from "@/lib/confirmed-programmes";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
-import { mergeProgrammes, type Programme } from "@/lib/programmes";
+import { displayProgrammeTitle, mergeProgrammes, type Programme } from "@/lib/programmes";
+import { ProgrammeSummary } from "@/components/site/programme-summary";
 
 export async function ProgrammeStrip() {
   let events: EventRecord[] = [];
@@ -47,7 +48,7 @@ export async function ProgrammeStrip() {
               The next gathering.
             </h2>
             <p className="mt-3 text-[14.5px] leading-relaxed text-muted">
-              See the next confirmed programme, with its event artwork and media whenever supplied.
+              Explore the next confirmed programme and its details.
             </p>
           </div>
           <Link
@@ -70,9 +71,11 @@ export async function ProgrammeStrip() {
                 {programmeDateLong(featured.date)}
               </p>
               <h3 className="mt-3 font-display text-2xl leading-tight text-fg sm:text-3xl">
-                {featured.title}
+                {displayProgrammeTitle(featured.title)}
               </h3>
-              <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">{featured.note}</p>
+              <div className="mt-4">
+                <ProgrammeSummary text={featured.note} title={featured.title} />
+              </div>
               <p className="mt-4 text-[12px] leading-relaxed text-muted">{featured.timeNote}</p>
               {featured.venue && (
                 <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{featured.venue}</p>
@@ -82,7 +85,9 @@ export async function ProgrammeStrip() {
                 className="mt-7 inline-flex w-fit items-center gap-2 rounded-full bg-[color:var(--t-accent)] px-5 py-3 text-[12.5px] font-semibold text-[color:var(--t-accent-fg)] transition-opacity hover:opacity-90"
               >
                 View programme details
-                <span aria-hidden>â†’</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                  <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </Link>
             </div>
 
@@ -126,14 +131,16 @@ export async function ProgrammeStrip() {
                   <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
                     {programmeDateLong(programme.date)}
                   </p>
-                  <h3 className="mt-2 font-display text-lg leading-snug text-fg">{programme.title}</h3>
-                  <p className="mt-2 text-[13px] leading-relaxed text-muted">{programme.note}</p>
+                  <h3 className="mt-2 font-display text-lg leading-snug text-fg">{displayProgrammeTitle(programme.title)}</h3>
+                  <div className="mt-2">
+                    <ProgrammeSummary text={programme.note} title={programme.title} tone="compact" />
+                  </div>
                   <p className="mt-3 text-[11.5px] text-muted">{programme.timeNote}</p>
                   <Link
                     href={programme.href}
                     className="mt-5 inline-flex text-[12px] font-semibold text-[color:var(--t-accent)] hover:underline"
                   >
-                    View details â†’
+                    View details
                   </Link>
                 </article>
               );

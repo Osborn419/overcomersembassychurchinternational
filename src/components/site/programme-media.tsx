@@ -16,18 +16,14 @@ export function ProgrammeMedia({
   return (
     <div className="space-y-4" data-testid="programme-media">
       {media.poster && (
-        <figure className="overflow-hidden rounded-[16px] border border-rule bg-subtle">
+        <figure className="flex aspect-[4/5] max-h-[460px] w-full items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-4">
           <img
             src={media.poster.url}
             alt={`Poster for ${title}`}
             loading="lazy"
-            className="max-h-[460px] w-full object-contain"
+            className="h-full w-full object-contain drop-shadow-[0_16px_30px_rgba(0,0,0,0.32)]"
           />
-          {media.poster.caption && (
-            <figcaption className="px-3 py-2 text-[11px] text-muted">
-              {media.poster.caption}
-            </figcaption>
-          )}
+          {media.poster.caption && <figcaption className="sr-only">{media.poster.caption}</figcaption>}
         </figure>
       )}
 
@@ -43,7 +39,7 @@ export function ProgrammeMedia({
                   src={photo.url}
                   alt={photo.caption ?? `Photograph ${index + 1} from ${title}`}
                   loading="lazy"
-                  className="max-h-[340px] w-full object-cover"
+                  className="aspect-[3/2] max-h-[340px] w-full object-cover"
                 />
                 {photo.caption && <p className="px-3 py-2 text-[11px] text-muted">{photo.caption}</p>}
               </li>

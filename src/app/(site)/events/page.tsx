@@ -10,7 +10,8 @@ import {
   programmeDateParts,
   todayInChurchTime,
 } from "@/lib/confirmed-programmes";
-import { mergeProgrammes } from "@/lib/programmes";
+import { displayProgrammeTitle, mergeProgrammes } from "@/lib/programmes";
+import { ProgrammeSummary } from "@/components/site/programme-summary";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
 import { CHURCH } from "@/lib/church";
@@ -65,10 +66,10 @@ export default async function EventsPage() {
             <div>
               <p className="eyebrow text-[color:var(--t-accent)]">Upcoming programmes</p>
               <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
-                Each programme, separately
+                Upcoming at the Embassy
               </h2>
               <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-muted">
-                Each programme has its own card, including its poster, photographs and video whenever supplied.
+                Browse the church’s confirmed gatherings, with dates, times and available event media.
               </p>
             </div>
             <Badge tone="success">{list.length} {list.length === 1 ? "programme" : "programmes"}</Badge>
@@ -84,7 +85,7 @@ export default async function EventsPage() {
             </div>
           ) : (
             <div className="mt-8 grid gap-5 md:grid-cols-2">
-              {list.map((programme, index) => {
+              {list.map((programme) => {
                 const parts = programmeDateParts(programme.date);
                 const event = eventBySlug.get(programme.slug);
                 const media = event ? mediaByEvent.get(event.id) ?? EMPTY_EVENT_MEDIA : EMPTY_EVENT_MEDIA;
@@ -95,16 +96,16 @@ export default async function EventsPage() {
                     data-programme-date={programme.date}
                     data-programme-slug={programme.slug}
                     data-programme-source={programme.source}
-                    className={`flex flex-col overflow-hidden rounded-[22px] border border-rule bg-surface transition-colors hover:border-[color:var(--t-accent)]/45 ${index === 0 ? "md:col-span-2" : ""}`}
+                    className="flex flex-col overflow-hidden rounded-[22px] border border-rule bg-surface shadow-[0_8px_28px_-22px_rgba(7,11,22,0.45)] transition-shadow hover:shadow-[0_14px_34px_-22px_rgba(7,11,22,0.5)]"
                   >
-                    <div className="flex items-center gap-5 border-b border-rule bg-subtle px-6 py-5">
-                      <div className="flex h-[4.25rem] w-[4.25rem] shrink-0 flex-col items-center justify-center rounded-xl border border-rule bg-surface">
+                    <div className="flex items-center gap-4 border-b border-rule bg-subtle px-5 py-4 sm:px-6">
+                      <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border border-rule bg-surface">
                         <span className="font-display text-2xl leading-none text-fg">{parts.day}</span>
-                        <span className="mt-1 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">{parts.month}</span>
+                        <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">{parts.month}</span>
                       </div>
-                      <div>
-                        <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">{parts.weekday}</p>
-                        <h3 className="mt-1 font-display text-lg leading-tight text-fg">{programmeDateLong(programme.date)}</h3>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">{parts.weekday}</p>
+                        <p className="mt-1 font-display text-base leading-tight text-fg">{programmeDateLong(programme.date)}</p>
                       </div>
                     </div>
                     <ProgrammeMedia title={programme.title} media={media} />
@@ -113,12 +114,16 @@ export default async function EventsPage() {
                       className="group flex flex-1 flex-col justify-between gap-5 px-6 py-6 transition-colors hover:bg-subtle/50"
                     >
                       <div className="min-w-0">
-                        <h4 className="font-display text-xl leading-snug text-fg">{programme.title}</h4>
-                        <p className="mt-3 text-[13.5px] leading-relaxed text-fg-soft">{programme.note}</p>
-                        <p className="mt-4 text-[12px] leading-relaxed text-muted">{programme.timeNote}</p>
-                        {programme.venue && <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{programme.venue}</p>}
+                        <h3 className="font-display text-[1.35rem] leading-snug text-fg">{displayProgrammeTitle(programme.title)}</h3>
+                        <div className="mt-3">
+                          <ProgrammeSummary text={programme.note} title={programme.title} />
+                        </div>
+                        <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-t border-rule pt-4 text-[11.5px] leading-relaxed text-muted">
+                          <span>{programme.timeNote}</span>
+                          {programme.venue && <span>{programme.venue}</span>}
+                        </div>
                       </div>
-                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-[color:var(--t-accent)]">
+                      <span className="inline-flex shrink-0 items-center gap-2 text-[12px] font-semibold text-[color:var(--t-accent)]">
                         View programme details
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="transition-transform group-hover:translate-x-0.5">
                           <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />

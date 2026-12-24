@@ -50,7 +50,7 @@ export function PageHero({
               {title}
             </h1>
             {intro && (
-              <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-band-muted">{intro}</p>
+              <div className="mt-5 max-w-xl text-[15px] leading-relaxed text-band-muted">{intro}</div>
             )}
             {caption && (
               <p className="mt-4 max-w-xl font-display text-[15px] italic leading-relaxed text-band-muted">
