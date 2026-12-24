@@ -3,14 +3,19 @@
 import { FormShell, Field } from "./form-shell";
 import { submitContactMessage } from "@/lib/actions/public";
 
-const SUBJECTS = [
-  { value: "General enquiry", label: "General enquiry" },
-  { value: "Visiting the church", label: "Visiting the church" },
-  { value: "Pastoral care", label: "Pastoral care" },
-  { value: "Joining a ministry", label: "Joining a ministry" },
-  { value: "Teaching Academy", label: "Teaching Academy" },
-  { value: "Media", label: "Media enquiry" },
-  { value: "Other", label: "Something else" },
+/**
+ * Categories, not free-text subjects: every category has a defined route inside
+ * the church, so a message cannot be saved into a category nothing watches.
+ * Pastoral care is deliberately absent — that belongs to the private prayer
+ * form, not to the general inbox.
+ */
+const CATEGORIES = [
+  { value: "general", label: "General enquiry" },
+  { value: "first_time_visitor", label: "First-time visitor" },
+  { value: "service_info", label: "Service information" },
+  { value: "programme_event", label: "Programme or event" },
+  { value: "giving", label: "Giving" },
+  { value: "other", label: "Something else" },
 ];
 
 export function ContactForm() {
@@ -36,8 +41,14 @@ export function ContactForm() {
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Phone" name="phone" type="tel" autoComplete="tel" />
-            <Field label="Subject" name="subject" type="select" options={SUBJECTS} />
+            <Field label="Phone (optional)" name="phone" type="tel" autoComplete="tel" />
+            <Field
+              label="What is it about?"
+              name="category"
+              type="select"
+              options={CATEGORIES}
+              error={state.fieldErrors?.category}
+            />
           </div>
           <Field
             label="Message"
