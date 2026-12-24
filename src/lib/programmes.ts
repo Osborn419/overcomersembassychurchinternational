@@ -189,6 +189,22 @@ export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
   );
 }
 
+/** A single civil date and every published/confirmed activity on that date. */
+export type ProgrammeDateGroup = {
+  date: string;
+  programmes: Programme[];
+};
+
+/** Group the already date-sorted programme list without splitting one date into cards. */
+export function groupProgrammesByDate(list: readonly Programme[]): ProgrammeDateGroup[] {
+  const grouped = new Map<string, Programme[]>();
+  for (const programme of list) {
+    const entries = grouped.get(programme.date) ?? [];
+    entries.push(programme);
+    grouped.set(programme.date, entries);
+  }
+  return [...grouped.entries()].map(([date, programmes]) => ({ date, programmes }));
+}
 /** The next programme, or `null`. */
 export function nextProgramme(list: readonly Programme[]): Programme | null {
   return list.length > 0 ? list[0] : null;

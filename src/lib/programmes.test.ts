@@ -18,6 +18,7 @@ import {
   churchDate,
   daysUntil,
   eventTimeNote,
+  groupProgrammesByDate,
   mergeProgrammes,
   nextProgramme,
   programmeFromEvent,
@@ -189,4 +190,19 @@ test("with nothing published the assistant is told to admit it", () => {
   const lines = assistantProgrammeLines([]).join("\n");
   assert.match(lines, /No programme dates are currently published or confirmed/);
   assert.match(lines, /Do not invent/);
+});
+test("activities on the same date are arranged inside one date group", () => {
+  const list = mergeProgrammes({
+    events: [
+      event({ slug: "christmas-programme", title: "Christmas Day Programme", startsAt: "2026-12-25T08:20:00.000Z" }),
+      event({ slug: "special-christmas-service", title: "Special Christmas Service", startsAt: "2026-12-25T10:30:00.000Z" }),
+      event({ slug: "watchnight", title: "31st Night Service", startsAt: "2026-12-31T19:20:00.000Z" }),
+    ],
+    confirmed: [],
+    from: "2026-12-01",
+  });
+  const groups = groupProgrammesByDate(list);
+  assert.deepEqual(groups.map((group) => group.date), ["2026-12-25", "2026-12-31"]);
+  assert.equal(groups[0].programmes.length, 2);
+  assert.equal(groups[1].programmes.length, 1);
 });
