@@ -12,8 +12,15 @@ on:
   pull_request:
     paths:
       - "src/lib/programmes.ts"
-      - "src/lib/admin/programmes.ts"
+      - "src/lib/admin/**"
       - "src/lib/actions/admin-extras.ts"
+      - "src/lib/actions/admin-approvals.ts"
+      - "src/lib/media/**"
+      - "src/lib/rbac.ts"
+      - "src/lib/content.ts"
+      - "src/lib/db/schema.ts"
+      - "src/app/admin/**"
+      - "src/components/admin/**"
       - "src/app/(site)/events/**"
       - "src/app/sitemap.ts"
       - "src/app/api/assistant/**"
@@ -21,6 +28,7 @@ on:
       - "src/components/site/programme-*.tsx"
       - "scripts/prove-programme-publishing.ts"
       - "scripts/shoot-programmes.mjs"
+      - "scripts/shoot-confirmation-workflow.mjs"
       - ".github/workflows/programme-publishing.yml"
   workflow_dispatch:
 
@@ -47,7 +55,7 @@ jobs:
         run: npm run proof:programmes
 
   browser-proof:
-    name: Same programme in a browser, 390 px and 1440 px
+    name: Administrator, Super Admin and public, in a browser
     needs: data-proof
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -62,15 +70,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Publish one synthetic programme, leaving it published
+      - name: Prove the workflow, then seed the browser accounts
         run: |
-          npm run proof:programmes -- --data-dir .pglite-proof --leave-published | tee /tmp/proof.log
-          grep -E '^PROGRAMME_[A-Z_]+=' /tmp/proof.log >> "$GITHUB_ENV"
+          npm run proof:programmes -- --data-dir .pglite-proof --seed-browser | tee /tmp/proof.log
+          grep -E '^BROWSER_[A-Z0-9_]+=' /tmp/proof.log >> "$GITHUB_ENV"
 
-      - name: Check what the proof published
+      - name: Check what the proof seeded
         run: |
-          echo "slug=$PROGRAMME_SLUG date=$PROGRAMME_DATE next=$PROGRAMME_IS_NEXT"
-          test -n "$PROGRAMME_SLUG" || { echo "::error::the proof did not report a slug"; exit 1; }
+          echo "programme date=$BROWSER_PROGRAMME_DATE · next=$BROWSER_PROGRAMME_IS_NEXT"
+          echo "events admin=$BROWSER_EVENTS_ADMIN_EMAIL · super admin=$BROWSER_SUPER_ADMIN_EMAIL"
+          test -n "$BROWSER_EVENTS_ADMIN_EMAIL" || { echo "::error::the proof did not seed browser accounts"; exit 1; }
+          test -n "$BROWSER_PROGRAMME_DATE" || { echo "::error::the proof did not report a programme date"; exit 1; }
 
       - name: Install the browser
         run: |
@@ -79,7 +89,12 @@ jobs:
 
       - name: Start the site against the proof database
         run: |
-          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof npm run dev > /tmp/dev.log 2>&1 &
+          # ALLOW_DEV_SESSION lets the browser proof sign in as each seeded role
+          # without storing a password anywhere. The route answers 404 unless
+          # NODE_ENV is exactly "development" and the flag is exactly "1", so it
+          # cannot exist on a preview or in production.
+          DB_DRIVER=pglite PGLITE_DATA_DIR=.pglite-proof ALLOW_DEV_SESSION=1 \
+            npm run dev > /tmp/dev.log 2>&1 &
           for attempt in $(seq 1 90); do
             if curl -sf -o /dev/null http://127.0.0.1:3000/; then
               echo "server is up after ${attempt}s"
@@ -91,11 +106,11 @@ jobs:
           tail -60 /tmp/dev.log
           exit 1
 
-      - name: Look at the pages in a browser
+      - name: Run the confirmation workflow in a browser
         env:
           BASE: http://127.0.0.1:3000
           SHOT_DIR: artifacts/programmes
-        run: node scripts/shoot-programmes.mjs
+        run: node scripts/shoot-confirmation-workflow.mjs
 
       - name: Keep the screenshots and the log
         if: always()

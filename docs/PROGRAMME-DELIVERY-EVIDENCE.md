@@ -141,3 +141,68 @@ steps against a throwaway database.
 3. Load `/events#calendar`: its day is marked.
 4. Unpublish it: it disappears from the homepage, the list, the calendar and the assistant briefing
    on the next revalidation (60 s on `/`, dynamic on `/events`).
+
+---
+
+# Programme confirmation — rendered evidence
+
+**Commit:** `2f2508d` on `arena/db6a8615-overcomersembassychurchinterna` (the second commit for pull
+request #23, on top of `f03172f`)
+**CI proof run:** `51335710703` — both jobs green:
+`Admin to public, against a real database` **23/23** checks, and
+`Administrator, Super Admin and public, in a browser` **41/41** checks.
+The screenshots and the two logs are the `programme-publishing-evidence` artifact of that run
+(download it from the run page; the workflow keeps it for 14 days).
+
+## What the browser run does, in order
+
+| # | The check |
+|---|---|
+| 1–7 | The Events Administrator signs in, opens `/admin/events`, sees the media editor, uploads a real banner and two real photographs through the chunked upload, pastes a video link, is offered **"Submit to the Super Admin for confirmation"** rather than publish, and submits |
+| 8–10 | The submission is not on `/events`, not in the homepage band, and not in `/sitemap.xml` |
+| 11–14 | A second submission is prepared and the Super Admin signs in: both appear in `/admin/approvals` with the banner and photographs shown as the public will see them, and the Super Admin rejects the second with a written reason |
+| 15–19 | The Super Admin approves the first: it is listed once, the detail page is live with its date, time, venue, banner and video link, the homepage spotlight is that programme, the calendar marks its day, the sitemap lists it, and the church's confirmed programmes are still there |
+| 20–26 | Direct requests, without the UI: the Super Admin's upload `200`, the Events Administrator's `200`, a pastor's `403` with the plain message, a pastor's delete `403`, a pastor's visit to `/admin/approvals` redirected, an anonymous upload `401` |
+| 27–33 | The Events Administrator edits the published programme's venue: the editor says the change will be reviewed, the programme comes down from `/events` while it waits, the Super Admin approves the change, and it returns once — same address, not a duplicate — with the new venue on the public page |
+| 34–41 | 390 px screenshots of the homepage, the programme page, the list, the calendar and the admin list, each with a sideways-scroll check; and no same-origin resource the pages asked for was missing, and no browser console error |
+
+## The screenshots that were kept
+
+`artifacts/programmes/` in the artifact:
+
+| File | What it shows |
+|---|---|
+| `editor-media-<id>.png` | the editor with the uploaded banner, two photographs, the video link and the media controls |
+| `editor-submitted-<id>.png` | the confirmation that the programme is submitted, and the state it is in |
+| `approvals-1440.png`, `approvals-390.png` | the Super Admin's queue: the pending programme, its details, its media, approve and reject — desktop and phone |
+| `events-1440-full.png`, `events-390-full.png` | the public list, with the approved programme listed once |
+| `events-calendar-1440.png`, `events-calendar-390.png` | the calendar with the approved day marked |
+| `home-1440.png`, `home-390.png` | the homepage band and spotlight |
+| `detail-1440-full.png`, `detail-390-full.png`, `detail-390-media.png` | the programme page with its banner, photographs and video link |
+| `detail-updated-1440-full.png` | the same page after the reviewed change, with the new venue |
+| `admin-events-390.png` | the administrator's programme list on a phone |
+
+## The refusals, quoted
+
+These are the messages a person gets, not a hidden button:
+
+```
+pastor, uploading (403)      You do not have permission to manage programme media.
+anonymous, uploading (401)   Sign in to manage programme media.
+events admin, publishing     Only the Super Admin can publish a programme. Submit it for confirmation instead.
+events admin, approving      You do not have permission to perform this action.
+```
+
+## Local checks behind the CI run
+
+```
+npx tsc --noEmit                                        clean
+npm test                                                437 pass / 0 fail
+scripts/prove-programme-publishing.ts --data-dir …       23/23 checks pass
+npm run build                                           succeeds
+```
+
+`curl` against the same dev server, as each role: the Events Administrator's `/admin/approvals`
+redirects to `/admin?denied=1`; the Super Admin's shows one pending card with "Approve & publish";
+single and chunked media uploads return `200` for the Events Administrator, `403` for a pastor and
+`401` with no session.
