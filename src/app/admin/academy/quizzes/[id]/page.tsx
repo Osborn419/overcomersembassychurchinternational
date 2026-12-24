@@ -4,12 +4,14 @@ import { q, queryOne } from "@/lib/db";
 import { readingRow, readRows } from "@/lib/db/normalise";
 import { QuizForm, QuestionForm, PublishToggle, DeleteQuestionForm } from "@/components/admin/academy-forms";
 import { Badge } from "@/components/ui";
+import { AcademyQuizGenerator } from "@/components/admin/academy-quiz-generator";
+import { AcademyQuestionEditor } from "@/components/admin/academy-question-editor";
 
 export const metadata = { title: "Edit quiz" };
 export const dynamic = "force-dynamic";
 
-function parseOptions(value: unknown): { id: string; label: string }[] {
-  if (Array.isArray(value)) return value as { id: string; label: string }[];
+function parseOptions(value: unknown): { id: string; label: string; explanation?: string }[] {
+  if (Array.isArray(value)) return value as { id: string; label: string; explanation?: string }[];
   if (typeof value === "string") {
     try {
       const parsed = JSON.parse(value);
@@ -63,6 +65,9 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
     ),
   ]);
 
+  const linkedTeachingTitle =
+    teachings.find((teaching) => teaching.id === quiz.teaching_id)?.title ?? null;
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -102,6 +107,12 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
         </section>
 
         <section className="space-y-4">
+          <AcademyQuizGenerator
+            quizId={quiz.id}
+            teachingTitle={linkedTeachingTitle}
+            published={quiz.is_published}
+            existingQuestionCount={questions.length}
+          />
           <div className="card p-5">
             <h2 className="text-[13px] font-semibold text-fg">Questions</h2>
             <ol className="mt-3 space-y-2">
@@ -140,6 +151,22 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
                     </ul>
                     {question.explanation && (
                       <p className="mt-1.5 text-[11px] italic text-muted">Explanation: {question.explanation}</p>
+                    )}
+                    {question.type === "single_choice" && options.length === 4 && (
+                      <AcademyQuestionEditor
+                        question={{
+                          id: question.id,
+                          prompt: question.prompt,
+                          options: options.map((option) => ({
+                            id: option.id,
+                            label: option.label,
+                            explanation: option.explanation ?? "",
+                          })),
+                          correctId: String(correct[0] ?? ""),
+                          explanation: question.explanation ?? "",
+                          points: question.points,
+                        }}
+                      />
                     )}
                   </li>
                 );

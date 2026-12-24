@@ -9,19 +9,43 @@ import { formatInTimezone, periodKey, periodLabel } from "@/lib/academy/periods"
 export const metadata: Metadata = { title: "Assessment Result", robots: { index: false } };
 export const dynamic = "force-dynamic";
 
-function parseOptions(value: unknown): { id: string; label: string }[] {
-  if (Array.isArray(value)) return value as { id: string; label: string }[];
-  if (typeof value === "string") {
+function parseOptions(value: unknown): { id: string; label: string; explanation?: string }[] {
+  let raw: unknown[] = [];
+  if (Array.isArray(value)) {
+    raw = value;
+  } else if (typeof value === "string") {
     try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [];
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed)) raw = parsed;
     } catch {
       return [];
     }
   }
-  return [];
+
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const option = item as Record<string, unknown>;
+    if (typeof option.id !== "string" || typeof option.label !== "string") return [];
+    return [{
+      id: option.id,
+      label: option.label,
+      ...(typeof option.explanation === "string" ? { explanation: option.explanation } : {}),
+    }];
+  });
 }
 
+function parseIdList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value !== "string") return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.filter((item): item is string => typeof item === "string");
+    if (typeof parsed === "string") return [parsed];
+  } catch {
+    return [value];
+  }
+  return [];
+}
 export default async function ResultPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const actor = await getActor();
@@ -61,6 +85,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
     question_id: string;
     prompt: string;
     options: unknown;
+    correct: unknown;
     explanation: string | null;
     selected: unknown;
     is_correct: boolean;
@@ -68,7 +93,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
     points: number;
     sort_order: number;
   }>(
-    `SELECT aa.question_id, qs.prompt, qs.options, qs.explanation, aa.selected,
+    `SELECT aa.question_id, qs.prompt, qs.options, qs.correct, qs.explanation, aa.selected,
             aa.is_correct, aa.points_awarded, qs.points, qs.sort_order
        FROM attempt_answers aa
        JOIN questions qs ON qs.id = aa.question_id
@@ -172,6 +197,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
               : typeof answer.selected === "string"
                 ? JSON.parse(answer.selected)
                 : [];
+            const correctIds = parseIdList(answer.correct);
             return (
               <li key={answer.question_id} className="card p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -187,15 +213,18 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                 <ul className="mt-3 space-y-1.5">
                   {options.map((option) => {
                     const chosen = selected.includes(option.id);
+                    const correctOption = correctIds.includes(option.id);
                     return (
                       <li
                         key={option.id}
                         className={`flex items-start gap-2 rounded-lg px-3 py-2 text-[13px] ${
-                          chosen
-                            ? answer.is_correct
+                          correctOption
+                            ? chosen
                               ? "bg-ok-bg text-ok-fg"
-                              : "bg-danger-bg text-danger-fg"
-                            : "text-muted"
+                              : "bg-ok-bg/50 text-ok-fg"
+                            : chosen
+                              ? "bg-danger-bg text-danger-fg"
+                              : "text-muted"
                         }`}
                       >
                         <span className="mt-0.5">
@@ -207,7 +236,18 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                             <span className="block h-3 w-3 rounded-full border border-current opacity-30" />
                           )}
                         </span>
-                        <span className={chosen ? "font-medium" : ""}>{option.label}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={chosen || correctOption ? "font-medium" : ""}>{option.label}</span>
+                            {correctOption && <span className="text-[10px] font-semibold uppercase tracking-wide">Correct answer</span>}
+                            {chosen && <span className="text-[10px] font-semibold uppercase tracking-wide">Your answer</span>}
+                          </div>
+                          {option.explanation && (
+                            <p className="mt-1 text-[12px] leading-relaxed opacity-90">
+                              {option.explanation}
+                            </p>
+                          )}
+                        </div>
                       </li>
                     );
                   })}
