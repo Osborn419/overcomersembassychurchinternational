@@ -138,8 +138,8 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     slug: "31st-night-service-2026-12-31",
     title: "31st Night Service",
     date: "2026-12-31",
-    note: "The church's watch-night service to close the year. Further details to be announced.",
-    timeNote: "Further details to be announced.",
+    note: "The church's watch-night service to close the year.",
+    timeNote: "7:20 PM – 12:00 AM (midnight at the start of 1 January 2027).",
     venue: SUNDAY_VENUE_FULL,
   },
 ];
