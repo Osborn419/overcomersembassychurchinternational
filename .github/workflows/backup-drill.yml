@@ -63,7 +63,11 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "drill exit code: $code"
           if ($code -ne 0) {
-              $tail = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Select-Object -Last 25) -join ' || '
+              $tail = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join ' || ')
+              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+              # The run log and artifacts are not reachable from every environment
+              # that needs to read this failure, so the evidence rides in the
+              # annotation itself.
               Write-Host ("::error title=drill::exit $code :: " + $tail)
               throw "The backup drill failed with exit $code"
           }

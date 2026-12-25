@@ -363,7 +363,8 @@ jobs:
           Write-Host ''
           Write-Host "Guard suite exit code: $code"
           if ($code -ne 0) {
-              $tail = @(Get-Content -LiteralPath $log | Select-Object -Last 20) -join ' || '
+              $tail = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join ' || ')
+              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
               Write-Host ("::error title=guards::exit $code :: " + $tail)
               throw "backup-production guard suite failed with exit $code"
           }
