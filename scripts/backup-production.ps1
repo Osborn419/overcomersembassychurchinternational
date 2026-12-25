@@ -858,6 +858,11 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
 END
 $$;
+
+-- A new database already has a public schema, and the dump carries its own
+-- CREATE SCHEMA public. Drop it here so the restore recreates it exactly as the
+-- source had it, instead of failing on an object that already exists.
+DROP SCHEMA IF EXISTS public CASCADE;
 '@
         Invoke-PsqlTarget -Target $restoreTarget -Query $prepare -NoRowCheck | Out-Null
 
