@@ -2,17 +2,25 @@ import { requireAdmin } from "@/lib/auth/guards";
 import { q } from "@/lib/db";
 import { readRows } from "@/lib/db/normalise";
 import { periodKey, periodLabel, recentPeriods, formatInTimezone } from "@/lib/academy/periods";
-import { Notice } from "@/components/ui";
+import { Notice, Stat } from "@/components/ui";
 import { PrintButton } from "@/components/portal/print-button";
+import { can } from "@/lib/rbac";
+import { monthlyAttendance } from "@/lib/ops/attendance";
+import { formatGhs, listGiving, summariseGiving } from "@/lib/ops/finance";
 
 export const metadata = { title: "Reports" };
 export const dynamic = "force-dynamic";
 
 export default async function ReportsAdminPage() {
-  await requireAdmin("reports.view");
+  const actor = await requireAdmin("reports.view");
   const period = periodKey(new Date());
 
-  const [monthly, growth, quizStats, prayerStats] = await Promise.all([
+  const canSeeAttendance = can(actor, "attendance.manage");
+  const canSeeGiving = can(actor, "finance.view");
+  const today = new Date().toISOString().slice(0, 10);
+  const monthStartDate = `${today.slice(0, 7)}-01`;
+
+  const [monthly, growth, quizStats, prayerStats, attendance, giving, visitors] = await Promise.all([
     q<{ period: string; members: number; attempts: number; average: number }>(
       `SELECT period, COUNT(DISTINCT profile_id)::int AS members,
               COUNT(*)::int AS attempts,
@@ -43,9 +51,15 @@ export default async function ReportsAdminPage() {
       `SELECT COUNT(*) FILTER (WHERE status = 'open')::int AS open, COUNT(*)::int AS total
          FROM prayer_requests`,
     ),
+    /* Each of these is loaded only for a role allowed to see it; the query is
+       skipped entirely rather than filtered in the template. */
+    canSeeAttendance ? monthlyAttendance(6) : Promise.resolve([]),
+    canSeeGiving ? listGiving(monthStartDate, today) : Promise.resolve([]),
+    visitorCounts(),
   ]);
 
   const prayer = prayerStats[0] ?? { open: 0, total: 0 };
+  const givingTotals = summariseGiving(giving);
   const maxMonthly = Math.max(1, ...monthly.map((row) => row.attempts));
 
   return (
@@ -155,10 +169,84 @@ export default async function ReportsAdminPage() {
         </section>
       </div>
 
+      <section className="card overflow-hidden">
+        <div className="border-b border-rule px-5 py-4">
+          <h2 className="text-[13px] font-semibold text-fg">Church operations</h2>
+          <p className="mt-0.5 text-[11.5px] text-muted">
+            Aggregated figures computed from the registers — no names leave this page.
+          </p>
+        </div>
+        <div className="grid gap-6 p-5 sm:grid-cols-2 lg:grid-cols-4">
+          {canSeeAttendance ? (
+            <>
+              <Stat
+                value={attendance[0]?.present ?? 0}
+                label="Present or late this month"
+                hint={attendance[0] ? `${attendance[0].sessions} registers` : "No registers yet"}
+              />
+              <Stat value={attendance[0]?.guests ?? 0} label="Guests this month" />
+            </>
+          ) : (
+            <p className="text-[12px] text-muted sm:col-span-2">
+              Attendance figures need the attendance permission.
+            </p>
+          )}
+          <Stat
+            value={visitors.awaitingContact}
+            label="Visitors awaiting contact"
+            hint={`${visitors.total} recorded in total`}
+          />
+          {canSeeGiving ? (
+            <Stat
+              value={formatGhs(givingTotals.total)}
+              label="Giving recorded this month"
+              hint={`${formatGhs(givingTotals.verified)} verified`}
+            />
+          ) : (
+            <p className="text-[12px] text-muted">Giving figures need the finance permission.</p>
+          )}
+        </div>
+        {canSeeAttendance && attendance.length > 0 && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Registers</th>
+                <th>Present or late</th>
+                <th>Guests</th>
+              </tr>
+            </thead>
+            <tbody>
+              {attendance.map((row) => (
+                <tr key={row.month}>
+                  <td className="text-[12px] text-ink/85">{row.month}</td>
+                  <td className="text-[12px] text-muted">{row.sessions}</td>
+                  <td className="text-[12px] text-muted">{row.present}</td>
+                  <td className="text-[12px] text-muted">{row.guests}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
       <Notice tone="info">
         Reports contain aggregated figures only. Individual results live under Results, and every access
         is logged.
       </Notice>
     </div>
   );
+}
+
+/**
+ * Visitor follow-up counts. A grouped count, deliberately: the report never
+ * selects a visitor's name, phone or email.
+ */
+async function visitorCounts(): Promise<{ total: number; awaitingContact: number }> {
+  const rows = await q<{ total: number; awaiting: number }>(
+    `SELECT COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE follow_up_status = 'new')::int AS awaiting
+       FROM visitor_records`,
+  );
+  return { total: rows[0]?.total ?? 0, awaitingContact: rows[0]?.awaiting ?? 0 };
 }

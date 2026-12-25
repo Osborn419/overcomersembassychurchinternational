@@ -18,26 +18,16 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { q } from "@/lib/db";
+import {
+  GIVING_CATEGORIES,
+  PAYMENT_METHODS,
+  type GivingCategory,
+  type PaymentMethod,
+} from "./catalogue";
 
-export const GIVING_CATEGORIES = [
-  { value: "tithe", label: "Tithe" },
-  { value: "offering", label: "Offering" },
-  { value: "seed", label: "Seed" },
-  { value: "building", label: "Building fund" },
-  { value: "welfare", label: "Welfare" },
-  { value: "missions", label: "Missions" },
-  { value: "other", label: "Other" },
-] as const;
+export { GIVING_CATEGORIES, PAYMENT_METHODS };
+export type { GivingCategory, PaymentMethod };
 
-export const PAYMENT_METHODS = [
-  { value: "momo", label: "Mobile Money (recorded by hand)" },
-  { value: "bank_transfer", label: "Bank transfer" },
-  { value: "cash", label: "Cash" },
-  { value: "provider", label: "Online provider" },
-] as const;
-
-export type GivingCategory = (typeof GIVING_CATEGORIES)[number]["value"];
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["value"];
 export type GivingStatus = "recorded" | "pending" | "verified" | "failed";
 
 export type GivingRecord = {

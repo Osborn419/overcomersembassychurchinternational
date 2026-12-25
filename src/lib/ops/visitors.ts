@@ -12,16 +12,10 @@
  * all of that.
  */
 import { q, queryOne } from "@/lib/db";
+import { FOLLOW_UP_STATUSES, type FollowUpStatus } from "./catalogue";
 
-export type FollowUpStatus = "new" | "contacted" | "visited_again" | "converted" | "closed";
-
-export const FOLLOW_UP_STATUSES: { value: FollowUpStatus; label: string }[] = [
-  { value: "new", label: "New — not contacted" },
-  { value: "contacted", label: "Contacted" },
-  { value: "visited_again", label: "Came again" },
-  { value: "converted", label: "Now a member" },
-  { value: "closed", label: "Closed" },
-];
+export { FOLLOW_UP_STATUSES };
+export type { FollowUpStatus };
 
 export type Visitor = {
   id: string;

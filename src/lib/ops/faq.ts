@@ -6,17 +6,11 @@
  * have been published, so a draft cannot leak an unfinished answer.
  */
 import { q } from "@/lib/db";
+import { FAQ_CATEGORIES } from "./catalogue";
+
+export { FAQ_CATEGORIES };
 
 export type FaqStatus = "draft" | "published";
-
-export const FAQ_CATEGORIES: { value: string; label: string }[] = [
-  { value: "general", label: "General" },
-  { value: "visiting", label: "Visiting" },
-  { value: "giving", label: "Giving" },
-  { value: "academy", label: "Academy" },
-  { value: "membership", label: "Membership" },
-  { value: "media", label: "Media and sermons" },
-];
 
 export type Faq = {
   id: string;

@@ -7,9 +7,9 @@ document is listed in §7 with the reason.
 
 | Field | Value |
 |---|---|
-| Baseline commit | `3709fa9` on `arena/db6a8615-overcomersembassychurchinterna` (PR #22), i.e. `main` `ad2c9ed` plus the delivery work on that branch |
-| Audit date | 2026-12-23 |
-| Application | Next.js 15 App Router, TypeScript, PostgreSQL/Supabase, 425 automated tests |
+| Baseline commit | `arena/db6a8615-overcomersembassychurchinterna`, merge of `origin/main` `0f398a9` and the assistant-flag release (`4701ec4`), plus the church-operations delivery in §10 |
+| Audit date | 2026-12-25 |
+| Application | Next.js 15 App Router, TypeScript, PostgreSQL/Supabase, **474 automated tests** (`npm test -- --test-concurrency=1`) |
 | Production | `c3660de` (last merge to `main`). **Not** re-deployed in this pass |
 | Production database | Supabase project serves 37 public tables; backup/RLS remediation tracked separately in §3.19 |
 | Evidence rule | A row is never marked complete because a plan, a task description or a PR says so. Each row cites code, a route, a test or a workflow run |
@@ -40,9 +40,9 @@ the live site until the next merge and deployment.
 | Member/account pages | 14 | `src/app/portal/**`, `src/app/account/**` |
 | Auth pages | 2 | `src/app/(auth)/**` |
 | API routes | 6 (assistant, media upload/chunk/complete, admin media, health) | `src/app/api/**` |
-| Automated tests | **425** across `src/**/*.test.ts` | `npm test` |
+| Automated tests | **474** across `src/**/*.test.ts` | `npm test -- --test-concurrency=1` |
 | CI workflows | 7 (production smoke, upload proof, PowerShell 5.1, Windows TS loader, UI layout, inbox screenshots, programme publishing proof) | `.github/workflows/**` |
-| Permissions / roles | 22 permissions, 8 administrator roles + member | `src/lib/rbac.ts` |
+| Permissions / roles | 29 permissions, 8 administrator roles + member | `src/lib/rbac.ts` |
 
 ---
 
@@ -298,3 +298,63 @@ on a provider key.
 4. **Giving:** provider selection and finance workflow.
 5. **Security:** backup evidence → migration `010` → RLS verification → production acceptance.
 6. **Mobile:** store packaging once developer accounts exist.
+
+---
+
+## 10. This delivery — church operations, live section, giving ledger (migration 012)
+
+**Scope:** the eleven areas of the whole-platform handoff, implemented as one integrated change on
+`arena/db6a8615-overcomersembassychurchinterna`. This section records what is now *in the tree and
+verified locally*; nothing here is deployed to production, and no production migration has been run.
+
+### 10.1 What was built
+
+| Area | Status | Where | Notes |
+|---|---|---|---|
+| Attendance registers (Sunday, Wednesday, programmes, other) | **Verified locally** | `/admin/attendance`, `/admin/attendance/[id]`, `/admin/attendance/[id]/print`, `src/lib/ops/attendance.ts`, `src/lib/actions/ops.ts` | Members check in from their account; guests are recorded by name and never become member rows. A repeat check-in updates the status instead of creating a second line (partial unique index). Corrections demand a reason and are audited with the previous value. Monthly summary computed from the registers. |
+| Visitor / first-time guest register | **Verified locally** | `/admin/visitors`, `src/lib/ops/visitors.ts` | Separate from members. Consent is explicit; a visitor without consent can only be closed. Conversion links the member account that already registered with the same email — the page never creates an account. Duplicate guard on name + date + phone. |
+| Live section | **Verified locally** | `/admin/live`, `/live`, `src/lib/ops/live.ts` | Admin sets schedule and provider link; state is *derived*, never decorative. After the scheduled end the page stops saying LIVE NOW on its own. Only https links on YouTube/Facebook/Vimeo are embedded; a stream cannot go live without a link. |
+| Public FAQ | **Verified locally** | `/admin/faq`, `/faq`, `src/lib/ops/faq.ts` | Written and published by an administrator only; drafts are invisible. JSON-LD is built from published rows only. |
+| Testimonies | **Verified locally** | `/admin/testimonies`, `/testimonies`, `src/lib/ops/testimonies.ts`, `src/lib/actions/testimony.ts` | Public submission with explicit consent, honeypot and rate limit. Publishing requires *both* consent and pastoral approval; private stays pastoral-only; the public query filters on both. Migration widens the legacy table rather than forking it. |
+| Giving ledger and reconciliation | **Verified locally** | `/admin/giving`, `/admin/giving/export`, `src/lib/ops/finance.ts` | Integer pesewas. Mobile Money entries require a transaction reference, are de-duplicated on it, and read `recorded` — never `verified` — until a finance officer verifies against the statement. Receipt numbers `OECI-YYYYMMDD-NNNN`. CSV export is `finance.manage` only and writes an audit entry. |
+| Provider adapters (MoMo + cards) | **Blocked (provider)** | `providerStatus()`, `verifyWebhookSignature()` in `src/lib/ops/finance.ts` | A signed-webhook verifier exists and is unit-tested with a locally generated secret (HMAC-SHA256, five-minute replay window, constant-time compare). **No merchant account, no keys, no live checkout.** The adapter reports `configured:false` and `liveCheckoutEnabled:false`; the public giving page keeps its "no online payment" copy. |
+| Reports | **Partial** | `/admin/reports` gains a "Church operations" block (attendance by month, visitors awaiting contact, giving recorded/verified this month), each figure permission-gated and computed from stored rows; the existing page prints | Attendance and visitor figures need `attendance.manage`, giving figures need `finance.view`. Date-range filters for the whole page and a CSV of every section remain outstanding (see 10.3). |
+| Permissions and roles | **Verified locally** | `src/lib/rbac.ts` | Seven new permissions — `attendance.manage`, `visitors.manage`, `live.manage`, `faq.manage`, `testimonies.review`, `finance.manage` — granted by role, not by page visibility. Every server action re-checks the permission server-side. |
+| Weekday label bug | **Fixed** | `src/lib/church.ts` (`dayName`), `/services`, `/events`, `/branches`, about panel, assistant knowledge | Stored days are 1-based; several call sites indexed a zero-based array, so the Sunday service rendered as "Monday". One helper is now the only conversion; `ops.test.ts` asserts Sunday→Sunday and Wednesday→Wednesday. |
+| Assistant enable flag | **Adopted from PR #27** | `src/lib/assistant/feature.ts`, `src/app/api/assistant/route.ts`, `(site)/layout.tsx` | The public assistant stays behind its own switch instead of riding on the presence of a provider key. Merged, not re-implemented. |
+| Contact inbox | **Already on this branch, byte-identical to PR #29** | `src/lib/messages/**`, `/admin/messages`, `/admin/messages/[id]` | Verified with `git diff HEAD FETCH_HEAD` — the release branch contains no inbox change this branch lacks. PR #29 is therefore superseded; it needs no merge and no second inbox exists. |
+
+### 10.2 Migration 012 — `012_church_operations`
+
+Additive and idempotent. New tables: `attendance_sessions`, `attendance_records`,
+`visitor_records`, `live_streams`, `faqs`, `giving_records`. It **widens the existing
+`testimonies` table** from migration 003 (`ADD COLUMN IF NOT EXISTS`, `title` relaxed to nullable,
+status backfilled by what each row already says) instead of creating a competing table, so no
+existing testimony is orphaned. RLS is enabled on every new table and the Supabase roles are revoked
+inside a `pg_roles` guard so the step also runs on PGlite.
+
+Verified by applying `ensureMigrated()` against a fresh PGlite database: **exit 0**. Production
+status: **not applied**. Gates unchanged — encrypted backup, restore rehearsal, owner approval,
+verification.
+
+### 10.3 Still open after this delivery
+
+| Item | Why it is open |
+|---|---|
+| Combined reports page: one date range across every area, and a CSV per section | The reports page now carries the operations figures and prints; the unified date-range filter and the per-section CSV are not built. |
+| Notifications centre (in-app, preferences, delivery queues) | Not started in this pass. The inbox already has a durable outbox with retries and visible failures; the member-facing centre does not exist. |
+| Media & Promotions Manager (campaigns, placement slots, approval) | Not started. Programme media upload already works. |
+| Member self-service for own attendance/profile | Portal profile editing exists; attendance self-view does not. |
+| PWA offline attendance queue | Not started. Public content caching exists; a check-in queue needs conflict handling before it can be offered. |
+| AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
+| Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
+| Online giving | No merchant account. Nothing in the platform can take a payment, and the UI says so. |
+| SMS | No Ghanaian gateway or credits. No adapter was invented. |
+| Production deployment | Owner approval required. Preview only. |
+
+### 10.4 Boundaries honoured
+
+No production migration, no production deploy, no merge to `main`, no new spending, no provider
+sign-up, no real payment or message sent, no production secret used in tests. The two genuine contact
+messages and every other production row were left untouched. No demo, smoke or fixture data was added
+to any production-facing view.

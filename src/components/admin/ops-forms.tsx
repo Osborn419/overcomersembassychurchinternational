@@ -26,11 +26,13 @@ import {
   verifyGiving,
   type OpsState,
 } from "@/lib/actions/ops";
-import { ATTENDANCE_KINDS, ATTENDANCE_STATUSES } from "@/lib/ops/attendance";
-import { FAQ_CATEGORIES } from "@/lib/ops/faq";
-import { GIVING_CATEGORIES, PAYMENT_METHODS } from "@/lib/ops/finance";
-import { FOLLOW_UP_STATUSES, type Visitor } from "@/lib/ops/visitors";
-import { LIVE_STATES, type Stream } from "@/lib/ops/live";
+import { ATTENDANCE_KINDS, ATTENDANCE_STATUSES } from "@/lib/ops/catalogue";
+import { FAQ_CATEGORIES } from "@/lib/ops/catalogue";
+import { GIVING_CATEGORIES, PAYMENT_METHODS } from "@/lib/ops/catalogue";
+import { FOLLOW_UP_STATUSES } from "@/lib/ops/catalogue";
+import type { Visitor } from "@/lib/ops/visitors";
+import { LIVE_STATES } from "@/lib/ops/catalogue";
+import type { Stream } from "@/lib/ops/live";
 
 function InlineForm({
   action,

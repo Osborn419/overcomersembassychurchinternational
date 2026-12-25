@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Badge, ButtonLink, EmptyState } from "@/components/ui";
-import { bannerFor, currentStream, isAllowedVideoUrl, upcomingStreams } from "@/lib/ops/live";
+import { bannerFor, currentStream, isAllowedVideoUrl, recentRecordings, upcomingStreams } from "@/lib/ops/live";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { CHURCH, WEEKLY_SERVICES, dayName } from "@/lib/church";
 
@@ -24,7 +24,11 @@ export const dynamic = "force-dynamic";
  */
 export default async function LivePage() {
   const now = new Date();
-  const [stream, upcoming] = await Promise.all([currentStream(now), upcomingStreams(4, now)]);
+  const [stream, upcoming, recordings] = await Promise.all([
+    currentStream(now),
+    upcomingStreams(4, now),
+    recentRecordings(4, now),
+  ]);
   const banner = bannerFor(stream, now);
   const showEmbed = banner.state === "live" && stream?.embedUrl && isAllowedVideoUrl(stream.embedUrl);
 
@@ -134,6 +138,30 @@ export default async function LivePage() {
               Times are West Africa (GMT), and do not change with daylight saving.
             </p>
           </div>
+          {recordings.length > 0 && (
+            <div className="rounded-2xl border border-rule bg-surface p-5">
+              <h2 className="text-[13px] font-semibold text-fg">Recent services</h2>
+              <ul className="mt-3 space-y-2">
+                {recordings.map((entry) => (
+                  <li key={entry.id} className="text-[12px] leading-relaxed">
+                    <a
+                      href={entry.recordingUrl ?? entry.watchUrl ?? "#"}
+                      className="font-medium text-accent"
+                      rel="noreferrer"
+                    >
+                      {entry.title}
+                    </a>
+                    {entry.scheduledStart && (
+                      <span className="block text-[11px] text-muted">
+                        {formatInTimezone(entry.scheduledStart)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="rounded-2xl border border-rule bg-surface p-5">
             <h2 className="text-[13px] font-semibold text-fg">Missed it?</h2>
             <p className="mt-2 text-[12.5px] leading-relaxed text-muted">

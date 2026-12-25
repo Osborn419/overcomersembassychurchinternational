@@ -11,15 +11,10 @@
  * into a public page.
  */
 import { q, queryOne } from "@/lib/db";
+import { LIVE_STATES, type LiveState } from "./catalogue";
 
-export type LiveState = "upcoming" | "live" | "off_air" | "recorded";
-
-export const LIVE_STATES: { value: LiveState; label: string; blurb: string }[] = [
-  { value: "upcoming", label: "Upcoming", blurb: "Scheduled; the page shows the start time." },
-  { value: "live", label: "Live now", blurb: "Only while the scheduled window is open." },
-  { value: "off_air", label: "Off air", blurb: "Not streaming; the page says so plainly." },
-  { value: "recorded", label: "Recording available", blurb: "Watch after the service." },
-];
+export { LIVE_STATES };
+export type { LiveState };
 
 export type Stream = {
   id: string;
@@ -221,6 +216,23 @@ export async function currentStream(now: Date = new Date()): Promise<Stream | nu
     [now.toISOString()],
   );
   return row ? mapStream(row) : null;
+}
+
+/**
+ * Finished services whose recording is published. Offered on the Live page so a
+ * visitor who missed the stream has somewhere to go that is not a dead player.
+ */
+export async function recentRecordings(limit = 4, now: Date = new Date()): Promise<Stream[]> {
+  const rows = await q<Record<string, unknown>>(
+    `${SELECT}
+      WHERE is_published = true
+        AND recording_url IS NOT NULL
+        AND (scheduled_end IS NULL OR scheduled_end < $1::timestamptz)
+      ORDER BY COALESCE(scheduled_end, scheduled_start, created_at) DESC
+      LIMIT $2`,
+    [now.toISOString(), limit],
+  );
+  return rows.map(mapStream);
 }
 
 export async function upcomingStreams(limit = 5, now: Date = new Date()): Promise<Stream[]> {

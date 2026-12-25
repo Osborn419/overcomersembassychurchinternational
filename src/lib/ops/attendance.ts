@@ -11,21 +11,15 @@
  * (`src/lib/ops/visitors.ts`) is where follow-up lives.
  */
 import { q, queryOne } from "@/lib/db";
+import {
+  ATTENDANCE_KINDS,
+  ATTENDANCE_STATUSES,
+  type AttendanceKind,
+  type AttendanceStatus,
+} from "./catalogue";
 
-export type AttendanceKind = "service" | "programme" | "other";
-export type AttendanceStatus = "present" | "late" | "absent";
-
-export const ATTENDANCE_KINDS: { value: AttendanceKind; label: string }[] = [
-  { value: "service", label: "Weekly service" },
-  { value: "programme", label: "Programme" },
-  { value: "other", label: "Other gathering" },
-];
-
-export const ATTENDANCE_STATUSES: { value: AttendanceStatus; label: string }[] = [
-  { value: "present", label: "Present" },
-  { value: "late", label: "Late" },
-  { value: "absent", label: "Absent" },
-];
+export { ATTENDANCE_KINDS, ATTENDANCE_STATUSES };
+export type { AttendanceKind, AttendanceStatus };
 
 export type Session = {
   id: string;

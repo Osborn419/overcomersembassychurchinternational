@@ -903,11 +903,22 @@ problem this rule exists to prevent.
 
 1. Add a new named step to `MIGRATIONS`; **never edit an applied step**. The
    runner records applied steps by name, so a reused name is silently skipped.
-2. The series currently runs `002`…`011`. `012` is the next free number.
-   `010_message_delivery` is the Phase 1b contact-message step (see below) and
+2. The series currently runs `002`…`012`. `013` is the next free number.
+   `010_message_delivery` is the Phase 1b contact-message step (see below),
    `011_programme_confirmation` is the programme approval queue
-   (`docs/runbooks/migration-011-programme-confirmation.md`). Both are written and
-   **neither is applied to production**.
+   (`docs/runbooks/migration-011-programme-confirmation.md`) and
+   `012_church_operations` adds the attendance registers, the visitor register,
+   the Live section, the FAQ, the widened testimonies table and the giving ledger.
+   `011` **is** applied to production (it is in `schema_migrations`; never re-run
+   it). `010` and `012` are written and **neither is applied to production** —
+   both need the four gates below.
+
+   `012_church_operations` is safe to re-run in a test database: every statement is
+   `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS` or a guarded
+   `DO $$ … $$`. It widens the *existing* `testimonies` table from migration 003
+   rather than creating a second one, and it maps legacy rows by what they already
+   say — a published row whose author consented stays published, anything else is
+   held back as private. It does not invent consent for any existing row.
 3. Prefer additive SQL (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
 4. Take an encrypted backup before applying a migration in production.
 5. Verify on a disposable database first, then against a restore of production.

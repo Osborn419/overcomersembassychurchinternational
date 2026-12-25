@@ -54,11 +54,26 @@ async function openLikeSupabase(): Promise<PGlite> {
    */
   const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
   assert.notEqual(rlsIndex, -1, "the RLS migration (010_message_delivery) must exist");
+  /*
+   * A migration after the RLS step that creates a table inherits Supabase's
+   * default privileges, so it must close the table in the same step. This used to
+   * be a blanket ban; 012_church_operations legitimately adds the attendance,
+   * visitor, live, FAQ and giving tables, so the rule now checks the actual
+   * requirement instead of the shape of the step: every such migration must
+   * enable row level security and revoke the client roles itself. The next test
+   * then proves the result against a Supabase-shaped database.
+   */
   for (const migration of MIGRATIONS.slice(rlsIndex + 1)) {
-    assert.doesNotMatch(
+    if (!/CREATE\s+TABLE/i.test(migration.sql)) continue;
+    assert.match(
       migration.sql,
-      /CREATE\s+TABLE/i,
-      `${migration.name} runs after the RLS step, so it must not create a table`,
+      /ENABLE ROW LEVEL SECURITY/i,
+      `${migration.name} creates a table after the RLS step, so it must enable row level security`,
+    );
+    assert.match(
+      migration.sql,
+      /REVOKE\s+ALL\s+ON[\s\S]*FROM\s+[\s\S]*anon[\s\S]*authenticated/i,
+      `${migration.name} creates a table after the RLS step, so it must revoke the client roles`,
     );
   }
 
@@ -126,6 +141,45 @@ test("the migration removes the role grants Supabase would have created", async 
         new RegExp(`(^|,)\\s*${role}=`).test(aclText),
         false,
         `${row.table_name} must not carry a grant for ${role}`,
+      );
+    }
+  }
+});
+
+/**
+ * Every table created *after* the RLS step is still closed.
+ *
+ * This is the test that would catch a future migration adding a table and
+ * forgetting the revoke: the database here has Supabase's default privileges
+ * granting `anon` and `authenticated` everything on every new table.
+ */
+test("tables created after the RLS step are born closed, not exposed", async (t) => {
+  const pg = await openLikeSupabase();
+  t.after(() => pg.close());
+
+  const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
+  const created: string[] = [];
+  for (const migration of MIGRATIONS.slice(rlsIndex + 1)) {
+    for (const match of migration.sql.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z_]+)/gi)) {
+      created.push(match[1]);
+    }
+  }
+  assert.ok(created.length > 0, "this test is only meaningful if later steps add tables");
+
+  const rels = await pg.query<{ relname: string; relrowsecurity: boolean; acl: string | null }>(
+    `SELECT c.relname, c.relrowsecurity, array_to_string(c.relacl, ',') AS acl FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = ANY($1)`,
+    [created],
+  );
+  assert.equal(rels.rows.length, created.length, "every later table exists");
+  for (const row of rels.rows) {
+    assert.equal(row.relrowsecurity, true, `${row.relname} must have RLS enabled`);
+    for (const role of CLIENT_ROLES) {
+      assert.equal(
+        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        false,
+        `${row.relname} must not carry a grant for ${role}`,
       );
     }
   }
