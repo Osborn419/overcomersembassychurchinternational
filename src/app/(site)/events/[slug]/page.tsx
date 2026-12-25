@@ -15,7 +15,8 @@ import {
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
 import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
-import { findProgramme, mergeProgrammes } from "@/lib/programmes";
+import { displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
+import { ProgrammeSummary } from "@/components/site/programme-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -113,7 +114,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="mt-8">
                 <AwaitingConfirmation
                   subject="Programme details"
-                  needs="The order of service and the names of any guest ministers have not been supplied. The date and the venue are confirmed and shown; the start time has not been supplied, so it is not displayed rather than guessed."
+                  needs="The order of service and the names of any guest ministers have not been supplied. The date, time and venue above are confirmed; further details will appear when the church supplies them."
                 />
               </div>
             </div>
@@ -198,8 +199,8 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
     <>
       <PageHero
         eyebrow="Programme"
-        title={entry.title}
-        intro={event.summary ?? undefined}
+title={displayProgrammeTitle(entry.title)}
+        intro={<ProgrammeSummary text={event.summary} title={entry.title} tone="hero" />}
         caption={entry.venue ?? programmeDateLong(entry.date)}
       />
       <section
@@ -213,18 +214,18 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {media.poster && (
               /* The stored asset is already sized and compressed; it is served
                  from an immutable URL, so no optimiser pass is needed. */
-              <figure className="overflow-hidden rounded-[18px] border border-rule bg-subtle">
+              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-5">
                 <img
                   src={media.poster.url}
-                  alt={`Poster for ${event.title}`}
-                  className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
+                  alt={`Poster for ${displayProgrammeTitle(event.title)}`}
+                  className="mx-auto max-h-[70vh] w-auto max-w-full rounded-[10px] object-contain shadow-2xl"
                 />
               </figure>
             )}
 
             {event.description && (
-              <div className="mt-8 whitespace-pre-line text-[15px] leading-relaxed text-fg-soft">
-                {event.description}
+              <div className="mt-8">
+                <ProgrammeSummary text={event.description} title={event.title} />
               </div>
             )}
 

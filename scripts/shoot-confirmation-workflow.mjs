@@ -37,6 +37,14 @@ const PASTOR = (process.env.BROWSER_PASTOR_EMAIL ?? "").trim();
 const DATE_ISO = (process.env.BROWSER_PROGRAMME_DATE ?? "").trim();
 const DATE_LONG = (process.env.BROWSER_PROGRAMME_DATE_LONG ?? "").trim();
 const TIME_NOTE = (process.env.BROWSER_TIME_NOTE ?? "16:00, Ghana time.").trim();
+const CONFIRMED_PROGRAMME_TITLES = JSON.parse(process.env.BROWSER_CONFIRMED_PROGRAMME_TITLES ?? "null");
+if (
+  !Array.isArray(CONFIRMED_PROGRAMME_TITLES) ||
+  !CONFIRMED_PROGRAMME_TITLES.every((title) => typeof title === "string" && title.trim().length > 0)
+) {
+  console.error("Missing or invalid BROWSER_CONFIRMED_PROGRAMME_TITLES JSON array.");
+  process.exit(2);
+}
 const DATE_INPUT = DATE_ISO ? `${DATE_ISO}T16:00` : "";
 
 const missing = [
@@ -476,10 +484,13 @@ try {
     ? pass("the sitemap advertises the approved programme")
     : fail("the sitemap does not advertise the approved programme");
 
-  const overlayStill = await page.evaluate(() => document.body.innerText.includes("Christmas Day Programme"));
-  overlayStill
-    ? pass("the church's existing confirmed programmes are still listed")
-    : fail("an existing confirmed programme disappeared from /events");
+  const eventsPageText = await bodyText(page);
+  const missingConfirmedProgrammes = CONFIRMED_PROGRAMME_TITLES.filter(
+    (title) => !eventsPageText.includes(title),
+  );
+  missingConfirmedProgrammes.length === 0
+    ? pass(`all ${CONFIRMED_PROGRAMME_TITLES.length} upcoming confirmed programmes remain listed`)
+    : fail(`confirmed programmes missing from /events: ${missingConfirmedProgrammes.join(", ")}`);
 
   /* ================================== 6. Direct requests cannot bypass permission */
   const pngBytes = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#123456" } })

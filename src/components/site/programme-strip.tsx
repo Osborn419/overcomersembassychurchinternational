@@ -1,165 +1,151 @@
 import Link from "next/link";
 import { getEvents, type EventRecord } from "@/lib/content";
-import { programmeDateLong, programmeDateParts } from "@/lib/confirmed-programmes";
-import { daysUntil, mergeProgrammes } from "@/lib/programmes";
+import { programmeDateLong } from "@/lib/confirmed-programmes";
+import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
+import { ProgrammeMedia } from "@/components/site/programme-media";
+import { displayProgrammeTitle, mergeProgrammes, type Programme } from "@/lib/programmes";
+import { ProgrammeSummary } from "@/components/site/programme-summary";
 
-/**
- * The programme band on the homepage.
- *
- * It reads the same merged list as /events and the AI assistant, so a
- * programme the church publishes in the admin appears here on the next
- * revalidation, and one it unpublishes disappears from all of them together.
- *
- * The first card is the spotlight: the next programme, with a plain day count
- * ("Today", "Tomorrow", "in 12 days"). Everything around it is only what the
- * church supplied — no theme, no guest minister, no invented start time. When
- * there is nothing at all, the band disappears rather than showing a hollow
- * placeholder.
- */
 export async function ProgrammeStrip() {
   let events: EventRecord[] = [];
   try {
     events = await getEvents();
   } catch {
-    // A build or preview without a database still renders the confirmed overlay.
     events = [];
   }
 
   const list = mergeProgrammes({ events });
   if (list.length === 0) return null;
 
-  const next = list[0];
-  const rest = list.slice(1);
-  const parts = programmeDateParts(next.date);
-  const remaining = daysUntil(next);
-  const countdown =
-    remaining === null
-      ? null
-      : remaining === 0
-        ? "Today"
-        : remaining === 1
-          ? "Tomorrow"
-          : `In ${remaining} days`;
+  const eventBySlug = new Map<string, EventRecord>(
+    events.map((event): [string, EventRecord] => [event.slug, event]),
+  );
+  const mediaByEvent = await getEventMedia(events.map((event) => event.id)).catch(
+    () => new Map<string, EventMedia>(),
+  );
+  const mediaFor = (programme: Programme): EventMedia => {
+    const event = eventBySlug.get(programme.slug);
+    return event ? mediaByEvent.get(event.id) ?? EMPTY_EVENT_MEDIA : EMPTY_EVENT_MEDIA;
+  };
+
+  const featured = list[0];
+  const featuredMedia = mediaFor(featured);
+  const featuredHasMedia = Boolean(
+    featuredMedia.poster || featuredMedia.photos.length > 0 || featuredMedia.video,
+  );
+  const remaining = list.slice(1);
 
   return (
-    <section data-testid="home-programme-band" className="border-y border-rule bg-surface py-20 sm:py-24">
+    <section data-testid="home-programme-band" className="border-y border-rule bg-surface py-16 sm:py-20">
       <div className="container-page">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="max-w-2xl">
             <p className="eyebrow flex items-center gap-3 text-[color:var(--t-accent)]">
               <span className="h-px w-8 bg-[color:var(--t-accent)]/60" />
-              In the diary
+              Upcoming at the Embassy
             </p>
             <h2 className="mt-4 font-display text-[1.9rem] leading-[1.1] text-fg sm:text-[2.4rem]">
-              Dates the church has confirmed.
+              The next gathering.
             </h2>
             <p className="mt-3 text-[14.5px] leading-relaxed text-muted">
-              Kept honest: only programmes with a fixed date, and only the details that have
-              actually been given.
+              Explore the next confirmed programme and its details.
             </p>
           </div>
           <Link
             href="/events"
             className="shrink-0 text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4 transition-colors hover:decoration-[color:var(--t-accent)]"
           >
-            All programmes
+            View all programmes
           </Link>
         </div>
 
-        {/* ------------------------------------------------------ spotlight */}
-        <Link
-          href={next.href}
-          data-testid="next-programme"
-          className="group mt-10 grid gap-6 overflow-hidden rounded-[22px] border border-rule bg-canvas p-6 transition-colors hover:border-[color:var(--t-accent)]/50 sm:grid-cols-[auto_1fr_auto] sm:items-center sm:gap-8 sm:p-8"
+        <article
+          data-testid="home-featured-programme"
+          data-programme-slug={featured.slug}
+          className="mt-9 overflow-hidden rounded-[24px] border border-rule bg-canvas"
         >
-          <div className="flex items-baseline gap-3 sm:flex-col sm:items-start sm:gap-1">
-            <span className="font-display text-[3rem] leading-none text-fg sm:text-[3.4rem]">
-              {parts.day}
-            </span>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
-              {parts.month} · {parts.weekday}
-            </span>
-          </div>
-
-          <div className="min-w-0">
-            <p className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-muted">
-              Next programme
-            </p>
-            <h3 className="mt-2 font-display text-[1.5rem] leading-snug text-fg sm:text-[1.75rem]">
-              {next.title}
-            </h3>
-            <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">{next.note}</p>
-            <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
-              <span>{programmeDateLong(next.date)}</span>
-              <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]/60" />
-              <span>{next.timeNote}</span>
-              {next.venue && (
-                <>
-                  <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]/60" />
-                  <span>{next.venue}</span>
-                </>
+          <div className={`grid ${featuredHasMedia ? "lg:grid-cols-[1fr_1fr]" : "lg:grid-cols-[1.1fr_0.9fr]"}`}>
+            <div className="flex flex-col justify-center px-6 py-8 sm:px-9 sm:py-10">
+              <p className="eyebrow text-[color:var(--t-accent)]">Next at the Embassy</p>
+              <p className="mt-3 text-[12px] font-semibold uppercase tracking-[0.15em] text-muted">
+                {programmeDateLong(featured.date)}
+              </p>
+              <h3 className="mt-3 font-display text-2xl leading-tight text-fg sm:text-3xl">
+                {displayProgrammeTitle(featured.title)}
+              </h3>
+              <div className="mt-4">
+                <ProgrammeSummary text={featured.note} title={featured.title} />
+              </div>
+              <p className="mt-4 text-[12px] leading-relaxed text-muted">{featured.timeNote}</p>
+              {featured.venue && (
+                <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{featured.venue}</p>
               )}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-4 sm:flex-col sm:items-end sm:gap-3">
-            {countdown && (
-              <span className="rounded-full border border-[color:var(--t-accent)]/30 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
-                {countdown}
-              </span>
-            )}
-            <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[color:var(--t-accent)]">
-              Details
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                className="transition-transform group-hover:translate-x-0.5"
+              <Link
+                href={featured.href}
+                className="mt-7 inline-flex w-fit items-center gap-2 rounded-full bg-[color:var(--t-accent)] px-5 py-3 text-[12.5px] font-semibold text-[color:var(--t-accent-fg)] transition-opacity hover:opacity-90"
               >
-                <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-          </div>
-        </Link>
+                View programme details
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                  <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </Link>
+            </div>
 
-        {/* --------------------------------------------------- the rest */}
-        {rest.length > 0 && (
-          <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {rest.map((programme) => {
-              const card = programmeDateParts(programme.date);
+            {featuredHasMedia ? (
+              <div className="border-t border-rule bg-subtle p-5 sm:p-7 lg:border-l lg:border-t-0">
+                <ProgrammeMedia title={featured.title} media={featuredMedia} />
+              </div>
+            ) : (
+              <div className="flex min-h-[230px] flex-col items-center justify-center border-t border-rule bg-[radial-gradient(100%_120%_at_50%_0%,var(--t-band-soft)_0%,var(--t-band)_85%)] px-6 py-9 text-center text-band-fg lg:border-l lg:border-t-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[color:var(--t-band-accent)]">
+                  Featured upcoming programme
+                </p>
+                <p className="mt-4 max-w-sm font-display text-2xl leading-tight sm:text-3xl">
+                  {programmeDateLong(featured.date)}
+                </p>
+                <p className="mt-3 text-[12px] text-band-muted">
+                  Event artwork and media will appear here when attached to this programme.
+                </p>
+              </div>
+            )}
+          </div>
+        </article>
+
+        {remaining.length > 0 && (
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {remaining.map((programme) => {
+              const media = mediaFor(programme);
+              const hasMedia = Boolean(media.poster || media.photos.length > 0 || media.video);
               return (
-                <li key={programme.slug}>
+                <article
+                  key={programme.slug}
+                  data-testid="home-programme-card"
+                  data-programme-slug={programme.slug}
+                  className="overflow-hidden rounded-[18px] border border-rule bg-canvas p-5 sm:p-6"
+                >
+                  {hasMedia && (
+                    <div className="mb-5">
+                      <ProgrammeMedia title={programme.title} media={media} />
+                    </div>
+                  )}
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
+                    {programmeDateLong(programme.date)}
+                  </p>
+                  <h3 className="mt-2 font-display text-lg leading-snug text-fg">{displayProgrammeTitle(programme.title)}</h3>
+                  <div className="mt-2">
+                    <ProgrammeSummary text={programme.note} title={programme.title} tone="compact" />
+                  </div>
+                  <p className="mt-3 text-[11.5px] text-muted">{programme.timeNote}</p>
                   <Link
                     href={programme.href}
-                    className="group flex h-full flex-col rounded-[18px] border border-rule bg-canvas p-6 transition-colors hover:border-[color:var(--t-accent)]/50"
+                    className="mt-5 inline-flex text-[12px] font-semibold text-[color:var(--t-accent)] hover:underline"
                   >
-                    <div className="flex items-baseline gap-3">
-                      <span className="font-display text-[2.2rem] leading-none text-fg">
-                        {card.day}
-                      </span>
-                      <span className="flex flex-col">
-                        <span className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[color:var(--t-accent)]">
-                          {card.month}
-                        </span>
-                        <span className="text-[10.5px] uppercase tracking-[0.14em] text-muted">
-                          {card.weekday}
-                        </span>
-                      </span>
-                    </div>
-                    <h3 className="mt-4 font-display text-[1.1rem] leading-snug text-fg">
-                      {programme.title}
-                    </h3>
-                    <p className="mt-2 text-[13px] leading-relaxed text-muted">{programme.note}</p>
-                    <span className="mt-auto pt-5 text-[11.5px] text-muted">{programme.timeNote}</span>
-                    <span className="sr-only">{programmeDateLong(programme.date)}</span>
+                    View details
                   </Link>
-                </li>
+                </article>
               );
             })}
-          </ul>
+          </div>
         )}
       </div>
     </section>

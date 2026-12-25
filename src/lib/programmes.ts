@@ -37,6 +37,15 @@ import { formatInTimezone } from "./academy/periods";
 
 /** Where a programme came from. Both are church-approved; they are labelled, not ranked. */
 export type ProgrammeSource = "published" | "confirmed";
+/** Present all-caps admin titles in a calmer editorial case without changing source data. */
+export function displayProgrammeTitle(title: string): string {
+  const value = title.trim();
+  if (!value || value !== value.toLocaleUpperCase("en")) return value;
+  return value.replace(/\S+/g, (word) => {
+    if (/^[A-Z]{2,4}$/.test(word)) return word;
+    return word.charAt(0) + word.slice(1).toLocaleLowerCase("en");
+  });
+}
 
 export type Programme = {
   slug: string;
