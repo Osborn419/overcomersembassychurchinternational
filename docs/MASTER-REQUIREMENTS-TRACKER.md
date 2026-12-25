@@ -433,6 +433,31 @@ requirement is only marked done when the code, a route and a test exist.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
 
+## 12a. Offline attendance and the release gate (this branch)
+
+**Offline self check-in — built.** `src/lib/attendance/offline-queue.ts` queues a
+member's own check-in on the device (localStorage, with an in-memory fallback), sends it
+when the connection returns, and never drops one silently: a full queue refuses new
+items, a failed batch keeps its items with an attempt count, and an item that keeps
+failing is marked for attention rather than discarded. The key is one per member per
+gathering, and `attendance_records_member_once` on `(session_id, profile_id)` makes a
+replay a no-op, so a retry after a timeout that actually succeeded cannot double-record.
+`src/lib/actions/attendance-sync.ts` is the server side: own attendance only, sessions
+from the last 14 days only, `ON CONFLICT DO NOTHING`, and a per-item outcome of
+recorded / duplicate / rejected. 17 tests (12 for the queue, 5 against the real schema).
+
+**Release gate — built.** `npm run db:release-check` is read-only and answers GO or
+NO-GO for `010`/`012`/`013`/`014`: the ledger, the pending set, unknown ledger entries,
+the Supabase roles `014` revokes from, testimony rows that `012` would reject, a
+duplicate `testimonies_status`, and how many tables the client roles can still read.
+6 tests. The procedure is `docs/runbooks/migration-release-010-014.md`.
+
+**Production backup — built.** `scripts/backup-production.ps1` is one command: dump and
+encrypt in a single stream, checksum, encryption proof, restore into a disposable
+cluster, comparison, cleanup, signed report. Configurable destination, session-pooler
+default, verify-full TLS, hidden prompts. Proven in CI by a real end-to-end drill and
+by Windows PowerShell 5.1 failure-path tests.
+
 ---
 
 ## 13. Staging database and migration readiness

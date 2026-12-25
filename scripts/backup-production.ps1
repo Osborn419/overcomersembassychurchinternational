@@ -185,6 +185,21 @@ function Get-Prop {
     return $property.Value
 }
 
+function Write-ReportFile {
+    <#
+      Writes generated content as UTF-8 without a BOM, identically on Windows
+      PowerShell 5.1 and PowerShell 7. Set-Content cannot be used with the UTF8
+      encoding name: that writes a BOM on 5.1 and none on 7, so the same report
+      would differ by interpreter.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Text
+    )
+    $encoding = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Text, $encoding)
+}
+
 function Get-Sha256 {
     <# Get-FileHash exists in 5.1 but has no -LiteralPath there; this avoids the
        wildcard expansion entirely and behaves the same on PowerShell 7. #>
@@ -1205,16 +1220,14 @@ if ($null -ne $failureMessage) {
 
 try {
     $json = $result | ConvertTo-Json -Depth 6
-    if ($IsWindowsHost) { Set-Content -LiteralPath $jsonPath -Value $json -Encoding UTF8 }
-    else { Set-Content -LiteralPath $jsonPath -Value $json }
+    Write-ReportFile -Path $jsonPath -Text $json
 }
 catch {
     [void]$reportFailures.Add('the JSON report: ' + $_.Exception.Message)
 }
 try {
     $md = $reportLines -join [Environment]::NewLine
-    if ($IsWindowsHost) { Set-Content -LiteralPath $mdPath -Value $md -Encoding UTF8 }
-    else { Set-Content -LiteralPath $mdPath -Value $md }
+    Write-ReportFile -Path $mdPath -Text $md
 }
 catch {
     [void]$reportFailures.Add('the Markdown report: ' + $_.Exception.Message)
