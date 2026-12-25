@@ -49,6 +49,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'drill.log'
           $dest = Join-Path $env:RUNNER_TEMP 'backups'
           $work = Join-Path $env:RUNNER_TEMP 'oeci-drill'
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
@@ -58,10 +59,14 @@ jobs:
               -SevenZip /usr/bin/7z `
               -Destination $dest `
               -WorkRoot $work `
-              -RestorePort 55440
+              -RestorePort 55440 *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           Write-Host "drill exit code: $code"
-          if ($code -ne 0) { throw "The backup drill failed with exit $code" }
+          if ($code -ne 0) {
+              $tail = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Select-Object -Last 25) -join ' || '
+              Write-Host ("::error title=drill::exit $code :: " + $tail)
+              throw "The backup drill failed with exit $code"
+          }
 
           $reports = @(Get-ChildItem -LiteralPath $dest -Filter 'backup-report-*.json')
           if ($reports.Count -ne 1) { throw "Expected one JSON report, found $($reports.Count)" }
@@ -106,4 +111,5 @@ jobs:
           path: |
             ${{ runner.temp }}/backups/*.md
             ${{ runner.temp }}/backups/*.json
+            ${{ runner.temp }}/drill.log
           if-no-files-found: warn

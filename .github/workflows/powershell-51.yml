@@ -357,9 +357,22 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1
+          $log = Join-Path $env:RUNNER_TEMP 'guards.log'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           Write-Host ''
           Write-Host "Guard suite exit code: $code"
-          if ($code -ne 0) { throw "backup-production guard suite failed with exit $code" }
+          if ($code -ne 0) {
+              $tail = @(Get-Content -LiteralPath $log | Select-Object -Last 20) -join ' || '
+              Write-Host ("::error title=guards::exit $code :: " + $tail)
+              throw "backup-production guard suite failed with exit $code"
+          }
           exit 0
+
+      - name: Attach the guard suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-production-guards-log
+          path: ${{ runner.temp }}/guards.log
+          if-no-files-found: warn
