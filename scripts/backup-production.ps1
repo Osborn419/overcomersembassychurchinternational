@@ -1101,8 +1101,10 @@ finally {
         }
     }
     $result.cleanup = [pscustomobject]@{ ok = [bool]$cleanup.Ok; preserved = @($cleanup.Preserved) }
-    if ($cleanup.Ok) { Write-Pass 'temporary clusters stopped and removed' }
-    else { Write-Host '   FAIL a temporary cluster was kept; it is named above.' -ForegroundColor Red }
+    $cleanupDetail = 'nothing was started'
+    if (@($cleanup.Preserved).Count -gt 0) { $cleanupDetail = 'kept: ' + (@($cleanup.Preserved) -join ', ') }
+    elseif ($null -ne $pgCtlResolved -and @($clusters).Count -gt 0) { $cleanupDetail = 'every disposable cluster stopped and deleted' }
+    Add-Check -Name 'temporary clusters stopped and removed' -Ok ([bool]$cleanup.Ok) -Detail $cleanupDetail
 
     $arcPass = $null
     $sourceTarget = $null
