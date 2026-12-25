@@ -13,7 +13,7 @@
  * JavaScript and indexable by a search engine.
  */
 import Link from "next/link";
-import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
@@ -49,7 +49,7 @@ export function AboutEssentials() {
           <ul className="space-y-1">
             {WEEKLY_SERVICES.map((service) => (
               <li key={service.key}>
-                {DAY_NAMES[service.dayOfWeek - 1]} — {service.name}:{" "}
+                {dayName(service.dayOfWeek)} — {service.name}:{" "}
                 {formatServiceRange(service.start, service.end)} ({service.timezone})
               </li>
             ))}

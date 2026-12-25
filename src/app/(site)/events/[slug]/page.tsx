@@ -14,7 +14,7 @@ import {
   SUNDAY_VENUE_FULL,
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
-import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 import { displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 
@@ -160,7 +160,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   {WEEKLY_SERVICES.map((service) => (
                     <li key={service.key} className="flex justify-between gap-3">
                       <span className="text-muted">
-                        {DAY_NAMES[service.dayOfWeek - 1]} — {service.name}
+                        {dayName(service.dayOfWeek)} — {service.name}
                       </span>
                       <span className="whitespace-nowrap">
                         {formatServiceRange(service.start, service.end)}

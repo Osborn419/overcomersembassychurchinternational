@@ -14,6 +14,8 @@ import { siteUrl } from "@/lib/env";
  * Only genuinely public, indexable pages are listed:
  *
  *   • the fixed marketing pages below
+ *   • the Live page (a public page with no personal data)
+ *   • the published FAQ and published testimonies
  *   • published sermons (`is_published = true`)
  *   • published events (`is_published = true`)
  *   • academy teachings
@@ -57,6 +59,9 @@ const STATIC_ROUTES: ReadonlyArray<{
   { path: "/services", priority: 0.9, changeFrequency: "monthly" },
   { path: "/events", priority: 0.9, changeFrequency: "weekly" },
   { path: "/sermons", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/live", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/faq", priority: 0.6, changeFrequency: "monthly" },
+  { path: "/testimonies", priority: 0.5, changeFrequency: "monthly" },
   { path: "/academy", priority: 0.8, changeFrequency: "monthly" },
   { path: "/ministries", priority: 0.7, changeFrequency: "monthly" },
   { path: "/branches", priority: 0.7, changeFrequency: "monthly" },

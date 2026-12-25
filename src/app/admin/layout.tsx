@@ -50,6 +50,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     ...(can(actor, "events.manage")
       ? [{ href: "/admin/events", label: "Events", icon: "calendar" as const }]
       : []),
+    ...(can(actor, "attendance.manage")
+      ? [{ href: "/admin/attendance", label: "Attendance", icon: "users" as const }]
+      : []),
+    ...(can(actor, "visitors.manage")
+      ? [{ href: "/admin/visitors", label: "Visitors", icon: "user" as const }]
+      : []),
     ...(can(actor, "events.approve")
       ? [{ href: "/admin/approvals", label: "Confirm programmes", icon: "shield" as const }]
       : []),
@@ -71,6 +77,18 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       : []),
     ...(can(actor, "prayer.respond")
       ? [{ href: "/admin/prayer", label: "Prayer requests", icon: "heart" as const }]
+      : []),
+    ...(can(actor, "live.manage")
+      ? [{ href: "/admin/live", label: "Live section", icon: "activity" as const }]
+      : []),
+    ...(can(actor, "faq.manage")
+      ? [{ href: "/admin/faq", label: "Public FAQ", icon: "list" as const }]
+      : []),
+    ...(can(actor, "testimonies.review")
+      ? [{ href: "/admin/testimonies", label: "Testimonies", icon: "heart" as const }]
+      : []),
+    ...(can(actor, "finance.view")
+      ? [{ href: "/admin/giving", label: "Giving", icon: "chart" as const }]
       : []),
     ...(can(actor, "reports.view")
       ? [{ href: "/admin/reports", label: "Reports", icon: "list" as const }]

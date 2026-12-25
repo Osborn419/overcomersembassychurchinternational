@@ -3,7 +3,7 @@ import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { DAY_NAMES, PENDING_VERIFICATION, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { dayName, formatServiceRange, PENDING_VERIFICATION, WEEKLY_SERVICES } from "@/lib/church";
 
 export const metadata: Metadata = {
   title: "Services & Schedules",
@@ -41,7 +41,7 @@ export default async function ServicesPage() {
             {WEEKLY_SERVICES.map((service) => (
               <div key={service.key} className="rounded-xl border border-rule bg-subtle p-5">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                  {DAY_NAMES[service.dayOfWeek - 1]}
+                  {dayName(service.dayOfWeek)}
                 </p>
                 <h3 className="mt-1 font-display text-lg text-fg">{service.name}</h3>
                 <p className="mt-2 font-display text-2xl text-gold-deep">
@@ -83,7 +83,7 @@ export default async function ServicesPage() {
                       Day
                     </dt>
                     <dd className="mt-0.5 text-[13px] text-muted">
-                      {service.dayOfWeek != null ? DAY_NAMES[service.dayOfWeek] : "Not supplied"}
+                      {service.dayOfWeek != null ? dayName(service.dayOfWeek) : "Not supplied"}
                     </dd>
                   </div>
                   <div>
@@ -124,7 +124,7 @@ export default async function ServicesPage() {
                 </p>
                 <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
                 <p className="mt-3 font-display text-2xl text-gold-deep">
-                  {service.dayOfWeek != null ? `${DAY_NAMES[service.dayOfWeek]}, ` : ""}
+                  {service.dayOfWeek != null ? `${dayName(service.dayOfWeek)}, ` : ""}
                   {formatServiceRange(service.startTime, service.endTime)}
                 </p>
                 <p className="mt-1 text-[12px] text-muted">{branch.city ?? ""}{branch.city ? ", " : ""}{service.timezone}</p>

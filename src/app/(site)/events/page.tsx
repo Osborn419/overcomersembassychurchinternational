@@ -14,8 +14,7 @@ import { displayProgrammeTitle, mergeProgrammes } from "@/lib/programmes";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
-import { CHURCH } from "@/lib/church";
-import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
 export const metadata: Metadata = {
   title: "Events & Programmes",
@@ -184,7 +183,7 @@ export default async function EventsPage() {
           <dl className="mt-9 grid gap-4 sm:grid-cols-2">
             {[
               ...WEEKLY_SERVICES.map((service) => ({
-                day: DAY_NAMES[service.dayOfWeek - 1] ?? "",
+                day: dayName(service.dayOfWeek),
                 label: service.name,
                 time: formatServiceRange(service.start, service.end) ?? "",
               })),
