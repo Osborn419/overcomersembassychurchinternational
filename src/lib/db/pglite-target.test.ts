@@ -12,6 +12,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { basename, isAbsolute } from "node:path";
 import {
   assertEmbeddedSession,
   assertSafePgliteTarget,
@@ -59,7 +60,7 @@ function fakeLiveCluster(pid = 4242) {
 test("a plain directory is resolved to an absolute filesystem path", () => {
   const t = classifyTarget("./data/pglite");
   assert.equal(t.kind, "filesystem");
-  assert.ok(t.path.startsWith("/"), t.path);
+  assert.ok(isAbsolute(t.path), t.path);
 });
 
 test("memory and idb URIs are recognised as non-durable", () => {
@@ -110,7 +111,7 @@ test("an existing directory that is not a Postgres data directory is refused", (
       assertSafePgliteTarget("/tmp/not-a-cluster", {
         env: cleanEnv,
         probe: {
-          exists: (path) => path.endsWith("/tmp/not-a-cluster"), // exists, but no PG files
+          exists: (path) => basename(path) === "not-a-cluster", // exists, but no PG files
           isDirectory: () => true,
           pidLine: () => null,
         },

@@ -299,13 +299,28 @@ test("only migrateExplicitly may apply schema changes", async () => {
   assert.ok(migrateScript.includes("migrateExplicitly"), "db-migrate must use the explicit entry point");
 
   // No page or action may import the migration runner's DDL entry point.
-  const { execSync } = await import("node:child_process");
-  const offenders = execSync(
-    `grep -rln "migrateExplicitly" src/app src/lib/actions 2>/dev/null || true`,
-  )
-    .toString()
-    .trim();
-  assert.equal(offenders, "", `schema changes must not be reachable from a page: ${offenders}`);
+  const { join } = await import("node:path");
+  const roots = ["src/app", "src/lib/actions"];
+  const offenders: string[] = [];
+
+  async function scanSource(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await scanSource(file);
+      } else if (/\.(?:[cm]?[jt]sx?)$/.test(entry.name)) {
+        const source = await readFile(file, "utf8");
+        if (source.includes("migrateExplicitly")) offenders.push(file);
+      }
+    }
+  }
+
+  for (const root of roots) await scanSource(root);
+  assert.equal(
+    offenders.length,
+    0,
+    `schema changes must not be reachable from a page: ${offenders.join("\n")}`,
+  );
   assert.ok(scripts.includes("db-migrate.ts"));
 });
 

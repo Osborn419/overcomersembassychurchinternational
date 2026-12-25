@@ -682,6 +682,210 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
 `;
 
 /**
+ * Phase 1b — contact message delivery (MSG1–MSG10).
+ *
+ * Additive and idempotent, so it is safe on a live database and safe to re-run.
+ * Nothing is dropped, renamed or rewritten: the one genuine message already in
+ * `contact_messages` is given a reference and a default category and is left
+ * otherwise untouched.
+ */
+const MESSAGE_DELIVERY = `
+ALTER TABLE contact_messages
+  ADD COLUMN IF NOT EXISTS reference     text,
+  ADD COLUMN IF NOT EXISTS category      text,
+  ADD COLUMN IF NOT EXISTS assigned_to   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS first_read_at timestamptz,
+  ADD COLUMN IF NOT EXISTS responded_at  timestamptz,
+  ADD COLUMN IF NOT EXISTS archived_at   timestamptz,
+  ADD COLUMN IF NOT EXISTS updated_at    timestamptz NOT NULL DEFAULT now();
+
+-- Backfill only what is missing. Content, sender details and status are untouched.
+-- Twenty characters, matching REFERENCE_LENGTH in src/lib/messages/types.ts.
+--
+-- Entropy, stated precisely: the id is a UUIDv4 and the first 20 hex characters
+-- are its first 80 bits, but six of those bits are fixed by the format - the
+-- version nibble is always '4' (4 bits) and the top two bits of the variant
+-- nibble are always '10'. That leaves 74 random bits, not 80. New references
+-- written by the application come from crypto.getRandomValues() and do carry a
+-- full 80 random bits; only this migration backfill is 74. The backfill is kept
+-- as it is because it is deterministic, needs no extension, and 2^74 is far more
+-- than enough for the handful of pre-Phase-1b rows, whose collision space is
+-- still guarded by the unique index and the writer's retry.
+UPDATE contact_messages
+   SET reference = upper(left(replace(id::text, '-', ''), 20))
+ WHERE reference IS NULL;
+
+-- A legacy reference shorter than the current length is left exactly as it is.
+-- Rewriting it would break a reference a visitor may already be quoting.
+
+UPDATE contact_messages
+   SET category = 'general'
+ WHERE category IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS contact_messages_reference_key
+  ON contact_messages (reference) WHERE reference IS NOT NULL;
+CREATE INDEX IF NOT EXISTS contact_messages_status_idx
+  ON contact_messages (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_category_idx
+  ON contact_messages (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_unread_idx
+  ON contact_messages (created_at DESC) WHERE first_read_at IS NULL;
+
+-- Internal follow-up notes: never shown to the visitor, never emailed.
+CREATE TABLE IF NOT EXISTS contact_message_notes (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  author_id  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  body       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_notes_message_idx
+  ON contact_message_notes (message_id, created_at);
+
+-- Handling history: assignment, status, category and delivery events.
+CREATE TABLE IF NOT EXISTS contact_message_events (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  actor_id    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  action      text NOT NULL,
+  from_status text,
+  to_status   text,
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_events_message_idx
+  ON contact_message_events (message_id, created_at);
+
+-- Durable notification queue. A saved message never depends on this succeeding.
+CREATE TABLE IF NOT EXISTS message_outbox (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id          uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  channel             text NOT NULL DEFAULT 'email',
+  kind                text NOT NULL DEFAULT 'notification',
+  recipient           text NOT NULL,
+  dedupe_key          text NOT NULL UNIQUE,
+  state               text NOT NULL DEFAULT 'pending'
+                      CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'abandoned')),
+  attempts            integer NOT NULL DEFAULT 0,
+  max_attempts        integer NOT NULL DEFAULT 5,
+  next_attempt_at     timestamptz NOT NULL DEFAULT now(),
+  claimed_at          timestamptz,
+  sent_at             timestamptz,
+  provider_message_id text,
+  last_error          text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS message_outbox_due_idx
+  ON message_outbox (state, next_attempt_at);
+CREATE INDEX IF NOT EXISTS message_outbox_message_idx
+  ON message_outbox (message_id);
+
+-- Secondary-write failures, kept so a message that was saved can still be
+-- trusted even when its handling history, queue row or audit entry was not.
+--
+-- Privacy: detail holds the error's class and code only — never the message,
+-- the sender's name, email or phone. reference is a handle the visitor already
+-- holds, and is safe to show an administrator.
+CREATE TABLE IF NOT EXISTS contact_message_write_failures (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid REFERENCES contact_messages(id) ON DELETE CASCADE,
+  reference   text,
+  kind        text NOT NULL CHECK (kind IN ('timeline', 'queue', 'activity')),
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_open_idx
+  ON contact_message_write_failures (created_at DESC) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_message_idx
+  ON contact_message_write_failures (message_id, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- Security: contact messages and everything hanging off them are server-only.
+--
+-- The application connects with DATABASE_URL as the database role 'postgres'
+-- (scripts/verify-connection-identity.ts proves it) and owns these tables. RLS
+-- is therefore not enforced for the application, which is why no policy is
+-- needed for it to keep working.
+--
+-- Supabase grants 'anon' and 'authenticated' broad privileges on public tables
+-- by default. Without these statements an anon key could read private contact
+-- messages, internal notes, the outbox and the failure records through the Data
+-- API. Two independent barriers are installed:
+--
+--   1. RLS enabled with NO policy, so no row is visible to a non-owner even if
+--      a grant is later re-added by hand or by a default privilege.
+--   2. REVOKE of every privilege, so the grant itself is gone.
+--
+-- contact_messages is included because it holds the private messages. The other
+-- public tables are deliberately untouched here: they are covered by the
+-- table-by-table audit in docs/security/contact-message-rls.md.
+--
+-- service_role is deliberately left alone. It bypasses RLS by design, it is not
+-- used by this application, and revoking from it would break other automations.
+-- ---------------------------------------------------------------------------
+ALTER TABLE contact_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE message_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_write_failures ENABLE ROW LEVEL SECURITY;
+
+-- The REVOKE is guarded so this migration stays runnable on any PostgreSQL
+-- engine: 'anon' and 'authenticated' are Supabase roles and do not exist on a
+-- local PGlite database or a plain server. Nothing is created here.
+DO $$
+DECLARE
+  client_role  text;
+  target_table text;
+BEGIN
+  FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+      FOREACH target_table IN ARRAY ARRAY[
+        'contact_messages',
+        'contact_message_notes',
+        'contact_message_events',
+        'message_outbox',
+        'contact_message_write_failures'
+      ] LOOP
+        EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', target_table, client_role);
+      END LOOP;
+    END IF;
+  END LOOP;
+END
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Future tables: production's default privileges grant every table privilege
+-- to 'anon' and 'authenticated' for tables created by 'postgres'. Without this
+-- statement a table added in a later migration would be born exposed, exactly
+-- as these five would have been.
+--
+-- Guarded twice: the roles must exist (PGlite, CI and plain PostgreSQL have no
+-- Supabase roles) and the executing role must be able to speak for 'postgres'
+-- (superusers and postgres itself can; a member of the role can). When the
+-- guard does not hold the defaults are left alone, and the check must then be
+-- applied by hand - docs/security/contact-message-rls.md lists the exact
+-- statement and the creator-role exceptions.
+--
+-- Only the defaults of 'postgres' in 'public' are touched. Defaults belonging to
+-- 'supabase_admin' or any other creator role are deliberately left alone, and
+-- 'service_role' is not mentioned anywhere.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated';
+  END IF;
+END
+$$;
+`;
+
+/**
  * Programme confirmation — who may publish, and who must ask first.
  *
  * A programme created by anyone other than the Super Admin is a submission: it
@@ -698,8 +902,7 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
  *
  * The step is numbered 011 rather than 010 on purpose: 010 is the contact-message
  * block on the separate inbox branch, and reusing that number would collide the
- * day the two are applied to the same database. It creates no table, so the RLS
- * hardening that follows every table in this schema still covers everything.
+ * day the two are applied to the same database.
  */
 const PROGRAMME_CONFIRMATION = `
 ALTER TABLE events
@@ -732,5 +935,6 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
   { name: "008_event_media", sql: EVENT_MEDIA },
   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
+  { name: "010_message_delivery", sql: MESSAGE_DELIVERY },
   { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
 ];

@@ -76,7 +76,7 @@ export function classifyTarget(raw: string): ResolvedTarget {
  * Returns the offending segment so the error can name it.
  */
 export function productionSegment(path: string): string | null {
-  for (const segment of path.split(sep)) {
+  for (const segment of path.split(/[\\/]+/)) {
     if (PRODUCTION_SEGMENTS.test(segment)) return segment;
   }
   return null;
