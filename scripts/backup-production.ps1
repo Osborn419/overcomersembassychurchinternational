@@ -424,7 +424,12 @@ for ($i = 0; $i -lt 8; $i++) {
     $probeDir = $parent
 }
 if ($insideRepo) {
-    Stop-Run -Code 2 -Message ("The destination $Destination is inside a git repository. A backup must never be committed or synced with source code. Choose a directory outside it.")
+    # Stop here rather than through Stop-Run: the reason a run stops is normally
+    # written into the destination as evidence, and this destination is exactly
+    # the one that must not be written to.
+    Write-Host ''
+    Write-Host ("BACKUP REFUSED: the destination $Destination is inside a git repository. A backup must never be committed or synced with source code. Choose a directory outside it.") -ForegroundColor Red
+    exit 2
 }
 
 $onSystemDrive = $false
@@ -487,13 +492,15 @@ if (-not $Drill.IsPresent) {
     }
 }
 
-$Psql = Resolve-Tool -Path (Join-Path $PgBin 'psql' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'psql'
-$PgDump = Resolve-Tool -Path (Join-Path $PgBin 'pg_dump' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_dump'
-$PgRestorePath = Resolve-Tool -Path (Join-Path $PgBin 'pg_restore' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_restore'
-$PgCtl = Resolve-Tool -Path (Join-Path $PgBin 'pg_ctl' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_ctl'
-$InitDb = Resolve-Tool -Path (Join-Path $PgBin 'initdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'initdb'
-$CreateDb = Resolve-Tool -Path (Join-Path $PgBin 'createdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'createdb'
-$SevenZip = Resolve-Tool -Path $SevenZip -What '7-Zip'
+$exeSuffix = ''
+if ($IsWindowsHost) { $exeSuffix = '.exe' }
+$Psql       = Resolve-Tool -Path (Join-Path $PgBin ('psql' + $exeSuffix)) -What 'psql'
+$PgDump     = Resolve-Tool -Path (Join-Path $PgBin ('pg_dump' + $exeSuffix)) -What 'pg_dump'
+$PgRestorePath = Resolve-Tool -Path (Join-Path $PgBin ('pg_restore' + $exeSuffix)) -What 'pg_restore'
+$PgCtl      = Resolve-Tool -Path (Join-Path $PgBin ('pg_ctl' + $exeSuffix)) -What 'pg_ctl'
+$InitDb     = Resolve-Tool -Path (Join-Path $PgBin ('initdb' + $exeSuffix)) -What 'initdb'
+$CreateDb   = Resolve-Tool -Path (Join-Path $PgBin ('createdb' + $exeSuffix)) -What 'createdb'
+$SevenZip   = Resolve-Tool -Path $SevenZip -What '7-Zip'
 
 Write-Step ('pg_dump:  ' + (& $PgDump --version))
 Write-Step ('7-Zip:    ' + ((& $SevenZip i | Select-Object -First 1) -join ' '))
@@ -1062,13 +1069,19 @@ catch {
 finally {
     # Cleanup runs whatever happened. It never deletes the archive.
     Write-Head '7. Cleaning up the disposable cluster'
-    $cleanup = [pscustomobject]@{ Ok = $false; Preserved = @() }
-    try {
-        $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -KeepWork:$KeepRestoreCluster.IsPresent
+    $cleanup = [pscustomobject]@{ Ok = $true; Preserved = @() }
+    $pgCtlResolved = Get-Variable -Name PgCtl -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $pgCtlResolved -or @($clusters).Count -eq 0) {
+        Write-Step 'no cluster was started, so there is nothing to clean up'
     }
-    catch {
-        Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)
-        $cleanup = [pscustomobject]@{ Ok = $false; Preserved = @($WorkRoot) }
+    else {
+        try {
+            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -KeepWork:$KeepRestoreCluster.IsPresent
+        }
+        catch {
+            Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)
+            $cleanup = [pscustomobject]@{ Ok = $false; Preserved = @($WorkRoot) }
+        }
     }
     $result.cleanup = [pscustomobject]@{ ok = [bool]$cleanup.Ok; preserved = @($cleanup.Preserved) }
     if ($cleanup.Ok) { Write-Pass 'temporary clusters stopped and removed' }
