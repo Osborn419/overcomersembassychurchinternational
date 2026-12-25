@@ -1,0 +1,1377 @@
+{
+  "startedAt": "2026-12-25T22:31:48.275Z",
+  "phases": {
+    "fresh": {
+      "applied": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "tableCount": 49,
+      "tables": [
+        "achievements",
+        "activity_log",
+        "announcements",
+        "attempt_answers",
+        "attempts",
+        "attendance_records",
+        "attendance_sessions",
+        "branches",
+        "contact_message_events",
+        "contact_message_notes",
+        "contact_message_write_failures",
+        "contact_messages",
+        "event_media",
+        "event_registrations",
+        "events",
+        "faqs",
+        "giving_channels",
+        "giving_records",
+        "live_streams",
+        "media_assets",
+        "media_links",
+        "media_upload_chunks",
+        "media_upload_sessions",
+        "message_outbox",
+        "ministries",
+        "monthly_scores",
+        "notifications",
+        "owner_recovery_codes",
+        "pages",
+        "pastor_biography_facts",
+        "pastor_biography_revisions",
+        "pastor_biography_sections",
+        "permissions_catalogue",
+        "prayer_requests",
+        "profiles",
+        "questions",
+        "quizzes",
+        "recognition_cycles",
+        "roles",
+        "sermon_series",
+        "sermons",
+        "service_times",
+        "sessions",
+        "settings",
+        "teaching_progress",
+        "teachings",
+        "testimonies",
+        "visit_requests",
+        "visitor_records"
+      ]
+    },
+    "upgrade": {
+      "before": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "011_programme_confirmation"
+      ],
+      "after": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "tablesBefore": 36,
+      "tablesBeforeList": [
+        "achievements",
+        "activity_log",
+        "announcements",
+        "attempt_answers",
+        "attempts",
+        "branches",
+        "contact_messages",
+        "event_media",
+        "event_registrations",
+        "events",
+        "giving_channels",
+        "media_assets",
+        "media_links",
+        "media_upload_chunks",
+        "media_upload_sessions",
+        "ministries",
+        "monthly_scores",
+        "notifications",
+        "owner_recovery_codes",
+        "pages",
+        "permissions_catalogue",
+        "prayer_requests",
+        "profiles",
+        "questions",
+        "quizzes",
+        "recognition_cycles",
+        "roles",
+        "sermon_series",
+        "sermons",
+        "service_times",
+        "sessions",
+        "settings",
+        "teaching_progress",
+        "teachings",
+        "testimonies",
+        "visit_requests"
+      ],
+      "tableCount": 49
+    },
+    "rerun": {
+      "freshReExecuted": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "upgradeReExecuted": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "ledgerAfter": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ]
+    },
+    "constraints": {
+      "total": 498,
+      "foreignKeys": 68,
+      "checks": 24,
+      "uniques": 13,
+      "unvalidated": 0
+    },
+    "seed": {
+      "profiles": 3,
+      "attendanceSessions": 2,
+      "attendanceRecords": 3,
+      "visitors": 2,
+      "giving": 3,
+      "biographySections": 2
+    },
+    "consistency": [
+      {
+        "label": "every attendance record belongs to a real session",
+        "badRows": 0
+      },
+      {
+        "label": "guest records carry a name and no profile",
+        "badRows": 0
+      },
+      {
+        "label": "member records point at a real profile",
+        "badRows": 0
+      },
+      {
+        "label": "attendance statuses are a closed set",
+        "badRows": 0
+      },
+      {
+        "label": "giving amounts are whole positive pesewas",
+        "badRows": 0
+      },
+      {
+        "label": "verified giving records name a verifier and a time",
+        "badRows": 0
+      },
+      {
+        "label": "unverified giving records claim no verification",
+        "badRows": 0
+      },
+      {
+        "label": "giving totals add up per category",
+        "badRows": 0
+      },
+      {
+        "label": "converted visitors link to a profile; others do not",
+        "badRows": 0
+      },
+      {
+        "label": "published biography sections are approved and dated",
+        "badRows": 0
+      },
+      {
+        "label": "no published biography section cites a blocked fact",
+        "badRows": 0
+      },
+      {
+        "label": "biography revisions mirror their section",
+        "badRows": 0
+      }
+    ],
+    "givingTotals": {
+      "totals": [
+        {
+          "category": "offering",
+          "entries": 1,
+          "pesewas": 5000
+        },
+        {
+          "category": "seed",
+          "entries": 1,
+          "pesewas": 100000
+        },
+        {
+          "category": "tithe",
+          "entries": 1,
+          "pesewas": 20000
+        }
+      ],
+      "givingTotal": 125000
+    },
+    "rls": {
+      "tables": 50,
+      "enabled": [
+        "achievements",
+        "activity_log",
+        "announcements",
+        "attempt_answers",
+        "attempts",
+        "attendance_records",
+        "attendance_sessions",
+        "branches",
+        "contact_message_events",
+        "contact_message_notes",
+        "contact_message_write_failures",
+        "contact_messages",
+        "event_media",
+        "event_registrations",
+        "events",
+        "faqs",
+        "giving_channels",
+        "giving_records",
+        "live_streams",
+        "media_assets",
+        "media_links",
+        "media_upload_chunks",
+        "media_upload_sessions",
+        "message_outbox",
+        "ministries",
+        "monthly_scores",
+        "notifications",
+        "owner_recovery_codes",
+        "pages",
+        "pastor_biography_facts",
+        "pastor_biography_revisions",
+        "pastor_biography_sections",
+        "permissions_catalogue",
+        "prayer_requests",
+        "profiles",
+        "questions",
+        "quizzes",
+        "recognition_cycles",
+        "roles",
+        "schema_migrations",
+        "sermon_series",
+        "sermons",
+        "service_times",
+        "sessions",
+        "settings",
+        "teaching_progress",
+        "teachings",
+        "testimonies",
+        "visit_requests",
+        "visitor_records"
+      ],
+      "forced": [],
+      "policies": []
+    },
+    "access": {
+      "matrix": [
+        {
+          "table": "achievements",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "activity_log",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "announcements",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "attempt_answers",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "attempts",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "attendance_records",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "attendance_sessions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "branches",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "contact_message_events",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "contact_message_notes",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "contact_message_write_failures",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "contact_messages",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "event_media",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "event_registrations",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "events",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "faqs",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "giving_channels",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "giving_records",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "live_streams",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "media_assets",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "media_links",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "media_upload_chunks",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "media_upload_sessions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "message_outbox",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "ministries",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "monthly_scores",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "notifications",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "owner_recovery_codes",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "pages",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "pastor_biography_facts",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "pastor_biography_revisions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "pastor_biography_sections",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "permissions_catalogue",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "prayer_requests",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "profiles",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "questions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "quizzes",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "recognition_cycles",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "roles",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "sermon_series",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "sermons",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "service_times",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "sessions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "settings",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "teaching_progress",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "teachings",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "testimonies",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "visit_requests",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "visitor_records",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        }
+      ],
+      "readableByClientRoles": []
+    },
+    "lockdownFinding": {
+      "database": "oec_before_014",
+      "appliedThrough": "013_pastor_biography",
+      "tables": 49,
+      "exposedTables": [
+        "achievements",
+        "activity_log",
+        "announcements",
+        "attempt_answers",
+        "attempts",
+        "branches",
+        "event_media",
+        "event_registrations",
+        "events",
+        "giving_channels",
+        "media_assets",
+        "media_links",
+        "media_upload_chunks",
+        "media_upload_sessions",
+        "ministries",
+        "monthly_scores",
+        "notifications",
+        "owner_recovery_codes",
+        "pages",
+        "permissions_catalogue",
+        "prayer_requests",
+        "profiles",
+        "questions",
+        "quizzes",
+        "recognition_cycles",
+        "roles",
+        "sermon_series",
+        "sermons",
+        "service_times",
+        "sessions",
+        "settings",
+        "teaching_progress",
+        "teachings",
+        "visit_requests"
+      ],
+      "exposedPairs": 68
+    },
+    "permissions": {
+      "permissionCount": 33,
+      "roleMatrix": [
+        {
+          "role": "super_admin",
+          "label": "Super Admin (Head Pastor)",
+          "permissions": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "announcements.manage",
+            "messages.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "reports.view",
+            "activity.view",
+            "settings.manage"
+          ],
+          "count": 33,
+          "missing": []
+        },
+        {
+          "role": "content_admin",
+          "label": "Content Administrator",
+          "permissions": [
+            "content.manage",
+            "content.publish",
+            "ministries.manage",
+            "announcements.manage",
+            "media.manage",
+            "messages.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage"
+          ],
+          "count": 9,
+          "missing": [
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "branches.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "reports.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "media_admin",
+          "label": "Media Administrator",
+          "permissions": [
+            "media.manage",
+            "content.manage",
+            "announcements.manage",
+            "events.manage",
+            "event.media.manage",
+            "live.manage"
+          ],
+          "count": 6,
+          "missing": [
+            "content.publish",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.approve",
+            "ministries.manage",
+            "branches.manage",
+            "messages.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "reports.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "quiz_admin",
+          "label": "Quiz Administrator",
+          "permissions": [
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "reports.view"
+          ],
+          "count": 5,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "announcements.manage",
+            "messages.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "events_admin",
+          "label": "Events Administrator",
+          "permissions": [
+            "events.manage",
+            "event.media.manage",
+            "announcements.manage",
+            "reports.view",
+            "messages.manage",
+            "attendance.manage"
+          ],
+          "count": 6,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.approve",
+            "ministries.manage",
+            "branches.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "visitors.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "membership_admin",
+          "label": "Membership Administrator",
+          "permissions": [
+            "members.view",
+            "members.manage",
+            "announcements.manage",
+            "reports.view",
+            "messages.manage",
+            "attendance.manage",
+            "visitors.manage"
+          ],
+          "count": 7,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "finance_admin",
+          "label": "Finance Administrator",
+          "permissions": [
+            "finance.view",
+            "finance.manage",
+            "reports.view"
+          ],
+          "count": 3,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "announcements.manage",
+            "messages.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "pastoral_team",
+          "label": "Pastoral Team",
+          "permissions": [
+            "prayer.respond",
+            "members.view",
+            "announcements.manage",
+            "testimonies.review",
+            "visitors.manage"
+          ],
+          "count": 5,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "messages.manage",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "attendance.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "finance.manage",
+            "finance.view",
+            "reports.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        },
+        {
+          "role": "member",
+          "label": "Member",
+          "permissions": [],
+          "count": 0,
+          "missing": [
+            "content.manage",
+            "content.publish",
+            "media.manage",
+            "teachings.manage",
+            "quizzes.manage",
+            "results.view",
+            "leaderboard.manage",
+            "leaderboard.approve",
+            "events.manage",
+            "events.approve",
+            "event.media.manage",
+            "ministries.manage",
+            "branches.manage",
+            "announcements.manage",
+            "messages.manage",
+            "members.view",
+            "members.manage",
+            "members.export",
+            "admins.view",
+            "admins.manage",
+            "prayer.respond",
+            "attendance.manage",
+            "visitors.manage",
+            "live.manage",
+            "faq.manage",
+            "biography.manage",
+            "biography.approve",
+            "testimonies.review",
+            "finance.manage",
+            "finance.view",
+            "reports.view",
+            "activity.view",
+            "settings.manage"
+          ]
+        }
+      ],
+      "superAdminCount": 33,
+      "contentAdminCount": 9,
+      "memberCount": 0,
+      "assertions": {
+        "super_admin holds every permission": true,
+        "super_admin may approve biography": true,
+        "super_admin may manage members": true,
+        "content_admin may draft biography": true,
+        "content_admin may NOT approve biography": true,
+        "content_admin may NOT view finance": true,
+        "member may NOT manage the church": true,
+        "a null actor may do nothing": true
+      }
+    },
+    "backup": {
+      "server": "postgres (PostgreSQL) 16.2",
+      "differences": [],
+      "restoredTables": 49,
+      "restoredLedger": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "010_message_delivery",
+        "011_programme_confirmation",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "rows": 18,
+      "archiveBytes": 143032
+    },
+    "production": {
+      "ledger": [
+        "002_core",
+        "003_engagement",
+        "004_addenda",
+        "005_content_integrity",
+        "006_prayer_privacy",
+        "007_owner_recovery",
+        "008_event_media",
+        "009_media_upload_sessions",
+        "011_programme_confirmation"
+      ],
+      "tables": [
+        "achievements",
+        "activity_log",
+        "announcements",
+        "attempt_answers",
+        "attempts",
+        "branches",
+        "contact_messages",
+        "event_media",
+        "event_registrations",
+        "events",
+        "giving_channels",
+        "media_assets",
+        "media_links",
+        "media_upload_chunks",
+        "media_upload_sessions",
+        "ministries",
+        "monthly_scores",
+        "notifications",
+        "owner_recovery_codes",
+        "pages",
+        "permissions_catalogue",
+        "prayer_requests",
+        "profiles",
+        "questions",
+        "quizzes",
+        "recognition_cycles",
+        "roles",
+        "sermon_series",
+        "sermons",
+        "service_times",
+        "sessions",
+        "settings",
+        "teaching_progress",
+        "teachings",
+        "testimonies",
+        "visit_requests"
+      ],
+      "pending": [
+        "010_message_delivery",
+        "012_church_operations",
+        "013_pastor_biography",
+        "014_client_role_lockdown"
+      ],
+      "readOnly": true,
+      "observedAt": "2026-12-03"
+    }
+  },
+  "failures": [],
+  "checks": [
+    {
+      "label": "disposable PostgreSQL starts on loopback",
+      "ok": true,
+      "detail": "postgres (PostgreSQL) 19.0"
+    },
+    {
+      "label": "fresh install applies every migration through the application runner",
+      "ok": true,
+      "detail": "13 of 13 migrations recorded"
+    },
+    {
+      "label": "fresh install creates the full schema",
+      "ok": true,
+      "detail": "49 application tables + schema_migrations = 50"
+    },
+    {
+      "label": "upgrade starts from the exact production state",
+      "ok": true,
+      "detail": "002_core, 003_engagement, 004_addenda, 005_content_integrity, 006_prayer_privacy, 007_owner_recovery, 008_event_media, 009_media_upload_sessions, 011_programme_confirmation"
+    },
+    {
+      "label": "the rehearsed production state is the production schema, table for table",
+      "ok": true,
+      "detail": "36 tables, production 36"
+    },
+    {
+      "label": "the runner applies exactly the pending migrations and nothing else",
+      "ok": true,
+      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown"
+    },
+    {
+      "label": "upgraded schema matches a fresh install table for table",
+      "ok": true,
+      "detail": "49 tables"
+    },
+    {
+      "label": "every migration re-executes cleanly against an existing schema",
+      "ok": true,
+      "detail": "13 on fresh, 13 on upgraded"
+    },
+    {
+      "label": "re-running leaves the ledger untouched",
+      "ok": true,
+      "detail": "13 rows"
+    },
+    {
+      "label": "every constraint is validated",
+      "ok": true,
+      "detail": "498 constraints"
+    },
+    {
+      "label": "foreign keys exist across the operational tables",
+      "ok": true,
+      "detail": "68 foreign keys"
+    },
+    {
+      "label": "constraint rejects an attendance record for a session that does not exist",
+      "ok": true,
+      "detail": "SQLSTATE 23503 (expected 23503)"
+    },
+    {
+      "label": "constraint rejects giving of zero pesewas",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects an unknown giving method",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects an unknown attendance status",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects two biography facts claiming the same code",
+      "ok": true,
+      "detail": "SQLSTATE 23505 (expected 23505)"
+    },
+    {
+      "label": "constraint rejects two profiles with the same email",
+      "ok": true,
+      "detail": "SQLSTATE 23505 (expected 23505)"
+    },
+    {
+      "label": "constraint rejects a profile with no email",
+      "ok": true,
+      "detail": "SQLSTATE 23502 (expected 23502)"
+    },
+    {
+      "label": "synthetic records seeded",
+      "ok": true,
+      "detail": "3 profiles, 3 attendance rows, 2 visitors, 3 giving rows, 2 biography sections"
+    },
+    {
+      "label": "every attendance record belongs to a real session",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "guest records carry a name and no profile",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "member records point at a real profile",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "attendance statuses are a closed set",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "giving amounts are whole positive pesewas",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "verified giving records name a verifier and a time",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "unverified giving records claim no verification",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "giving totals add up per category",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "converted visitors link to a profile; others do not",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "published biography sections are approved and dated",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "no published biography section cites a blocked fact",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "biography revisions mirror their section",
+      "ok": true,
+      "detail": "0 inconsistent row(s)"
+    },
+    {
+      "label": "giving totals sum to the seeded amount",
+      "ok": true,
+      "detail": "125000 pesewas across 3 categories"
+    },
+    {
+      "label": "row level security is enabled on every protected table",
+      "ok": true,
+      "detail": "50 tables"
+    },
+    {
+      "label": "no RLS-enabled table is left with an owner-only policy gap",
+      "ok": true,
+      "detail": "deny-by-default: RLS on, no policies, and the client grants revoked"
+    },
+    {
+      "label": "anon and authenticated cannot read any table through the Data API roles",
+      "ok": true,
+      "detail": "every table denied"
+    },
+    {
+      "label": "permissions: super_admin holds every permission",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: super_admin may approve biography",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: super_admin may manage members",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: content_admin may draft biography",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: content_admin may NOT approve biography",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: content_admin may NOT view finance",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: member may NOT manage the church",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "permissions: a null actor may do nothing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: migration history",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: table list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: row counts and row digests",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: row level security flags",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: policies",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: table grants",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: constraints",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "restore matches the source: sequence positions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "label": "the restored database is identical to the source",
+      "ok": true,
+      "detail": "18 rows, 49 tables, 13 migrations"
+    },
+    {
+      "label": "production is four migrations behind the code",
+      "ok": true,
+      "detail": "9 applied, 4 pending"
+    }
+  ],
+  "cluster": {
+    "version": "postgres (PostgreSQL) 19.0",
+    "binDir": "/home/user/overcomersembassychurchinternational/node_modules/@embedded-postgres/linux-x64/native/bin",
+    "port": 55440,
+    "dataDir": "/tmp/oeci-staging-GXfLFE/pgdata",
+    "loopbackOnly": true,
+    "tls": "self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)",
+    "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
+  },
+  "finishedAt": "2026-12-25T22:31:56.283Z",
+  "ok": true
+}

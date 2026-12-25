@@ -1227,6 +1227,50 @@ END
 $$;
 `;
 
+/**
+ * 014 — close the client roles across the whole schema.
+ *
+ * The staging rehearsal found that only the tables created by the migration that
+ * introduced them were closed to Supabase's `anon` and `authenticated` roles. Every
+ * table from 002–009 still carried the broad grants a fresh Supabase project hands
+ * out by default, so through the Data API those two roles could read `profiles`,
+ * `sessions`, `owner_recovery_codes`, `giving_records` and thirty others.
+ *
+ * This step is deliberately blunt and idempotent: revoke on everything, stop future
+ * tables inheriting the grants, and turn on row level security everywhere. The
+ * application connects as the table owner (production's `postgres` role) and is not
+ * subject to RLS, so nothing in the product changes — what changes is that the
+ * publishable-key path can no longer reach the church's data at all.
+ *
+ * Guarded exactly like the earlier revokes: on a plain PostgreSQL or PGlite instance
+ * those roles do not exist, and the block does nothing.
+ */
+const CLIENT_ROLE_LOCKDOWN = `
+DO $$
+DECLARE
+  target record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+    REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+  END IF;
+
+  FOR target IN
+    SELECT c.relname AS name
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind = 'r'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', target.name);
+  END LOOP;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1240,4 +1284,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
   { name: "012_church_operations", sql: OPERATIONS },
   { name: "013_pastor_biography", sql: PASTOR_BIOGRAPHY },
+  { name: "014_client_role_lockdown", sql: CLIENT_ROLE_LOCKDOWN },
 ];

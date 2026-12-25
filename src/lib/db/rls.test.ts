@@ -414,3 +414,52 @@ test("a table created after the migration is not born exposed", async (t) => {
   await pg.exec("DROP TABLE public.rls_default_control");
   await pg.exec("DROP TABLE public.rls_default_probe");
 });
+
+/*
+ * The whole-schema half of the fix (014).
+ *
+ * The staging rehearsal on a real PostgreSQL 19 server found thirty-four tables —
+ * `profiles`, `sessions`, `owner_recovery_codes`, `giving_records` among them — still
+ * granted to `anon` and `authenticated`. Only the tables whose own migration closed
+ * them were protected; everything from 002–009 kept Supabase's default grants. 014
+ * revokes across the schema, stops future tables inheriting the grants, and turns on
+ * row level security everywhere. This test holds that to account.
+ */
+test("after every migration no table is reachable by the client roles", async (t) => {
+  const pg = await openLikeSupabase();
+  t.after(() => pg.close());
+
+  const tables = await pg.query<{ name: string; acl: string | null; rls: boolean }>(
+    `SELECT c.relname AS name,
+            array_to_string(c.relacl, ',') AS acl,
+            c.relrowsecurity AS rls
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind = 'r'
+      ORDER BY c.relname`,
+  );
+
+  assert.ok(tables.rows.length >= 49, `expected the full schema, found ${tables.rows.length} tables`);
+
+  const exposed: string[] = [];
+  const unprotected: string[] = [];
+  for (const table of tables.rows) {
+    for (const role of CLIENT_ROLES) {
+      if (new RegExp(`(^|,)\\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
+    }
+    if (!table.rls) unprotected.push(table.name);
+  }
+
+  assert.deepEqual(exposed, [], `tables still granted to a client role: ${exposed.join(", ")}`);
+  assert.deepEqual(unprotected, [], `tables without row level security: ${unprotected.join(", ")}`);
+
+  /* And the roles are refused at the door, not merely filtered by a policy. */
+  for (const table of ["profiles", "sessions", "giving_records", "attendance_records"]) {
+    await assertDenied(pg, "anon", `SELECT count(*) FROM public.${table}`, `${table} read`);
+    await assertDenied(pg, "authenticated", `SELECT count(*) FROM public.${table}`, `${table} read`);
+  }
+
+  /* The owner — the role the application actually connects as — is unaffected. */
+  const owned = await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM public.profiles");
+  assert.equal(typeof owned.rows[0]?.n, "number", "the owner still reads every table");
+});

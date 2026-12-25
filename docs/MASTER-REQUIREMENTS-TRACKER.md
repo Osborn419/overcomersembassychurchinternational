@@ -432,3 +432,27 @@ requirement is only marked done when the code, a route and a test exist.
 7. **App store developer accounts** — store packages.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
+
+---
+
+## 13. Staging database and migration readiness
+
+**Status: rehearsed on a disposable cluster; nothing applied to production.**
+
+- Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (53/53 checks from a single run).
+- Inventory and order: `docs/reviews/staging/MIGRATION-INVENTORY.md`, pinned by
+  `src/lib/db/migration-inventory.test.ts` so it cannot go stale silently.
+- Production (read-only, same day): `002…009` + `011` applied, **36 tables**; `010`, `012`, `013`
+  and the new `014` pending. The rehearsal rebuilt that exact state — 36 tables, table for table —
+  and then applied the four pending migrations, ending at 49 application tables and 50 ledger rows.
+- Fresh install, upgrade, re-run, constraints, synthetic seeds, RLS, roles, permissions and a
+  `pg_dump`/`pg_restore` round trip all passed; the restore matched the source on rows, policies,
+  grants, constraints, RLS flags and migration history.
+- **Finding, now fixed by migration 014:** with the schema at 013, 34 tables — `profiles`,
+  `sessions`, `owner_recovery_codes`, `giving_records` among them — were still readable through
+  Supabase's `anon`/`authenticated` roles, because only the tables whose own migration closed them
+  were protected. `014_client_role_lockdown` revokes the whole schema from those roles, withdraws
+  the matching default privileges and enables row level security everywhere. The application
+  connects as the table owner and is unaffected.
+- Not done, deliberately: no production migration, no production backup claim, no new paid service.
+  The recommended sequence and rollback procedure are in §8 of the evidence pack.

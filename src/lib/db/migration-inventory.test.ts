@@ -1,0 +1,58 @@
+/**
+ * The migration inventory has to stay true.
+ *
+ * A rehearsal is only evidence if it describes the migrations that exist. These
+ * checks fail when a migration is added, removed or reordered without regenerating
+ * `docs/reviews/staging/MIGRATION-INVENTORY.md`, and they pin the two properties the
+ * staging run depends on: the names are the ledger's identity, and the last migration
+ * is the one that closes the Supabase client roles across the whole schema.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { MIGRATIONS } from "./schema";
+
+const ROOT = process.cwd();
+const INVENTORY = readFileSync(join(ROOT, "docs/reviews/staging/MIGRATION-INVENTORY.md"), "utf8");
+
+test("migration names are unique, numbered and in ascending order", () => {
+  const names = MIGRATIONS.map((migration) => migration.name);
+  assert.equal(new Set(names).size, names.length, "two migrations share a name — the ledger would collide");
+
+  for (const name of names) {
+    assert.match(name, /^\d{3}_[a-z0-9_]+$/, `${name} is not of the form 002_core`);
+  }
+
+  const numbers = names.map((name) => Number(name.slice(0, 3)));
+  const sorted = [...numbers].sort((a, b) => a - b);
+  assert.deepEqual(numbers, sorted, "the array must be in ascending numeric order");
+  assert.equal(numbers[0], 2, "the ledger starts at 002; 001 never existed");
+});
+
+test("the inventory document lists every migration, in the same order", () => {
+  const documented = [...INVENTORY.matchAll(/^\| \d+ \| `([a-z0-9_]+)`/gm)].map((match) => match[1]);
+  assert.deepEqual(
+    documented,
+    MIGRATIONS.map((migration) => migration.name),
+    "docs/reviews/staging/MIGRATION-INVENTORY.md is stale — regenerate it with npm run staging:report",
+  );
+});
+
+test("the last migration is the whole-schema lockdown", () => {
+  const last = MIGRATIONS.at(-1);
+  assert.equal(last?.name, "014_client_role_lockdown");
+  assert.match(last?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
+  assert.match(last?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
+  assert.match(last?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+});
+
+test("the RLS step runs before every migration that creates a table", () => {
+  const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
+  assert.notEqual(rlsIndex, -1);
+  for (const migration of MIGRATIONS.slice(rlsIndex + 1)) {
+    if (!/CREATE TABLE/i.test(migration.sql)) continue;
+    assert.match(migration.sql, /ENABLE ROW LEVEL SECURITY/i, `${migration.name} creates a table without RLS`);
+  }
+});
