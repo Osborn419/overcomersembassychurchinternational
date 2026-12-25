@@ -54,16 +54,18 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP 'oeci-drill'
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
 
-          & ./scripts/backup-production.ps1 -Drill `
+          $out = (& ./scripts/backup-production.ps1 -Drill `
               -PgBin /usr/lib/postgresql/16/bin `
               -SevenZip /usr/bin/7z `
               -Destination $dest `
               -WorkRoot $work `
-              -RestorePort 55440 *>&1 | Tee-Object -FilePath $log
+              -RestorePort 55440 *>&1 | Out-String)
           $code = $LASTEXITCODE
+          Set-Content -LiteralPath $log -Value $out -Encoding UTF8
+          Write-Host $out
           Write-Host "drill exit code: $code"
           if ($code -ne 0) {
-              $tail = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join ' || ')
+              $tail = ((Get-Content -LiteralPath $log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -replace '\s+', ' ')
               if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
               # The run log and artifacts are not reachable from every environment
               # that needs to read this failure, so the evidence rides in the

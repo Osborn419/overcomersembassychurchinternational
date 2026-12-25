@@ -391,6 +391,12 @@ function Add-Check {
     else { Write-Host ('   FAIL ' + $Name + ' - ' + $Detail) -ForegroundColor Red }
 }
 
+# Everything from here on is inside one try/catch/finally: a preflight refusal
+# must end with its own exit code and a written report, not with an unhandled
+# error and no evidence. The catch is where a stopped stage is recorded, and the
+# finally is where the disposable cluster is always cleaned up.
+try {
+
 $Psql = Resolve-Tool -Path (Join-Path $PgBin 'psql' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'psql'
 $PgDump = Resolve-Tool -Path (Join-Path $PgBin 'pg_dump' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_dump'
 $PgRestorePath = Resolve-Tool -Path (Join-Path $PgBin 'pg_restore' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_restore'
@@ -657,8 +663,7 @@ $clusters = @($clusters) + @($restoreCluster)
 $failureMessage = $null
 $comparison = $null
 
-try {
-    if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
+if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
         # ------------------------------------------------ dump and encrypt, one pipe
         Write-Head '2. Dumping and encrypting in a single pass'
         Write-Step 'pg_dump writes into 7-Zip through .NET streams; no plaintext dump file exists.'

@@ -358,13 +358,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $log = Join-Path $env:RUNNER_TEMP 'guards.log'
-          Set-Content -LiteralPath $log -Value 'starting'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Tee-Object -FilePath $log -Append
+          $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Out-String)
           $code = $LASTEXITCODE
+          Set-Content -LiteralPath $log -Value $out -Encoding UTF8
+          Write-Host $out
           Write-Host ''
           Write-Host "Guard suite exit code: $code"
           if ($code -ne 0) {
-              $tail = (@(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue) -join ' || ')
+              $tail = ((Get-Content -LiteralPath $log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -replace '\s+', ' ')
               if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
               Write-Host ("::error title=guards::exit $code :: " + $tail)
               throw "backup-production guard suite failed with exit $code"
