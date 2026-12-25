@@ -18,6 +18,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import puppeteer from "puppeteer";
+import { BAND_SELECTOR, SPOTLIGHT_SELECTOR } from "./programme-selectors.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 const SHOT_DIR = process.env.SHOT_DIR || "";
@@ -79,32 +80,42 @@ try {
     if (!metrics.overflow && metrics.brokenImages === 0) pass(`${path} fits 390 px with every image loaded`);
   }
 
-  /* ------------------------------------------------- programe experience */
+  /* ------------------------------------------------- programme experience */
   // The programme band and the calendar are the visible half of the publishing
   // pipeline: if the church publishes a programme and it does not fit a phone,
   // the visitor never sees it. Photographs of both are kept as artifacts.
+  //
+  // The spotlight is the featured card at the top of the band; its test id lives in
+  // `scripts/programme-selectors.mjs` so it cannot drift away from the component
+  // again (it did once, and this check failed on a page that was perfectly fine).
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  const band = await page.evaluate(() => {
-    const section = document.querySelector('[data-testid="home-programme-band"]');
-    if (!section) return null;
-    const spotlight = section.querySelector('[data-testid="next-programme"]');
-    const heading = section.querySelector("h2");
-    return {
-      spotlight: Boolean(spotlight),
-      text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
-      heading: (heading?.textContent || "").trim(),
-      overflow: section.scrollWidth > section.clientWidth + 1,
-      height: Math.round(section.getBoundingClientRect().height),
-    };
-  });
+  const band = await page.evaluate(
+    ({ bandSelector, spotlightSelector }) => {
+      const section = document.querySelector(bandSelector);
+      if (!section) return null;
+      const spotlight = section.querySelector(spotlightSelector);
+      const heading = section.querySelector("h2");
+      return {
+        spotlight: Boolean(spotlight),
+        text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+        slug: spotlight?.getAttribute("data-programme-slug") || "",
+        heading: (heading?.textContent || "").trim(),
+        overflow: section.scrollWidth > section.clientWidth + 1,
+        height: Math.round(section.getBoundingClientRect().height),
+      };
+    },
+    { bandSelector: BAND_SELECTOR, spotlightSelector: SPOTLIGHT_SELECTOR },
+  );
   if (!band) {
     fail("the homepage programme band is missing at 390 px");
   } else {
-    if (!band.spotlight) fail("the homepage band has no next-programme spotlight");
-    else if (!/Next programme/i.test(band.text)) fail(`the spotlight does not read as the next programme: "${band.text}"`);
+    if (!band.spotlight) fail("the homepage band has no featured next-programme spotlight");
+    else if (!/Next/i.test(band.text)) fail(`the spotlight does not read as the next programme: "${band.text}"`);
+    else if (!/\b(19|20)\d\d\b/.test(band.text)) fail(`the spotlight carries no date: "${band.text}"`);
+    else if (!band.slug) fail("the spotlight does not say which programme it is showing");
     else pass(`the homepage shows the next programme on a phone: "${band.text.slice(0, 90)}…"`);
     if (band.overflow) fail("the homepage programme band scrolls sideways at 390 px");
-    await shoot(page, "home-programme-band", '[data-testid="home-programme-band"]');
+    await shoot(page, "home-programme-band", BAND_SELECTOR);
   }
 
   await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });

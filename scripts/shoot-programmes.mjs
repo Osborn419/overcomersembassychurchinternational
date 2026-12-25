@@ -21,6 +21,7 @@
  */
 import { mkdir } from "node:fs/promises";
 import puppeteer from "puppeteer";
+import { SPOTLIGHT_SELECTOR } from "./programme-selectors.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 const SHOT_DIR = process.env.SHOT_DIR || "artifacts/programmes";
@@ -120,12 +121,12 @@ try {
   const bandVisible = (await page.$('[data-testid="home-programme-band"]')) !== null;
   bandVisible ? pass("homepage shows the programme band") : fail("homepage has no programme band");
 
-  const spots = await page.$$('[data-testid="next-programme"]');
+  const spots = await page.$$(SPOTLIGHT_SELECTOR);
   spots.length === 1
     ? pass("homepage has exactly one next-programme spotlight")
     : fail(`homepage has ${spots.length} next-programme spotlights, expected 1`);
 
-  const spotText = await textOf(page, '[data-testid="next-programme"]');
+  const spotText = await textOf(page, SPOTLIGHT_SELECTOR);
 
   if (IS_NEXT) {
     const ok =

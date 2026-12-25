@@ -20,6 +20,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import puppeteer from "puppeteer";
+import { SPOTLIGHT_SELECTOR } from "./programme-selectors.mjs";
 import sharp from "sharp";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
@@ -459,10 +460,10 @@ try {
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
 
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  const spotlight = await page.evaluate(() => {
-    const node = document.querySelector('[data-testid="next-programme"]');
+  const spotlight = await page.evaluate((selector) => {
+    const node = document.querySelector(selector);
     return node ? node.innerText.replace(/\s+/g, " ") : null;
-  });
+  }, SPOTLIGHT_SELECTOR);
   spotlight?.includes(TITLE)
     ? pass("the homepage spotlight is the approved programme, with its date, time and venue")
     : note(`the spotlight shows an earlier church programme: ${spotlight ?? "none"}`);

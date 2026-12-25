@@ -4,7 +4,8 @@ import { PageHero } from "@/components/site/page-hero";
 import { PastorVisual } from "@/components/brand/pastor-visual";
 import { Badge, ButtonLink } from "@/components/ui";
 import { groupForPage, stateLabel } from "@/lib/pastor/state";
-import { listPublishedSections } from "@/lib/pastor/store";
+import { loadPublicBiography } from "@/lib/pastor/public-page";
+import { previewContentMode } from "@/lib/preview-mode";
 import { CHURCH } from "@/lib/church";
 import { siteUrl } from "@/lib/env";
 import { formatInTimezone } from "@/lib/academy/periods";
@@ -18,9 +19,15 @@ export const dynamic = "force-dynamic";
  * the query filters on `state = 'published'`, so a mis-set row elsewhere cannot leak
  * draft wording about a living person. When nothing is published the page says so
  * plainly and points at the office, rather than showing a half-approved draft.
+ *
+ * A database-free Preview deployment never reaches that query: `previewContentMode()`
+ * answers first, the page renders the same honest panel with one sentence about the
+ * preview, and nothing from `DRAFT_SECTIONS` is ever served. On Production the read
+ * is uncaught, so a database failure stays a failure instead of becoming a quiet
+ * "no biography yet".
  */
 export async function generateMetadata(): Promise<Metadata> {
-  const published = await listPublishedSections().catch(() => []);
+  const { sections: published } = await loadPublicBiography({ preview: previewContentMode() });
   const hasContent = published.length > 0;
   const description = hasContent
     ? `The biography of ${CHURCH.headPastor.name}, ${CHURCH.headPastor.title} of ${CHURCH.name}.`
@@ -43,7 +50,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function PastorBiographyPage() {
-  const sections = await listPublishedSections();
+  const preview = previewContentMode();
+  const { sections } = await loadPublicBiography({ preview });
   const { chapters, statements } = groupForPage(sections);
   const approvedOn = sections
     .map((section) => section.approvedAt)
@@ -86,13 +94,20 @@ export default async function PastorBiographyPage() {
         <article className="space-y-10">
           {sections.length === 0 ? (
             <section className="rounded-2xl border border-dashed border-rule bg-surface p-7">
-              <Badge tone="pending">Awaiting approval</Badge>
+              <Badge tone="pending">{preview ? "Read-only preview" : "Awaiting approval"}</Badge>
               <h2 className="mt-3 font-display text-xl text-fg">The biography is in review</h2>
               <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
                 The church has prepared his biography from the details supplied to it. It will appear here
                 once {CHURCH.headPastor.title} has read and approved the exact wording — not before. A
                 biography of a living person is not something the church publishes on its own initiative.
               </p>
+              {preview && (
+                <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
+                  This is a read-only preview of the site with no database attached, so the approved
+                  wording cannot be read here even if it exists. Nothing unapproved is shown in its place.
+                  The published biography appears on the live site once he has approved it.
+                </p>
+              )}
               <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
                 If you would like to know more in the meantime, the church office will answer you directly.
               </p>
