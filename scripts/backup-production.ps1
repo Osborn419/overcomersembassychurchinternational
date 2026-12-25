@@ -525,7 +525,8 @@ if ($Drill.IsPresent) {
 
     $null = & $InitDb -D $sourceData -A trust -U postgres --encoding=UTF8 --locale=C
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'initdb failed for the drill source cluster.' }
-    $null = & $PgCtl -D $sourceData -l $sourceCluster.LogFile -o ('-p ' + $sourcePort + ' -c listen_addresses=127.0.0.1') -w start
+    $sourceOptions = '-p ' + $sourcePort + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $sourceData
+    $null = & $PgCtl -D $sourceData -l $sourceCluster.LogFile -o $sourceOptions -w start
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'pg_ctl could not start the drill source cluster.' }
     $sourceCluster.Started = $true
 
@@ -834,7 +835,8 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
         $null = & $InitDb -D $RestoreData -A trust -U postgres --encoding=UTF8 --locale=C
         if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message 'initdb failed for the disposable restore cluster.' }
 
-        $null = & $PgCtl -D $RestoreData -l $RestoreLog -o ('-p ' + $RestorePort + ' -c listen_addresses=127.0.0.1') -w start
+        $restoreOptions = '-p ' + $RestorePort + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $RestoreData
+        $null = & $PgCtl -D $RestoreData -l $RestoreLog -o $restoreOptions -w start
         if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message ('pg_ctl could not start the restore cluster on port ' + $RestorePort + '. Another server may be using it; pass -RestorePort.') }
         $restoreCluster.Started = $true
 
@@ -1065,6 +1067,16 @@ SELECT string_agg(format('SELECT %L::text AS t, coalesce(md5(string_agg(x::text,
 }
 catch {
     $failureMessage = $_.Exception.Message
+    # The server's own log is where the reason lives when pg_ctl says only
+    # "could not start server". Print it before cleanup removes the directory.
+    foreach ($candidate in @($RestoreLog, (Join-Path $WorkRoot 'source/postgres.log'), (Join-Path $WorkRoot 'source\postgres.log'))) {
+        if (Test-Path -LiteralPath $candidate) {
+            Write-Note ('server log: ' + $candidate)
+            foreach ($line in @(Get-Content -LiteralPath $candidate -Tail 15 -ErrorAction SilentlyContinue)) {
+                Write-Host ('       ' + $line)
+            }
+        }
+    }
 }
 finally {
     # Cleanup runs whatever happened. It never deletes the archive.
