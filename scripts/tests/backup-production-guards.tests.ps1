@@ -46,7 +46,10 @@ function Invoke-Guard {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $lines = & $powershell -NoProfile -ExecutionPolicy Bypass -File $script @Arguments 2>&1
+        # *>&1 captures Write-Host too: in Windows PowerShell 5.1 the information
+        # stream is not part of 2>&1, and a script whose every message goes
+        # through Write-Host would otherwise look silent.
+        $lines = @(& $powershell -NoProfile -ExecutionPolicy Bypass -File $script @Arguments *>&1)
         $code = $LASTEXITCODE
     }
     finally {
@@ -68,7 +71,12 @@ function Invoke-Guard {
         $ok = $false
     }
     if ($ok) { Write-Host "OK    $Name (exit $code)" }
-    else { [void]$failures.Add($Name) }
+    else {
+        [void]$failures.Add($Name)
+        Write-Host '--- the script said ---'
+        foreach ($line in @($lines)) { Write-Host ([string]$line) }
+        Write-Host '--- end ---'
+    }
 }
 
 # 1. A missing CA certificate: TLS is never relaxed, so nothing runs.
