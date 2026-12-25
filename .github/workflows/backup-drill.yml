@@ -74,31 +74,43 @@ jobs:
               throw "The backup drill failed with exit $code"
           }
 
-          $reports = @(Get-ChildItem -LiteralPath $dest -Filter 'backup-report-*.json')
-          if ($reports.Count -ne 1) { throw "Expected one JSON report, found $($reports.Count)" }
-          $report = Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json
+          try {
+            $reports = @(Get-ChildItem -LiteralPath $dest -Filter 'backup-report-*.json')
+            if ($reports.Count -ne 1) { throw "Expected one JSON report, found $($reports.Count)" }
+            $report = Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json
 
-          if (-not $report.ok) { throw 'The report does not say ok' }
-          if (-not $report.comparison.rowCountsMatch) { throw 'Row counts did not match' }
-          if (-not $report.comparison.digestsMatch) { throw 'Row digests did not match' }
-          if ($report.comparison.differences.Count -ne 0) { throw 'The comparison recorded differences' }
-          if (-not $report.cleanup.ok) { throw 'Cleanup did not complete' }
+            if (-not $report.ok) { throw 'The report does not say ok' }
+            if (-not $report.comparison.rowCountsMatch) { throw 'Row counts did not match' }
+            if (-not $report.comparison.digestsMatch) { throw 'Row digests did not match' }
+            if ($report.comparison.differences.Count -ne 0) { throw 'The comparison recorded differences' }
+            if (-not $report.cleanup.ok) { throw 'Cleanup did not complete' }
 
-          $archives = @(Get-ChildItem -LiteralPath $dest -Filter '*.7z')
-          if ($archives.Count -lt 1) { throw 'No archive was kept' }
-          if (-not (Test-Path -LiteralPath ($archives[0].FullName + '.sha256'))) { throw 'No checksum file beside the archive' }
+            $archives = @(Get-ChildItem -LiteralPath $dest -Filter '*.7z')
+            if ($archives.Count -lt 1) { throw 'No archive was kept' }
+            if (-not (Test-Path -LiteralPath ($archives[0].FullName + '.sha256'))) { throw 'No checksum file beside the archive' }
 
-          $names = ($report.checks | ForEach-Object { $_.name }) -join '; '
-          Write-Host "checks: $names"
-          foreach ($required in @(
-              'a wrong passphrase is rejected',
-              'the real passphrase opens the archive',
-              '7-Zip integrity test',
-              'archive restored into a disposable database',
-              'identical: per-table row counts',
-              'identical: per-table row content digests',
-              'temporary clusters stopped and removed')) {
-              if ($names -notlike ('*' + $required + '*')) { throw "The run did not report: $required" }
+            $names = ($report.checks | ForEach-Object { $_.name }) -join '; '
+            Write-Host "checks: $names"
+            foreach ($required in @(
+                'a wrong passphrase is rejected',
+                'the real passphrase opens the archive',
+                '7-Zip integrity test',
+                'archive restored into a disposable database',
+                'identical: per-table row counts',
+                'identical: per-table row content digests',
+                'temporary clusters stopped and removed')) {
+                if ($names -notlike ('*' + $required + '*')) { throw "The run did not report: $required" }
+            }
+          }
+          catch {
+              $reason = $_.Exception.Message
+              Write-Host ("::error title=drill-assert::" + $reason)
+              if ($null -ne $report) {
+                  $state = (@($report.checks) | ForEach-Object { ($_.ok.ToString() + ' ' + $_.name + ' ' + $_.detail) }) -join ' || '
+                  if ($state.Length -gt 5500) { $state = $state.Substring($state.Length - 5500) }
+                  Write-Host ("::error title=drill-checks::" + $state)
+              }
+              exit 1
           }
           Write-Host 'Drill passed: the production pipeline works end to end.'
 
