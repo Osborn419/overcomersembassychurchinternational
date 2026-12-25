@@ -22,6 +22,7 @@ import puppeteer from "puppeteer";
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 const SHOT_DIR = process.env.SHOT_DIR || "";
 const PAGES = ["/", "/about", "/events", "/giving", "/contact", "/services", "/help"];
+const PUBLIC_ASSISTANT_ENABLED = process.env.OECI_PUBLIC_ASSISTANT_ENABLED?.trim() === "1";
 const failures = [];
 
 const pass = (message) => {
@@ -148,6 +149,7 @@ try {
   }
 
   /* ------------------------------------------------------------- launcher */
+  if (PUBLIC_ASSISTANT_ENABLED) {
   const launcher = async () =>
     page.evaluate(() => {
       const paintedText = (element) => {
@@ -213,6 +215,19 @@ try {
     }
   }
 
+  } else {
+    const launcherPresent = await page.evaluate(() =>
+      [...document.querySelectorAll("button")].some((candidate) =>
+        /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+      ),
+    );
+    if (launcherPresent) {
+      fail("the public assistant launcher is present although it is disabled");
+    } else {
+      pass("the public assistant launcher is absent while the feature is disabled");
+    }
+  }
+
   /* --------------------------------------- nothing readable under the corner */
   // The original fault was a button lying across a line of text. Whatever else
   // moves, the foot of every page must end above the corner control.
@@ -220,6 +235,19 @@ try {
     await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
     await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
     await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!PUBLIC_ASSISTANT_ENABLED) {
+      const launcherPresent = await page.evaluate(() =>
+        [...document.querySelectorAll("button")].some((candidate) =>
+          /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+        ),
+      );
+      if (launcherPresent) {
+        fail(`${path} renders the assistant launcher while the assistant is disabled`);
+      } else {
+        pass(`${path} keeps the disabled assistant launcher absent at 390 px`);
+      }
+      continue;
+    }
     const covered = await page.evaluate(() => {
       const button = [...document.querySelectorAll("button")].find((candidate) =>
         /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
@@ -280,7 +308,13 @@ try {
   }
   await shoot(page, "1440-home");
   await shoot(page, "1440-footer", "footer");
-  if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
+  if (!PUBLIC_ASSISTANT_ENABLED) {
+    if (desktop.launcherWidth !== 0) {
+      fail("the desktop assistant launcher is present although it is disabled");
+    } else {
+      pass("the desktop assistant launcher remains hidden while disabled");
+    }
+  } else if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
     fail("the desktop launcher lost its label");
   } else {
     pass("the desktop launcher keeps its label");

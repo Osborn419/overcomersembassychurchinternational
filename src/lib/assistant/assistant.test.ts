@@ -25,6 +25,7 @@ import { SUNDAY_VENUE } from "../confirmed-programmes";
 import { ASSISTANT_LINKS, KNOWLEDGE_BASE, STARTER_QUESTIONS } from "./knowledge";
 import { guard, sanitiseAnswer, SYSTEM_PROMPT, HUMAN_SUPPORT } from "./policy";
 import { providerStatus, providerConfig } from "./provider";
+import { isPublicAssistantEnabled } from "./feature";
 
 const ROOT = process.cwd();
 
@@ -148,6 +149,22 @@ test("markdown the model adds anyway is flattened to plain text", () => {
   assert.doesNotMatch(result.answer, /\*\*|##/);
 });
 
+test("the public assistant requires its own explicit enable flag", () => {
+  const saved = process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+  try {
+    delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+    assert.equal(isPublicAssistantEnabled(), false);
+
+    process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "true";
+    assert.equal(isPublicAssistantEnabled(), false);
+
+    process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
+    assert.equal(isPublicAssistantEnabled(), true);
+  } finally {
+    if (saved === undefined) delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+    else process.env.OECI_PUBLIC_ASSISTANT_ENABLED = saved;
+  }
+});
 test("with no key the assistant reports itself unconfigured and names the variable", () => {
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
