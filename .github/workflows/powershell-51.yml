@@ -356,9 +356,10 @@ jobs:
       - name: Run the guard suite under Windows PowerShell 5.1
         shell: powershell
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Continue'
           $log = Join-Path $env:RUNNER_TEMP 'guards.log'
-          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Tee-Object -FilePath $log
+          Set-Content -LiteralPath $log -Value 'starting'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Tee-Object -FilePath $log -Append
           $code = $LASTEXITCODE
           Write-Host ''
           Write-Host "Guard suite exit code: $code"

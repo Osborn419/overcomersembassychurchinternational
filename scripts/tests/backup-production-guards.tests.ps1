@@ -40,8 +40,18 @@ function Invoke-Guard {
         [Parameter(Mandatory)][string]$ExpectedText
     )
     $script:casesRun = $script:casesRun + 1
-    $lines = & $powershell -NoProfile -ExecutionPolicy Bypass -File $script @Arguments 2>&1
-    $code = $LASTEXITCODE
+    # Native stderr becomes an ErrorRecord in Windows PowerShell 5.1; with
+    # ErrorActionPreference = Stop that would end the suite on the first line the
+    # guard script writes. The exit code is what these cases assert.
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & $powershell -NoProfile -ExecutionPolicy Bypass -File $script @Arguments 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousPreference
+    }
     $text = ($lines | Out-String)
 
     $ok = $true

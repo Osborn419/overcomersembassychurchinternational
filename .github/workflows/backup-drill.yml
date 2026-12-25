@@ -48,7 +48,7 @@ jobs:
       - name: Run the drill
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Continue'
           $log = Join-Path $env:RUNNER_TEMP 'drill.log'
           $dest = Join-Path $env:RUNNER_TEMP 'backups'
           $work = Join-Path $env:RUNNER_TEMP 'oeci-drill'

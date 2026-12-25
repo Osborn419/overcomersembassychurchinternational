@@ -266,8 +266,15 @@ function Invoke-PsqlTarget {
         }
         $env:PGCONNECT_TIMEOUT = '20'
 
-        $output = @(& $Psql -h $Target.Host -p $Target.Port -U $Target.User -d $Target.Database -X -q -A -t -v ON_ERROR_STOP=1 -c $Query 2>&1)
-        $code = $LASTEXITCODE
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $output = @(& $Psql -h $Target.Host -p $Target.Port -U $Target.User -d $Target.Database -X -q -A -t -v ON_ERROR_STOP=1 -c $Query 2>&1)
+            $code = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previousPreference
+        }
         if ($code -ne 0) {
             $first = @($output | Select-Object -First 3) -join ' '
             throw ('A query against ' + $Target.Label + ' failed (psql exit ' + $code + '): ' + $first)
@@ -483,15 +490,15 @@ if ($Drill.IsPresent) {
     $sourceCluster = [pscustomobject]@{ Name = 'source'; DataDir = $sourceData; Port = $sourcePort; LogFile = (Join-Path $sourceData 'postgres.log'); Started = $false }
     $clusters = @($sourceCluster)
 
-    & $InitDb -D $sourceData -A trust -U postgres --encoding=UTF8 --locale=C 2>&1 | Out-Null
+    $null = & $InitDb -D $sourceData -A trust -U postgres --encoding=UTF8 --locale=C
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'initdb failed for the drill source cluster.' }
-    & $PgCtl -D $sourceData -l $sourceCluster.LogFile -o ('-p ' + $sourcePort + ' -c listen_addresses=127.0.0.1') -w start 2>&1 | Out-Null
+    $null = & $PgCtl -D $sourceData -l $sourceCluster.LogFile -o ('-p ' + $sourcePort + ' -c listen_addresses=127.0.0.1') -w start
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'pg_ctl could not start the drill source cluster.' }
     $sourceCluster.Started = $true
 
     & $CreateDb -h 127.0.0.1 -p $sourcePort -U postgres drill_source
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'createdb failed for the drill source database.' }
-    & $Psql -h 127.0.0.1 -p $sourcePort -U postgres -d drill_source -X -q -v ON_ERROR_STOP=1 -f $fixture 2>&1 | Out-Null
+    $null = & $Psql -h 127.0.0.1 -p $sourcePort -U postgres -d drill_source -X -q -v ON_ERROR_STOP=1 -f $fixture
     if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'The drill fixture SQL failed.' }
 
     $sourceTarget = [pscustomobject]@{
@@ -803,10 +810,10 @@ try {
             $null = New-Item -ItemType Directory -Path $WorkRoot -Force
         }
 
-        & $InitDb -D $RestoreData -A trust -U postgres --encoding=UTF8 --locale=C 2>&1 | Out-Null
+        $null = & $InitDb -D $RestoreData -A trust -U postgres --encoding=UTF8 --locale=C
         if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message 'initdb failed for the disposable restore cluster.' }
 
-        & $PgCtl -D $RestoreData -l $RestoreLog -o ('-p ' + $RestorePort + ' -c listen_addresses=127.0.0.1') -w start 2>&1 | Out-Null
+        $null = & $PgCtl -D $RestoreData -l $RestoreLog -o ('-p ' + $RestorePort + ' -c listen_addresses=127.0.0.1') -w start
         if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message ('pg_ctl could not start the restore cluster on port ' + $RestorePort + '. Another server may be using it; pass -RestorePort.') }
         $restoreCluster.Started = $true
 
