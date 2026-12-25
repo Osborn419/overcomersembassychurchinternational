@@ -76,7 +76,12 @@ export function classifyTarget(raw: string): ResolvedTarget {
  * Returns the offending segment so the error can name it.
  */
 export function productionSegment(path: string): string | null {
-  for (const segment of path.split(sep)) {
+  // Split on BOTH separators, never on `sep` alone: `sep` is the backslash on
+  // Windows, so a path written with forward slashes — `C:/srv/prod/pgdata`,
+  // exactly what an operator pastes into an env file — used to arrive as one
+  // unsplit segment and slip past this guard. The check must see the same
+  // segments on every platform.
+  for (const segment of path.split(/[\\/]+/)) {
     if (PRODUCTION_SEGMENTS.test(segment)) return segment;
   }
   return null;

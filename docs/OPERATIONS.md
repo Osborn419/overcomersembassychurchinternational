@@ -903,8 +903,11 @@ problem this rule exists to prevent.
 
 1. Add a new named step to `MIGRATIONS`; **never edit an applied step**. The
    runner records applied steps by name, so a reused name is silently skipped.
-2. The series currently runs `002`…`010`. `011` is the next free number.
-   `010_message_delivery` is the Phase 1b contact-message step — see below.
+2. The series currently runs `002`…`011`. `012` is the next free number.
+   `010_message_delivery` is the Phase 1b contact-message step (see below) and
+   `011_programme_confirmation` is the programme approval queue
+   (`docs/runbooks/migration-011-programme-confirmation.md`). Both are written and
+   **neither is applied to production**.
 3. Prefer additive SQL (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
 4. Take an encrypted backup before applying a migration in production.
 5. Verify on a disposable database first, then against a restore of production.
@@ -925,6 +928,13 @@ problem this rule exists to prevent.
   takes the first 80 bits of a UUIDv4, of which 4 version bits and 2 variant bits are fixed. New
   references, written by the application from `crypto.getRandomValues()`, do carry the full 80.
   The unique index and the three-attempt retry are the operative guarantee either way.
+
+**010 is still NO-GO.** Order is necessary but not sufficient: the schema step may only run once
+the four gates in `docs/runbooks/migration-010-stage6a.md` have evidence — a full encrypted
+backup, a restore rehearsal against that backup, explicit owner authorisation, and a successful
+read-only migration verification. Until then the code must not be promoted to a deployment that
+receives traffic, because a preview wired to the production database fails closed on every
+database route and the contact form refuses every message instead of saving it.
 
 **Release order matters.** `ensureMigrated()` verifies in production that every migration is
 recorded, so the schema step must run **before** the new deployment receives traffic:
