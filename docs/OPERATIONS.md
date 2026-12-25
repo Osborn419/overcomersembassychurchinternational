@@ -339,6 +339,42 @@ Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPor
 Nothing in these scripts retries on another port, changes the SSL mode, or continues after a
 preflight failure.
 
+### The one command
+
+`scripts/backup-production.ps1` runs the whole chain — preflight, dump and encrypt in
+one stream, checksum, encryption proof, restore into a disposable cluster, comparison,
+cleanup and a written report. Use it instead of pasting the stages below; the stages
+remain as the explanation of what it does and why.
+
+```powershell
+# normal run, archive on this machine
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Destination 'C:\OECI\backups' -AllowSystemDrive
+
+# prove the tooling on this machine, no credentials and no network
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Drill
+```
+
+- The destination is configurable (`-Destination`, else `OECI_BACKUP_DIR`, else
+  `C:\OECI\backups`). A destination on the system drive needs `-AllowSystemDrive`,
+  and the report records `independent storage: no` until the archive is copied
+  elsewhere. One disk is not a backup.
+- The default connection is the session pooler (`aws-0-eu-west-1.pooler.supabase.com`,
+  user `postgres.<project-ref>`, port 5432). Port 6543 is refused. TLS is
+  `verify-full` against the Supabase CA and is never relaxed.
+- The database password and the archive passphrase are read with hidden prompts,
+  never echoed and never written. 7-Zip still requires the passphrase as an argument;
+  the report states that rather than pretending otherwise.
+- The archive is never deleted or overwritten, and a failed run leaves
+  `*.7z.INCOMPLETE` with no checksum, so it cannot be mistaken for a backup.
+- Reports: `backup-report-<stamp>.json` and `.md` beside the archive, with a blank
+  operator sign-off block.
+
+The command is exercised in CI on every change: `.github/workflows/backup-drill.yml`
+runs `-Drill` end to end against real PostgreSQL and 7-Zip, and
+`scripts/tests/backup-production-guards.tests.ps1` proves on Windows PowerShell 5.1
+that a missing certificate, a destination inside the repository, and a restore with no
+archive all stop in preflight with exit 2 and leave nothing behind.
+
 ### Stage 1 — dump and encrypt in a single pass
 
 Run this in **Windows PowerShell 5.1** on the owner's machine, in the same session as the
