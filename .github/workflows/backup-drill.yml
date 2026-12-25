@@ -1,0 +1,109 @@
+name: Backup drill
+
+# The production backup script (scripts/backup-production.ps1) is the one piece of
+# operational tooling whose failure would be discovered on the day the church
+# needs a backup. It is not exercised by the Node suite, and the environment that
+# authors it has no PowerShell and no PostgreSQL client tools.
+#
+# This workflow runs the script's own -Drill mode end to end on a real runner:
+# two disposable PostgreSQL clusters, the real pg_dump, the real 7-Zip, the real
+# encrypt -> checksum -> wrong-passphrase -> open -> restore -> compare path.
+# The drill never contacts Supabase and never needs a credential.
+
+on:
+  push:
+    paths:
+      - "scripts/backup-production.ps1"
+      - "scripts/backup-verify.ps1"
+      - "scripts/backup-cluster-cleanup.ps1"
+      - "scripts/sql/**"
+      - ".github/workflows/backup-drill.yml"
+  pull_request:
+    paths:
+      - "scripts/backup-production.ps1"
+      - "scripts/backup-verify.ps1"
+      - "scripts/backup-cluster-cleanup.ps1"
+      - "scripts/sql/**"
+      - ".github/workflows/backup-drill.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: Drill the backup script (pwsh, real PostgreSQL and 7-Zip)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL server binaries and 7-Zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 p7zip-full
+          /usr/lib/postgresql/16/bin/initdb --version
+          /usr/bin/7z i | head -3
+
+      - name: Run the drill
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'backups'
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-drill'
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+
+          & ./scripts/backup-production.ps1 -Drill `
+              -PgBin /usr/lib/postgresql/16/bin `
+              -SevenZip /usr/bin/7z `
+              -Destination $dest `
+              -WorkRoot $work `
+              -RestorePort 55440
+          $code = $LASTEXITCODE
+          Write-Host "drill exit code: $code"
+          if ($code -ne 0) { throw "The backup drill failed with exit $code" }
+
+          $reports = @(Get-ChildItem -LiteralPath $dest -Filter 'backup-report-*.json')
+          if ($reports.Count -ne 1) { throw "Expected one JSON report, found $($reports.Count)" }
+          $report = Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json
+
+          if (-not $report.ok) { throw 'The report does not say ok' }
+          if (-not $report.comparison.rowCountsMatch) { throw 'Row counts did not match' }
+          if (-not $report.comparison.digestsMatch) { throw 'Row digests did not match' }
+          if ($report.comparison.differences.Count -ne 0) { throw 'The comparison recorded differences' }
+          if (-not $report.cleanup.ok) { throw 'Cleanup did not complete' }
+
+          $archives = @(Get-ChildItem -LiteralPath $dest -Filter '*.7z')
+          if ($archives.Count -lt 1) { throw 'No archive was kept' }
+          if (-not (Test-Path -LiteralPath ($archives[0].FullName + '.sha256'))) { throw 'No checksum file beside the archive' }
+
+          $names = ($report.checks | ForEach-Object { $_.name }) -join '; '
+          Write-Host "checks: $names"
+          foreach ($required in @(
+              'a wrong passphrase is rejected',
+              'the real passphrase opens the archive',
+              '7-Zip integrity test',
+              'archive restored into a disposable database',
+              'identical: per-table row counts',
+              'identical: per-table row content digests',
+              'temporary clusters stopped and removed')) {
+              if ($names -notlike ('*' + $required + '*')) { throw "The run did not report: $required" }
+          }
+          Write-Host 'Drill passed: the production pipeline works end to end.'
+
+      - name: Show the report
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP"/backups/backup-report-*.md; do
+            [ -f "$f" ] && cat "$f"
+          done
+
+      - name: Attach the drill archive and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-drill-evidence
+          path: |
+            ${{ runner.temp }}/backups/*.md
+            ${{ runner.temp }}/backups/*.json
+          if-no-files-found: warn

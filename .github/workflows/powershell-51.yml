@@ -343,3 +343,23 @@ jobs:
           name: verify-suite-log
           path: ${{ runner.temp }}/verify-suite.log
           if-no-files-found: warn
+
+  # The production backup script's failure paths, on the same interpreter the
+  # operator has. Every case must stop in preflight with exit 2: no certificate,
+  # no password, no database, and above all no partial archive.
+  backup-production-guards:
+    name: backup-production.ps1 failure paths
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the guard suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1
+          $code = $LASTEXITCODE
+          Write-Host ''
+          Write-Host "Guard suite exit code: $code"
+          if ($code -ne 0) { throw "backup-production guard suite failed with exit $code" }
+          exit 0
