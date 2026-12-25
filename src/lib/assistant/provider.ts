@@ -153,7 +153,9 @@ function extractAnthropic(payload: unknown): string {
 export async function askModel(input: {
   system: string;
   messages: ChatMessage[];
+  maxTokens?: number;
 }): Promise<string> {
+  const maxTokens = Math.min(12000, Math.max(520, Math.floor(input.maxTokens ?? 520)));
   const config = providerConfig();
   if (!config) throw new AssistantError("unavailable", "No assistant provider is configured.");
 
@@ -167,7 +169,7 @@ export async function askModel(input: {
         model: config.model,
         messages: [{ role: "system", content: input.system }, ...history],
         temperature: 0.2,
-        max_tokens: 520,
+        max_tokens: maxTokens,
         top_p: 0.9,
         presence_penalty: 0,
         frequency_penalty: 0.2,
@@ -183,7 +185,7 @@ export async function askModel(input: {
       model: config.model,
       system: input.system,
       messages: history,
-      max_tokens: 520,
+      max_tokens: maxTokens,
       temperature: 0.2,
     },
   );

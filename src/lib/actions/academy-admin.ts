@@ -352,3 +352,117 @@ export async function toggleQuizPublished(
     return { ok: false, message: actionErrorMessage(error) };
   }
 }
+
+
+/** Update an AI-generated single-answer question and all its option explanations. */
+export async function updateQuestion(
+  _prev: ContentState | null,
+  formData: FormData,
+): Promise<ContentState> {
+  try {
+    const actor = await guard("quizzes.manage");
+    const id = String(formData.get("id") ?? "").trim();
+    const prompt = String(formData.get("prompt") ?? "").trim();
+    const overallExplanation = String(formData.get("explanation") ?? "").trim();
+    const correctId = String(formData.get("correct") ?? "").trim().toLowerCase();
+    const points = Number(formData.get("points") ?? 1);
+
+    if (!id) return { ok: false, message: "Question ID is missing." };
+
+    const existing = await queryOne<{
+      quiz_id: string;
+      type: string;
+      is_published: boolean;
+    }>(
+      `SELECT qs.quiz_id, qs.type, qz.is_published
+         FROM questions qs
+         JOIN quizzes qz ON qz.id = qs.quiz_id
+        WHERE qs.id = $1`,
+      [id],
+    );
+
+    if (!existing) return { ok: false, message: "Question not found." };
+    if (existing.is_published) {
+      return { ok: false, message: "Unpublish the quiz before editing its questions." };
+    }
+    if (existing.type !== "single_choice") {
+      return { ok: false, message: "This editor supports single-answer questions only." };
+    }
+    if (prompt.length < 12 || prompt.length > 600) {
+      return { ok: false, fieldErrors: { prompt: "Use between 12 and 600 characters." } };
+    }
+
+    const ids = ["a", "b", "c", "d"] as const;
+    const options = ids.map((optionId) => ({
+      id: optionId,
+      label: String(formData.get(`option_${optionId}_label`) ?? "").trim(),
+      explanation: String(formData.get(`option_${optionId}_explanation`) ?? "").trim(),
+    }));
+
+    for (const option of options) {
+      if (option.label.length < 2 || option.label.length > 240) {
+        return {
+          ok: false,
+          message: `Option ${option.id.toUpperCase()} must contain between 2 and 240 characters.`,
+        };
+      }
+      if (option.explanation.length < 12 || option.explanation.length > 700) {
+        return {
+          ok: false,
+          message: `The explanation for option ${option.id.toUpperCase()} must contain between 12 and 700 characters.`,
+        };
+      }
+    }
+
+    if (!ids.includes(correctId as (typeof ids)[number])) {
+      return { ok: false, fieldErrors: { correct: "Select one correct answer." } };
+    }
+    if (overallExplanation.length < 12 || overallExplanation.length > 700) {
+      return {
+        ok: false,
+        message: "The overall explanation must contain between 12 and 700 characters.",
+      };
+    }
+    if (!Number.isInteger(points) || points < 1 || points > 10) {
+      return { ok: false, fieldErrors: { points: "Points must be between 1 and 10." } };
+    }
+
+    const updated = await queryOne<{ id: string }>(
+      `UPDATE questions
+          SET prompt = $2, options = $3::jsonb, correct = $4::jsonb,
+              explanation = $5, points = $6
+        WHERE id = $1
+          AND EXISTS (
+            SELECT 1 FROM quizzes qz
+             WHERE qz.id = questions.quiz_id AND qz.is_published = false
+          )
+        RETURNING id`,
+      [
+        id,
+        prompt,
+        JSON.stringify(options),
+        JSON.stringify(correctId),
+        overallExplanation,
+        points,
+      ],
+    );
+
+    if (!updated) {
+      return { ok: false, message: "The quiz may have been published. Refresh and try again." };
+    }
+
+    await recordActivity(actor, {
+      action: "quiz.question_update",
+      entityType: "question",
+      entityId: id,
+      summary: "Updated a quiz question and its answer explanations",
+    });
+
+    revalidatePath(`/admin/academy/quizzes/${existing.quiz_id}`);
+    revalidatePath("/admin/academy");
+
+    return { ok: true, message: "Question and all four explanations updated." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}

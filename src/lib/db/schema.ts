@@ -902,7 +902,8 @@ $$;
  *
  * The step is numbered 011 rather than 010 on purpose: 010 is the contact-message
  * block on the separate inbox branch, and reusing that number would collide the
- * day the two are applied to the same database.
+ * day the two are applied to the same database. It creates no table, so the RLS
+ * hardening that follows every table in this schema still covers everything.
  */
 const PROGRAMME_CONFIRMATION = `
 ALTER TABLE events

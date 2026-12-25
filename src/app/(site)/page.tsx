@@ -130,6 +130,7 @@ export default async function HomePage() {
       </section>
 
       {announcements.length > 0 && <AnnouncementTicker announcements={announcements} />}
+      <ProgrammeStrip />
 
       {/* ------------------------------------------------------------- pillars */}
       <section className="bg-canvas py-20 sm:py-24">
@@ -386,7 +387,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <ProgrammeStrip />
 
       <VerseBand />
 

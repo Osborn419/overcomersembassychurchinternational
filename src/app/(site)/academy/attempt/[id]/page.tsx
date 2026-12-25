@@ -16,18 +16,25 @@ interface QuestionRow {
 }
 
 function parseOptions(value: unknown): { id: string; label: string }[] {
-  if (Array.isArray(value)) return value as { id: string; label: string }[];
-  if (typeof value === "string") {
+  let raw: unknown[] = [];
+  if (Array.isArray(value)) {
+    raw = value;
+  } else if (typeof value === "string") {
     try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [];
+      const parsed: unknown = JSON.parse(value);
+      if (Array.isArray(parsed)) raw = parsed;
     } catch {
       return [];
     }
   }
-  return [];
-}
 
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const option = item as Record<string, unknown>;
+    if (typeof option.id !== "string" || typeof option.label !== "string") return [];
+    return [{ id: option.id, label: option.label }];
+  });
+}
 export default async function AttemptPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const actor = await getActor();

@@ -52,9 +52,6 @@ test("every chapter starts inside the video and in order", () => {
 test("the captions file is WebVTT and the SRT is SRT", () => {
   const vtt = readFileSync(join(PUBLIC, "media/ocei-website-tutorial.vtt"), "utf8");
   const srt = readFileSync(join(PUBLIC, "media/ocei-website-tutorial.srt"), "utf8");
-  // WebVTT requires a line ending after the header. `\r?` because a Windows checkout
-  // may have converted the file to CRLF, where `^WEBVTT\n` never matches — a false
-  // failure about a caption file that is perfectly valid.
   assert.match(vtt, /^WEBVTT\r?\n/);
   assert.match(vtt, /00:\d{2}:\d{2}\.\d{3} --> /);
   assert.match(srt, /00:\d{2}:\d{2},\d{3} --> /);

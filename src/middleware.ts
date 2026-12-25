@@ -140,7 +140,7 @@ export function middleware(request: NextRequest) {
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",
-    "media-src 'self'",
+    "media-src 'self' https://afgjvlxvcxezjbodyumo.supabase.co",
     "frame-src 'self' https://www.openstreetmap.org https://www.google.com",
     "form-action 'self'",
     "base-uri 'self'",
