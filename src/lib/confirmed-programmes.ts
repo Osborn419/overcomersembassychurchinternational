@@ -17,9 +17,9 @@
  *   1. The brief forbids database writes in this pass. Writing them would also
  *      make them look like records the church had curated in the admin, when in
  *      fact they came through the brief.
- *   2. Nothing may be invented around them. The supplied dates carry no start
- *      time, end time, venue, guest minister or programme. Those fields stay
- *      empty and the UI says so, instead of being filled with guesses.
+ *   2. Nothing may be invented around them. Each entry records only details
+ *      the church has supplied; unconfirmed details stay empty and are
+ *      shown as not supplied rather than being filled with guesses.
  *
  * A date is only shown as "upcoming" while it is genuinely in the future; once
  * it passes it drops out of the upcoming list rather than ageing in place.
@@ -31,7 +31,7 @@
 export type ConfirmedProgramme = {
   slug: string;
   title: string;
-  /** Calendar date, ISO. Time of day was not supplied. */
+  /** Calendar date, ISO. Supplied time information is recorded in timeNote. */
   date: string;
   /** Short, factual description. No theme, speaker or schedule is implied. */
   note: string;

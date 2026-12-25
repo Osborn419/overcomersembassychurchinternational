@@ -114,7 +114,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
               <div className="mt-8">
                 <AwaitingConfirmation
                   subject="Programme details"
-                  needs="The order of service and the names of any guest ministers have not been supplied. The date and the venue are confirmed and shown; the start time has not been supplied, so it is not displayed rather than guessed."
+                  needs="The order of service and the names of any guest ministers have not been supplied. The date, time and venue above are confirmed; further details will appear when the church supplies them."
                 />
               </div>
             </div>
