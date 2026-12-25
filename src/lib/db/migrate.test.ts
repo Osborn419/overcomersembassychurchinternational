@@ -298,8 +298,10 @@ test("every real migration re-runs cleanly against an already-present schema", a
     // contact_message_notes, contact_message_events, message_outbox and
     // contact_message_write_failures (010, the contact-message delivery path),
     // plus attendance_sessions, attendance_records, visitor_records,
-    // live_streams, faqs and giving_records (012, church operations).
-    assert.equal(tables[0]?.n, 47, "the full schema is present");
+    // live_streams, faqs and giving_records (012, church operations), plus
+    // pastor_biography_facts, pastor_biography_sections and
+    // pastor_biography_revisions (013, the Head Pastor's biography).
+    assert.equal(tables[0]?.n, 50, "the full schema is present");
 
     const recorded = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM schema_migrations",

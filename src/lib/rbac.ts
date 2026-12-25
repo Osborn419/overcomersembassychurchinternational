@@ -43,6 +43,8 @@ export type PermissionKey =
   | "visitors.manage"
   | "live.manage"
   | "faq.manage"
+  | "biography.manage"
+  | "biography.approve"
   | "testimonies.review"
   | "finance.manage"
   | "finance.view"
@@ -93,6 +95,8 @@ export const PERMISSION_CATALOGUE: {
   { key: "visitors.manage", label: "Follow up visitors", group: "People", description: "The first-time guest register: contact details, consent, follow-up owner and outcome. Personal data — access is logged.", sensitive: true },
   { key: "live.manage", label: "Manage the Live section", group: "Content", description: "Schedule streams, set the provider link and take the Live section on and off air. The page never claims a live state an administrator has not set.", sensitive: true },
   { key: "faq.manage", label: "Edit the public FAQ", group: "Communication", description: "Write answers to frequently asked questions and publish them after review." },
+  { key: "biography.manage", label: "Draft the Head Pastor's biography", group: "Content", description: "Write and order biography sections, check each statement against the facts register, and restore an earlier revision. Drafting is not publishing.", sensitive: true },
+  { key: "biography.approve", label: "Approve and publish the biography", group: "Governance", description: "Approve the exact wording of the Head Pastor's biography and take it live. Held by the Super Admin alone, because the Head Pastor is the only person who can approve a biography of himself.", sensitive: true },
   { key: "testimonies.review", label: "Review testimonies", group: "Pastoral", description: "Read submitted testimonies, confirm consent and approve, publish privately or decline. Personal data — access is logged.", sensitive: true },
   { key: "finance.manage", label: "Record and reconcile giving", group: "Finance", description: "Enter giving received by hand, reconcile Mobile Money references, verify records and export the ledger for the treasurer.", sensitive: true },
   { key: "finance.view", label: "View giving information", group: "Finance", description: "Giving channels, totals and settlement status. Amounts only — donor details need Record and reconcile giving.", sensitive: true },
@@ -117,7 +121,7 @@ export const ROLES: RoleDefinition[] = [
     key: "content_admin",
     label: "Content Administrator",
     description: "Writes and publishes website content, ministries and announcements.",
-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage", "live.manage", "faq.manage"],
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage", "live.manage", "faq.manage", "biography.manage"],
     isSystem: true,
     sortOrder: 10,
   },

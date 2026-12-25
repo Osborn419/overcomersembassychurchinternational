@@ -358,3 +358,77 @@ No production migration, no production deploy, no merge to `main`, no new spendi
 sign-up, no real payment or message sent, no production secret used in tests. The two genuine contact
 messages and every other production row were left untouched. No demo, smoke or fixture data was added
 to any production-facing view.
+
+---
+
+## 11. Head Pastor biography — implemented, awaiting the Head Pastor's approval
+
+**Status: built end to end; publication is gated by design.** The biography is no longer "awaited". The
+source material supplied earlier (`docs/reviews/biography/SUPPLIED-FACTS.md`, 31 facts BF-01…BF-31) is
+now a database-backed register with a real workflow, a public page and an editor.
+
+| Requirement | Status | Where | Notes |
+|---|---|---|---|
+| Complete structured biography from the supplied material | **Drafted** (10 sections) | `src/lib/pastor/source.ts`, seeded by `npm run seed:biography` | Written only from supplied facts. No date of birth, no exam grades, no unnamed institution, no third-party name in the prose. His testimony is reported in the third person — no quotation has been written for him. |
+| Dedicated public page | **Built** | `/about/pastor` | Renders published sections only; `noindex` until something is published; Person JSON-LD; linked from `/about` and listed in the sitemap. |
+| Biography editing and section ordering | **Built** | `/admin/pastor`, `/admin/pastor/[key]` | Heading, kind, wording, facts each section relies on; move up/down swaps with the neighbour rather than trusting a typed order. |
+| Draft → verified → approved → published workflow | **Built** | `src/lib/pastor/state.ts`, `src/lib/actions/pastor.ts` | One step at a time, enforced on the server. Verification needs `biography.manage`; approval and publication need `biography.approve`, which only the Super Admin holds. |
+| Revision history and restore | **Built** | `pastor_biography_revisions` (migration 013) | A snapshot is written before every edit and before a restore. Restoring returns the section to `supplied`, so withdrawn wording cannot be silently re-published. |
+| Personal facts kept separate from approved wording | **Built** | `pastor_biography_facts` | Each fact carries its own state, a block flag and a publication note. A section citing a blocked fact **cannot be published** — the refusal names the facts. |
+| Vision, mission, ministry emphasis workflows | **Built** | Sections of kind `vision`, `mission`, `emphasis`, `aspiration`, `testimony` | The proposed vision and mission statements are drafts that say they are proposed. Reconciliation with the recorded aims (BF-31) is recorded as an outstanding decision. |
+| SEO | **Built** | `/about/pastor` metadata | Title, description, canonical, OpenGraph, Person structured data; indexed only once wording is published. |
+
+**What is deliberately not done:** nothing is published in production. The Head Pastor must approve the
+exact wording; until he does, `/about/pastor` says the biography is in review and offers the office as
+a route to ask. In this preview database seven sections have been walked through the workflow so the
+page can be seen working; the three that cite blocked facts (education, the call, the founding) remain
+in draft, which is the rule doing its job.
+
+---
+
+## 12. Reconciled status of every original requirement
+
+This is the honest position after the two implementation passes, including what is **not** built. A
+requirement is only marked done when the code, a route and a test exist.
+
+| # | Original requirement | Status | Evidence / gap |
+|---|---|---|---|
+| 1 | Membership workspace, profiles, status, search, filters | **Done** | `/admin/members`, existing since earlier releases |
+| 2 | Visitor register and follow-up | **Done** | `/admin/visitors`, migration 012 |
+| 3 | Attendance, admin entry, guests, corrections with audit | **Done** | `/admin/attendance`, print view, migration 012 |
+| 4 | Ministry and department management | **Partial** | Public ministries exist; there is no admin CRUD for departments or leaders |
+| 5 | Member self-service attendance | **Done (read-only)** | `/portal/attendance` shows a member's own record; editing stays with the office, audited |
+| 6 | Safe offline attendance synchronisation | **Not built** | Needs conflict handling and duplicate protection before it can be offered; recording nothing offline is the current safeguard |
+| 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
+| 8 | Online giving architecture | **Blocked (provider)** | Signed-webhook verifier tested; no merchant account, so `liveCheckoutEnabled:false` |
+| 9 | Media and Promotions Manager with scheduling and approval | **Not built** | Programme media upload exists; campaigns, placement slots and promotion approval do not |
+| 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
+| 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
+| 12 | Public Church Assistant | **Blocked (provider key)** | Endpoint returns `configured:false`; enable flag from PR #27 merged |
+| 13 | AI sermon quiz generator with admin review | **Partial** | Generator merged on `main` (#26); the review screen has not been re-checked against the new admin nav |
+| 14 | Notifications centre | **Done (in-app)** | `/portal/notifications`, unread state, mark-all-read; no delivery queues or preferences |
+| 15 | Email adapter | **Built, unconfigured** | `src/lib/messages/email.ts`; no provider credential, so nothing is sent |
+| 16 | SMS adapter | **Not built** | No Ghanaian gateway or credits; nothing invented |
+| 17 | FAQ | **Done** | `/admin/faq`, `/faq` |
+| 18 | Consent-based testimony moderation | **Done** | `/admin/testimonies`, `/testimonies`, consent + pastoral approval enforced |
+| 19 | Reports with date filters and CSV | **Done** | `/admin/reports` (range filter) + `/admin/reports/export` (CSV), per-block permissions |
+| 20 | Google sign-in | **Blocked (provider)** | Needs an OAuth client and consent-screen verification from the church's Google account |
+| 21 | Self-service password reset | **Not built** | Requires working outbound email first; without it the reset link cannot be delivered |
+| 22 | PWA improvements and store preparation | **Partial** | Installable PWA, offline fallback, no private caching; no store packages (no developer accounts) |
+| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 31 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
+| 24 | SEO and final quality audit | **Done / ongoing** | Canonicals, sitemap (incl. `/live`, `/faq`, `/testimonies`, `/about/pastor`), noindex on private routes; final audit repeats after any further work |
+| 25 | Tutorial and Help Centre updated after completion | **Partial** | `/help` exists with the 5:18 video; it has not been extended for the new operations screens |
+| 26 | Head Pastor biography | **Built, publication gated** | See §11 |
+
+### Genuine external blockers (nothing else is blocked)
+
+1. **Payment provider / merchant account** — online giving and card giving.
+2. **AI provider key** — the Church Assistant answering visitors.
+3. **Email provider credential** — password reset, message notifications.
+4. **SMS gateway and credits** — SMS notifications.
+5. **Google OAuth client** — Google sign-in.
+6. **An official streaming channel** — the Live section works, but there is nothing to stream until the
+   church supplies its YouTube/Facebook link.
+7. **App store developer accounts** — store packages.
+8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
+   recordings and the statement of faith, all of which remain unsupplied.

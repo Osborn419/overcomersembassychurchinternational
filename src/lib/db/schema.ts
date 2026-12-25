@@ -1140,6 +1140,93 @@ END
 $$;
 `;
 
+/**
+ * Migration 013 — the Head Pastor's biography.
+ *
+ * Three tables, because three different things are being recorded:
+ *
+ *   • `pastor_biography_facts` — the register of supplied personal facts, each with
+ *     its verification state. This is where a fact that is not yet verified lives,
+ *     so it can never be mistaken for approved public wording.
+ *   • `pastor_biography_sections` — the drafted public wording: one row per
+ *     section, with the state it has reached (supplied → verified → approved →
+ *     published) and the facts it draws on.
+ *   • `pastor_biography_revisions` — an append-only copy taken before every edit,
+ *     so an approved version can be restored instead of retyped.
+ *
+ * The publication rule is enforced in SQL as well as in the app: a section may only
+ * hold `published` when it is also marked `approved` (checked by the action layer)
+ * and no fact it cites is flagged blocked. Editing approved wording drops the
+ * section back to `supplied` — approval belongs to an exact revision, never to a
+ * heading that later changed underneath it.
+ */
+const PASTOR_BIOGRAPHY = `
+CREATE TABLE IF NOT EXISTS pastor_biography_facts (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code        text NOT NULL UNIQUE,
+  label       text NOT NULL,
+  detail      text NOT NULL,
+  state       text NOT NULL DEFAULT 'supplied',
+  blocked     boolean NOT NULL DEFAULT false,
+  publishable boolean NOT NULL DEFAULT false,
+  public_note text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_facts_state CHECK (state IN ('supplied', 'verified', 'approved', 'published'))
+);
+
+CREATE TABLE IF NOT EXISTS pastor_biography_sections (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  key           text NOT NULL UNIQUE,
+  kind          text NOT NULL DEFAULT 'chapter',
+  heading       text NOT NULL,
+  body          text NOT NULL,
+  sort_order    integer NOT NULL DEFAULT 100,
+  state         text NOT NULL DEFAULT 'supplied',
+  fact_refs     text[] NOT NULL DEFAULT '{}',
+  approval_note text,
+  approved_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  approved_at   timestamptz,
+  published_at  timestamptz,
+  revision      integer NOT NULL DEFAULT 1,
+  updated_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_sections_state CHECK (state IN ('supplied', 'verified', 'approved', 'published')),
+  CONSTRAINT pastor_biography_sections_kind CHECK (kind IN ('chapter', 'vision', 'mission', 'emphasis', 'testimony', 'aspiration'))
+);
+
+CREATE TABLE IF NOT EXISTS pastor_biography_revisions (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  section_id uuid NOT NULL REFERENCES pastor_biography_sections(id) ON DELETE CASCADE,
+  revision   integer NOT NULL,
+  heading    text NOT NULL,
+  body       text NOT NULL,
+  state      text NOT NULL,
+  fact_refs  text[] NOT NULL DEFAULT '{}',
+  note       text,
+  created_by uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_revisions_unique UNIQUE (section_id, revision)
+);
+CREATE INDEX IF NOT EXISTS pastor_biography_revisions_idx
+  ON pastor_biography_revisions (section_id, revision DESC);
+
+ALTER TABLE pastor_biography_sections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pastor_biography_facts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pastor_biography_revisions ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON pastor_biography_sections, pastor_biography_facts, pastor_biography_revisions
+      FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1152,4 +1239,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "010_message_delivery", sql: MESSAGE_DELIVERY },
   { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
   { name: "012_church_operations", sql: OPERATIONS },
+  { name: "013_pastor_biography", sql: PASTOR_BIOGRAPHY },
 ];

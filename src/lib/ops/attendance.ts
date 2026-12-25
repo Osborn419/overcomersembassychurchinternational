@@ -152,6 +152,32 @@ export async function memberOptions(): Promise<{ id: string; name: string }[]> {
   );
 }
 
+/**
+ * Attendance inside an explicit date range, used by the leadership reports. Counts
+ * only — no names — so a report can be shared with leadership without carrying the
+ * register with it.
+ */
+export async function attendanceForRange(from: string, to: string): Promise<{
+  sessions: number;
+  present: number;
+  late: number;
+  absent: number;
+  guests: number;
+}> {
+  const rows = await q<{ sessions: number; present: number; late: number; absent: number; guests: number }>(
+    `SELECT COUNT(DISTINCT s.id)::int AS sessions,
+            COALESCE(SUM(CASE WHEN r.status = 'present' THEN 1 ELSE 0 END), 0)::int AS present,
+            COALESCE(SUM(CASE WHEN r.status = 'late' THEN 1 ELSE 0 END), 0)::int AS late,
+            COALESCE(SUM(CASE WHEN r.status = 'absent' THEN 1 ELSE 0 END), 0)::int AS absent,
+            COALESCE(SUM(CASE WHEN r.is_guest THEN 1 ELSE 0 END), 0)::int AS guests
+       FROM attendance_sessions s
+       LEFT JOIN attendance_records r ON r.session_id = s.id
+      WHERE s.occurs_on BETWEEN $1::date AND $2::date`,
+    [from, to],
+  );
+  return rows[0] ?? { sessions: 0, present: 0, late: 0, absent: 0, guests: 0 };
+}
+
 /** Monthly attendance for the report page, one row per month with real counts. */
 export async function monthlyAttendance(months = 6): Promise<
   { month: string; sessions: number; present: number; guests: number }[]

@@ -14,6 +14,9 @@ import { siteUrl } from "@/lib/env";
  * Only genuinely public, indexable pages are listed:
  *
  *   • the fixed marketing pages below
+ *   • the Head Pastor's biography page — listed because the page itself is public
+ *     and carries only approved wording; it declares its own noindex while the
+ *     wording is still awaiting approval
  *   • the Live page (a public page with no personal data)
  *   • the published FAQ and published testimonies
  *   • published sermons (`is_published = true`)
@@ -56,6 +59,7 @@ const STATIC_ROUTES: ReadonlyArray<{
 }> = [
   { path: "/", priority: 1.0, changeFrequency: "weekly" },
   { path: "/about", priority: 0.8, changeFrequency: "monthly" },
+  { path: "/about/pastor", priority: 0.8, changeFrequency: "monthly" },
   { path: "/services", priority: 0.9, changeFrequency: "monthly" },
   { path: "/events", priority: 0.9, changeFrequency: "weekly" },
   { path: "/sermons", priority: 0.9, changeFrequency: "weekly" },
