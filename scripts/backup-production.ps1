@@ -360,6 +360,11 @@ Write-Host 'OECI production backup' -ForegroundColor White
 Write-Host ('mode: ' + $Mode + '   profile: ' + $Profile + '   drill: ' + $Drill.IsPresent)
 Write-Host ('powershell: ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')')
 
+# Fixed before the work starts: the report path uses them even when the run
+# stops in preflight, and StrictMode 2.0 turns an unset variable into a crash.
+$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$clusters = @()
+
 $result = [pscustomobject]@{
     tool             = 'scripts/backup-production.ps1'
     mode             = $Mode
@@ -396,17 +401,6 @@ function Add-Check {
 # error and no evidence. The catch is where a stopped stage is recorded, and the
 # finally is where the disposable cluster is always cleaned up.
 try {
-
-$Psql = Resolve-Tool -Path (Join-Path $PgBin 'psql' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'psql'
-$PgDump = Resolve-Tool -Path (Join-Path $PgBin 'pg_dump' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_dump'
-$PgRestorePath = Resolve-Tool -Path (Join-Path $PgBin 'pg_restore' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_restore'
-$PgCtl = Resolve-Tool -Path (Join-Path $PgBin 'pg_ctl' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_ctl'
-$InitDb = Resolve-Tool -Path (Join-Path $PgBin 'initdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'initdb'
-$CreateDb = Resolve-Tool -Path (Join-Path $PgBin 'createdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'createdb'
-$SevenZip = Resolve-Tool -Path $SevenZip -What '7-Zip'
-
-Write-Step ('pg_dump:  ' + (& $PgDump --version))
-Write-Step ('7-Zip:    ' + ((& $SevenZip i | Select-Object -First 1) -join ' '))
 
 # Destination: created if missing, refused inside the repository, and never
 # allowed to overwrite a previous archive.
@@ -454,7 +448,6 @@ if ($onSystemDrive) {
 }
 
 # --------------------------------------------------------------- the archive
-$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
 if ([string]::IsNullOrEmpty($Archive)) {
     if ($Drill.IsPresent) { $Archive = Join-Path $Destination ('oeci-drill-' + $stamp + '.7z') }
     else { $Archive = Join-Path $Destination ('oeci-public-' + $stamp + '.7z') }
@@ -477,6 +470,33 @@ if (($Mode -eq 'Verify' -or $Mode -eq 'Restore') -and (Test-Path -LiteralPath $A
 if ((Test-Path -LiteralPath $Archive) -and ($Mode -eq 'Backup' -or $Mode -eq 'All')) {
     Stop-Run -Code 2 -Message ('An archive already exists at ' + $Archive + '. Nothing is overwritten; rerun in a second, or choose another destination.')
 }
+
+if (-not $Drill.IsPresent) {
+    # Certificate checks come first because they need nothing but the file: a
+    # missing or wrong CA must stop the run before a single tool is resolved or a
+    # password is asked for.
+    if ([string]::IsNullOrEmpty($CaPath)) {
+        Stop-Run -Code 2 -Message 'No Supabase CA certificate given. Pass -CaPath or set OECI_CA_PATH. TLS is never relaxed.'
+    }
+    if (-not (Test-Path -LiteralPath $CaPath)) {
+        Stop-Run -Code 2 -Message ("The CA certificate is not at $CaPath. Download it from Project Settings, Database, SSL Configuration.")
+    }
+    $firstLine = (Get-Content -LiteralPath $CaPath -TotalCount 1)
+    if ($firstLine -notmatch 'BEGIN CERTIFICATE') {
+        Stop-Run -Code 2 -Message ("$CaPath is not a PEM certificate. Do not continue with an unverified connection.")
+    }
+}
+
+$Psql = Resolve-Tool -Path (Join-Path $PgBin 'psql' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'psql'
+$PgDump = Resolve-Tool -Path (Join-Path $PgBin 'pg_dump' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_dump'
+$PgRestorePath = Resolve-Tool -Path (Join-Path $PgBin 'pg_restore' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_restore'
+$PgCtl = Resolve-Tool -Path (Join-Path $PgBin 'pg_ctl' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'pg_ctl'
+$InitDb = Resolve-Tool -Path (Join-Path $PgBin 'initdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'initdb'
+$CreateDb = Resolve-Tool -Path (Join-Path $PgBin 'createdb' + $(if ($IsWindowsHost) { '.exe' } else { '' })) -What 'createdb'
+$SevenZip = Resolve-Tool -Path $SevenZip -What '7-Zip'
+
+Write-Step ('pg_dump:  ' + (& $PgDump --version))
+Write-Step ('7-Zip:    ' + ((& $SevenZip i | Select-Object -First 1) -join ' '))
 
 # ---------------------------------------------------------------- the targets
 $source = $null
@@ -516,17 +536,6 @@ if ($Drill.IsPresent) {
 }
 else {
     Write-Head '1. Preflight'
-
-    if ([string]::IsNullOrEmpty($CaPath)) {
-        Stop-Run -Code 2 -Message 'No Supabase CA certificate given. Pass -CaPath or set OECI_CA_PATH. TLS is never relaxed.'
-    }
-    if (-not (Test-Path -LiteralPath $CaPath)) {
-        Stop-Run -Code 2 -Message ("The CA certificate is not at $CaPath. Download it from Project Settings, Database, SSL Configuration.")
-    }
-    $firstLine = (Get-Content -LiteralPath $CaPath -TotalCount 1)
-    if ($firstLine -notmatch 'BEGIN CERTIFICATE') {
-        Stop-Run -Code 2 -Message ("$CaPath is not a PEM certificate. Do not continue with an unverified connection.")
-    }
 
     $chosenProfile = $Profile
     if ($chosenProfile -eq 'auto') {
