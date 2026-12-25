@@ -122,11 +122,15 @@ function programmeDateLongFor(iso: string): string {
  * overlay, and that is the next programme on the site — so the homepage spotlight
  * is one of the places a published record must appear.
  */
-const overlayDates = Array.from(
-  new Set(
-    (await import("@/lib/confirmed-programmes")).CONFIRMED_PROGRAMMES.map((entry) => entry.date),
-  ),
-).sort();
+const confirmedProgrammes = (await import("@/lib/confirmed-programmes")).CONFIRMED_PROGRAMMES;
+const overlayDates = Array.from(new Set(confirmedProgrammes.map((entry) => entry.date))).sort();
+const upcomingConfirmedProgrammes = confirmedProgrammes
+  .filter((entry) => entry.date >= today)
+  .sort((a, b) => a.date.localeCompare(b.date));
+const duplicateOverlay = upcomingConfirmedProgrammes[0];
+if (!duplicateOverlay) {
+  throw new Error("The proof requires at least one upcoming confirmed programme.");
+}
 const earliestOverlay = overlayDates.find((date) => date > today);
 let syntheticDate = addDays(today, 2);
 if (overlayDates.includes(syntheticDate)) syntheticDate = addDays(today, 3);
@@ -139,8 +143,9 @@ const runId = Date.now().toString(36);
 const syntheticTitle = `Synthetic Integration Programme ${runId}`;
 const syntheticStartsAt = `${syntheticDate}T16:00:00.000Z`;
 const syntheticVenue = "Synthetic Hall, Accra";
-const overlayTitle = "Christmas Day Programme";
-const overlayDate = "2026-12-25";
+// Use an actually upcoming confirmed programme for the duplicate-publication proof.
+const overlayTitle = duplicateOverlay.title;
+const overlayDate = duplicateOverlay.date;
 
 async function main(): Promise<void> {
   const { migrateExplicitly } = await import("@/lib/db/migrate");
@@ -687,13 +692,18 @@ async function main(): Promise<void> {
 
   const finalSurfaces = await surfaces();
   const confirmed = finalSurfaces.list.filter((entry) => entry.source === "confirmed");
+  const expectedConfirmed = confirmedProgrammes.filter((entry) => entry.date >= today);
+  const expectedConfirmedPresent = expectedConfirmed.every((programme) =>
+    confirmed.some((entry) => entry.slug === programme.slug),
+  );
   const slugs = finalSurfaces.list.map((entry) => entry.slug);
   check(
-    "21. the church's confirmed programmes are intact and nothing is duplicated",
-    confirmed.length >= 2 &&
+    "21. the church's upcoming confirmed programmes are intact and nothing is duplicated",
+    confirmed.length === expectedConfirmed.length &&
+      expectedConfirmedPresent &&
       new Set(slugs).size === slugs.length &&
       finalSurfaces.list.filter((entry) => entry.title === overlayTitle).length === 1,
-    `confirmed=${confirmed.length} entries=${finalSurfaces.list.length} unique=${new Set(slugs).size}`,
+    `confirmed=${confirmed.length}/${expectedConfirmed.length} expected_present=${expectedConfirmedPresent} entries=${finalSurfaces.list.length} unique=${new Set(slugs).size}`,
   );
 
   const duplicateOfOverlay = await saveProgrammeRecord(eventsAdmin, {
