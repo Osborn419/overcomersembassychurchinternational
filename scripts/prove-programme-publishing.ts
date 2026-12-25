@@ -762,6 +762,7 @@ async function main(): Promise<void> {
     console.log(`BROWSER_PROGRAMME_DATE=${syntheticDate}`);
     console.log(`BROWSER_PROGRAMME_DATE_LONG=${programmeDateLongFor(syntheticDate)}`);
     console.log(`BROWSER_TIME_NOTE=16:00, Ghana time.`);
+    console.log(`BROWSER_CONFIRMED_PROGRAMME_TITLES=${JSON.stringify(upcomingConfirmedProgrammes.map((entry) => entry.title))}`);
     console.log("");
   } else if (args.leavePublished) {
     const publicSlug = submittedRow?.slug ?? "";
