@@ -95,7 +95,6 @@ test("a preview given a database uses it rather than the empty state", async () 
 
 test("preview mode never falls back to the drafted wording", async () => {
   const { sections } = await loadPublicBiography({ preview: true });
-  assert.deepEqual(sections, []);
   assert.ok(DRAFT_SECTIONS.length > 0, "the drafts exist — the point is that they are not served");
   for (const draft of DRAFT_SECTIONS) {
     assert.ok(
@@ -103,6 +102,7 @@ test("preview mode never falls back to the drafted wording", async () => {
       `draft wording for "${draft.key}" reached the public page`,
     );
   }
+  assert.equal(sections.length, 0, "preview mode must return no sections at all");
 });
 
 test("a production database failure is not suppressed", async () => {

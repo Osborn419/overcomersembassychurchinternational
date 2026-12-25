@@ -11,6 +11,7 @@
  * into a public page.
  */
 import { q, queryOne } from "@/lib/db";
+import { previewContentMode } from "@/lib/preview-mode";
 import { LIVE_STATES, type LiveState } from "./catalogue";
 
 export { LIVE_STATES };
@@ -198,6 +199,9 @@ const SELECT = `SELECT id, title, provider, embed_url AS "embedUrl", watch_url A
   FROM live_streams`;
 
 export async function listStreams(limit = 40): Promise<Stream[]> {
+  // No database on a preview: there is no stream to report, and saying so is the
+  // honest answer this section is built on. See `src/lib/preview-mode.ts`.
+  if (previewContentMode()) return [];
   const rows = await q<Record<string, unknown>>(
     `${SELECT} ORDER BY COALESCE(scheduled_start, created_at) DESC LIMIT $1`,
     [limit],
@@ -207,6 +211,7 @@ export async function listStreams(limit = 40): Promise<Stream[]> {
 
 /** The published stream whose scheduled window is nearest to now. */
 export async function currentStream(now: Date = new Date()): Promise<Stream | null> {
+  if (previewContentMode()) return null;
   const row = await queryOne<Record<string, unknown>>(
     `${SELECT}
       WHERE is_published = true
@@ -223,6 +228,7 @@ export async function currentStream(now: Date = new Date()): Promise<Stream | nu
  * visitor who missed the stream has somewhere to go that is not a dead player.
  */
 export async function recentRecordings(limit = 4, now: Date = new Date()): Promise<Stream[]> {
+  if (previewContentMode()) return [];
   const rows = await q<Record<string, unknown>>(
     `${SELECT}
       WHERE is_published = true
@@ -236,6 +242,7 @@ export async function recentRecordings(limit = 4, now: Date = new Date()): Promi
 }
 
 export async function upcomingStreams(limit = 5, now: Date = new Date()): Promise<Stream[]> {
+  if (previewContentMode()) return [];
   const rows = await q<Record<string, unknown>>(
     `${SELECT}
       WHERE is_published = true AND scheduled_start > $1::timestamptz

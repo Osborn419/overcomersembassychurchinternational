@@ -11,6 +11,7 @@
  * in a general email, and never returned by a public query.
  */
 import { q } from "@/lib/db";
+import { previewContentMode } from "@/lib/preview-mode";
 
 export type TestimonyStatus = "submitted" | "approved" | "published" | "private" | "rejected";
 
@@ -66,6 +67,8 @@ export function publicOnly<T extends Pick<Testimony, "consentPublic" | "status">
 }
 
 export async function listPublicTestimonies(limit = 30): Promise<PublicTestimony[]> {
+  // A preview has no database, and a testimony is never invented to fill the gap.
+  if (previewContentMode()) return [];
   return q<PublicTestimony>(
     `SELECT id, author_name AS "authorName", body, published_at AS "publishedAt"
        FROM testimonies

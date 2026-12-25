@@ -6,6 +6,7 @@
  * have been published, so a draft cannot leak an unfinished answer.
  */
 import { q } from "@/lib/db";
+import { previewContentMode } from "@/lib/preview-mode";
 import { FAQ_CATEGORIES } from "./catalogue";
 
 export { FAQ_CATEGORIES };
@@ -56,6 +57,9 @@ const SELECT = `SELECT id, question, answer, category, sort_order AS "sortOrder"
   FROM faqs`;
 
 export async function listPublishedFaqs(): Promise<Faq[]> {
+  // A preview deployment has no database; the public page renders its empty state
+  // instead of a 500. See `src/lib/preview-mode.ts`.
+  if (previewContentMode()) return [];
   return q<Faq>(`${SELECT} WHERE status = 'published' ORDER BY sort_order ASC, question ASC`);
 }
 
