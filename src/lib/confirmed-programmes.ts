@@ -17,9 +17,9 @@
  *   1. The brief forbids database writes in this pass. Writing them would also
  *      make them look like records the church had curated in the admin, when in
  *      fact they came through the brief.
- *   2. Nothing may be invented around them. The supplied dates carry no start
- *      time, end time, venue, guest minister or programme. Those fields stay
- *      empty and the UI says so, instead of being filled with guesses.
+ *   2. Nothing may be invented around them. Each entry records only details
+ *      the church has supplied; unconfirmed details stay empty and are
+ *      shown as not supplied rather than being filled with guesses.
  *
  * A date is only shown as "upcoming" while it is genuinely in the future; once
  * it passes it drops out of the upcoming list rather than ageing in place.
@@ -31,7 +31,7 @@
 export type ConfirmedProgramme = {
   slug: string;
   title: string;
-  /** Calendar date, ISO. Time of day was not supplied. */
+  /** Calendar date, ISO. Supplied time information is recorded in timeNote. */
   date: string;
   /** Short, factual description. No theme, speaker or schedule is implied. */
   note: string;
@@ -127,19 +127,11 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     timeNote: "Held during the regular Sunday service, 8:20 AM – 10:30 AM.",
   },
   {
-    slug: "christmas-day-programme-2026-12-25",
-    title: "Christmas Day Programme",
-    date: "2026-12-25",
-    note: "The church gathers on Christmas morning to celebrate the birth of Christ.",
-    timeNote: "8:20 AM – 10:30 AM, the same hours as the regular Sunday Morning Service.",
-    venue: SUNDAY_VENUE_FULL,
-  },
-  {
     slug: "31st-night-service-2026-12-31",
     title: "31st Night Service",
     date: "2026-12-31",
-    note: "The church's watch-night service to close the year. Further details to be announced.",
-    timeNote: "Further details to be announced.",
+    note: "The church's watch-night service to close the year.",
+    timeNote: "7:20 PM – 12:00 AM (midnight at the start of 1 January 2027).",
     venue: SUNDAY_VENUE_FULL,
   },
 ];
