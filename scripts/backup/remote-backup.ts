@@ -34,6 +34,7 @@ import {
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
+import { collectCatalog, runCommand, sha256OfFile } from "../../src/lib/backup/engine";
 import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
 import {
   CATALOG_SQL,
@@ -77,35 +78,11 @@ function refuse(message: string): never {
   process.exit(2);
 }
 
-async function run(command: string, args: string[], env: Record<string, string> = {}) {
-  return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
-  });
-}
-
-/** A streaming digest: the file is never held in memory. */
-async function sha256OfFile(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  await finished(createReadStream(path).on("data", (chunk) => hash.update(chunk)));
-  return hash.digest("hex");
-}
+const run = runCommand;
 
 async function catalog(url: string, label: "source" | "restored"): Promise<Catalog> {
   const env = label === "source" ? productionEnvironment(CA_PATH) : localEnvironment();
-  const result = await run("psql", [url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", CATALOG_SQL], env);
-  if (result.code !== 0) fail(`reading the ${label} catalog failed: ${result.stderr.trim().slice(0, 400)}`);
-  const line = result.stdout.trim().split("\n").filter(Boolean).pop() ?? "";
-  try {
-    return JSON.parse(line) as Catalog;
-  } catch {
-    return fail(`the ${label} catalog was not valid JSON`);
-  }
+  return await collectCatalog("psql", url, env, label);
 }
 
 async function main() {

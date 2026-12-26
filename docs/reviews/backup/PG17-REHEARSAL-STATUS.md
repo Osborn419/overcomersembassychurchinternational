@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 1.1 of 4 — catalog comparison (schema privileges, sequence state) |
+| Milestone | 2A of 4 — shared backup engine extracted (import-safe) |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -46,9 +46,39 @@ clean. New cases: `is_called` differs while `last_value` matches (exactly one
 difference, in `sequences`); a table grant option; a schema `USAGE`/`CREATE` change; a
 `PUBLIC` sequence grant. The full repository suite was **not** run in this milestone.
 
+## Milestone 2A — shared engine (this commit)
+
+`src/lib/backup/engine.ts` is import-safe: no top-level `main()`, no connection on import,
+no production URL selection, no publication logic. It exports the operations the
+production entry point and the future PG 17 harness must share:
+
+- `runCommand` — a child process whose failure is a value, never an unhandled rejection;
+- `sha256OfFile` — streaming digest, never the whole file in memory;
+- `collectCatalog` — the catalog both sides are measured with;
+- `dumpAndEncrypt` — `pg_dump` streamed straight into `encryptArchive`, with the child
+  killed, the exit code checked, and a partial archive deleted on failure;
+- `authenticateAndRestore` — authenticate before touching the database, reset the
+  throwaway `public` schema, prepare the Supabase roles, validate every attribute through
+  the loopback-guarded `pg_authid` query, then `pg_restore --exit-on-error`;
+- `runRoundTrip` — dump → encrypt → authenticate → restore → compare, returning the
+  archive digest, timings, the differences and what was compared.
+
+`scripts/backup/remote-backup.ts` now imports `runCommand`, `sha256OfFile` and
+`collectCatalog` from the engine instead of defining them locally, and keeps every
+production guard (`assertOeciProject`, `assertProductionUrl`, verified TLS with the
+bundled CA, the ledger identity check, private-destination validation and read-back
+publication) in its own preflight before any engine call.
+
+**Tests:** 58 backup tests pass; `tsc --noEmit` clean. Two assertions moved to the engine
+where the behaviour now lives (the streaming digest; authentication preceding restore).
+
+**Not done in 2A:** `main()` in the CLI still performs the dump/restore steps inline
+rather than calling `runRoundTrip`, because rewiring it needs a verified run to be safe.
+That is the first task of 2B, together with the harness that will call the engine directly.
+
 ## Remaining work
 
-2. `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
+2B. Rewire the production entry point onto `runRoundTrip`, then `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
    `oeci_verify_<run-id>` databases, loopback-only guards, nine-migration synthetic
    baseline (002–009, 011), pre-010 `contact_messages`, pre-012 `testimonies`.
 3. `.github/workflows/remote-backup-postgres17.yml` — `postgres:17` service with TLS,

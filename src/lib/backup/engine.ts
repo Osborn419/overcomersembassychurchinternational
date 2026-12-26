@@ -1,0 +1,222 @@
+/**
+ * The reusable backup engine.
+ *
+ * Import-safe by construction: no top-level `main()`, no connection on import, no
+ * production URL selection, no release or publication logic. A caller supplies the URLs
+ * and the libpq environment, which is what lets the synthetic PostgreSQL 17 rehearsal
+ * drive exactly the same dump → encrypt → authenticate → restore → compare code that
+ * production runs, without inheriting production's identity guards or its publishing.
+ */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
+import { finished } from "node:stream/promises";
+import { authenticateArchive, encryptArchive, openVerifiedArchive } from "./archive";
+import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "./restore-prep";
+import { CATALOG_SQL, compareCatalogs, type Catalog, type Difference } from "./remote";
+
+export type Env = Record<string, string>;
+
+export type CommandResult = { code: number; stdout: string; stderr: string };
+
+/** A child process whose failure is a value, never an unhandled rejection. */
+export async function runCommand(command: string, args: string[], env: Env = {}): Promise<CommandResult> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  });
+}
+
+/** Streaming digest: the archive is never read into memory. */
+export async function sha256OfFile(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  await finished(createReadStream(path).on("data", (chunk) => hash.update(chunk)));
+  return hash.digest("hex");
+}
+
+/** Reads the catalog both sides of a comparison are measured with. */
+export async function collectCatalog(command: "psql", url: string, env: Env, label: string): Promise<Catalog> {
+  const result = await runCommand(command, [url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", CATALOG_SQL], env);
+  if (result.code !== 0) throw new Error(`reading the ${label} catalog failed: ${result.stderr.trim().slice(0, 400)}`);
+  const line = result.stdout.trim().split("\n").filter(Boolean).pop() ?? "";
+  try {
+    return JSON.parse(line) as Catalog;
+  } catch {
+    throw new Error(`the ${label} catalog was not valid JSON`);
+  }
+}
+
+export type DumpOptions = {
+  sourceUrl: string;
+  env: Env;
+  archivePath: string;
+  passphrase: string;
+  pgDump?: string;
+};
+
+/**
+ * pg_dump streamed directly into the encrypting writer: a plaintext dump never touches a
+ * disk, and a dump that fails cannot leave a publishable archive behind — the run throws
+ * and the caller removes the partial file.
+ */
+export async function dumpAndEncrypt(options: DumpOptions): Promise<{ bytes: number; sha256: string; seconds: number }> {
+  const started = Date.now();
+  const dump = spawn(options.pgDump ?? "pg_dump", [
+    "-Fc", "-Z1", "--no-owner", "--schema=public", "--lock-wait-timeout=30000", options.sourceUrl,
+  ], { env: { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
+
+  let dumpError = "";
+  dump.stderr.on("data", (chunk) => (dumpError += chunk));
+  const dumpExit = new Promise<number>((resolve, reject) => {
+    dump.on("error", reject);
+    dump.on("close", (code) => resolve(code ?? 1));
+  });
+
+  try {
+    await encryptArchive(dump.stdout, createWriteStream(options.archivePath, { mode: 0o600 }), options.passphrase);
+    const code = await dumpExit;
+    if (code !== 0) throw new Error(`pg_dump failed (exit ${code}): ${dumpError.trim().slice(0, 400)}`);
+  } catch (error) {
+    dump.kill("SIGTERM");
+    await dumpExit.catch(() => 1);
+    if (existsSync(options.archivePath)) unlinkSync(options.archivePath);
+    throw error;
+  }
+
+  return {
+    bytes: statSync(options.archivePath).size,
+    sha256: await sha256OfFile(options.archivePath),
+    seconds: (Date.now() - started) / 1000,
+  };
+}
+
+export type RestoreOptions = {
+  archivePath: string;
+  passphrase: string;
+  restoreUrl: string;
+  localEnv: Env;
+  database: string;
+  pgRestore?: string;
+};
+
+export type RestoreResult = { seconds: number; rolesValidated: boolean };
+
+/**
+ * Authenticate, prepare the throwaway database, restore, and stop on any failure.
+ * `assertLocalRestoreUrl` runs before `pg_authid` is read, so the role check can never be
+ * pointed at production.
+ */
+export async function authenticateAndRestore(options: RestoreOptions): Promise<RestoreResult> {
+  /* Authenticate before anything is written to the restore database. */
+  await authenticateArchive(options.archivePath, options.passphrase);
+  assertLocalRestoreUrl(options.restoreUrl);
+
+  const started = Date.now();
+  const reset = await runCommand("psql", [
+    options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+  ], options.localEnv);
+  if (reset.code !== 0) throw new Error(`the throwaway public schema could not be prepared: ${reset.stderr.trim().slice(0, 300)}`);
+
+  const prepare = await runCommand("psql", [options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], options.localEnv);
+  if (prepare.code !== 0) throw new Error(`the Supabase roles could not be prepared: ${prepare.stderr.trim().slice(0, 300)}`);
+
+  const attributes = await runCommand("psql", [
+    options.restoreUrl, "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1", "-c", ROLE_ATTRIBUTES_SQL,
+  ], options.localEnv);
+  if (attributes.code !== 0) throw new Error(`the restore roles could not be read back: ${attributes.stderr.trim().slice(0, 300)}`);
+
+  const roleRows = attributes.stdout.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, noPassword] = line.split("|");
+    const yes = (value: string) => value === "t";
+    return { rolname, rolsuper: yes(rolsuper), rolcanlogin: yes(rolcanlogin), rolinherit: yes(rolinherit),
+      rolcreatedb: yes(rolcreatedb), rolcreaterole: yes(rolcreaterole), rolreplication: yes(rolreplication),
+      rolbypassrls: yes(rolbypassrls), no_password: yes(noPassword) };
+  });
+  const present = assertRolesPresent(roleRows);
+  if (!present.ok) throw new Error(`the restore database is missing required roles: ${present.missing.join(", ")}`);
+  const validated = assertRoleAttributes(roleRows);
+  if (!validated.ok) throw new Error(`the restore roles do not match production attributes: ${validated.problems.join("; ")}`);
+
+  const restore = spawn(options.pgRestore ?? "pg_restore", [
+    "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error",
+  ], { env: { ...process.env, ...options.localEnv }, stdio: ["pipe", "ignore", "pipe"] });
+
+  let restoreError = "";
+  restore.stderr.on("data", (chunk) => (restoreError += chunk));
+  const restoreExit = new Promise<number>((resolve, reject) => {
+    restore.on("error", reject);
+    restore.on("close", (code) => resolve(code ?? 1));
+  });
+
+  const { stream } = await openVerifiedArchive(options.archivePath, options.passphrase);
+  stream.on("error", (error) => restore.kill("SIGTERM"));
+  stream.pipe(restore.stdin);
+
+  const code = await restoreExit;
+  if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
+
+  return { seconds: (Date.now() - started) / 1000, rolesValidated: true };
+}
+
+export type RoundTripOptions = {
+  sourceUrl: string;
+  sourceEnv: Env;
+  restoreUrl: string;
+  localEnv: Env;
+  database: string;
+  workDir: string;
+  passphrase: string;
+};
+
+export type RoundTripResult = {
+  archive: { path: string; bytes: number; sha256: string };
+  dumpSeconds: number;
+  restoreSeconds: number;
+  compareSeconds: number;
+  differences: Difference[];
+  catalog: { tables: number; columns: number; constraints: number; indexes: number; policies: number; sequences: number };
+};
+
+/**
+ * The whole pipeline, in the order that makes each failure visible:
+ * dump → encrypt → authenticate → restore → compare.
+ */
+export async function runRoundTrip(options: RoundTripOptions): Promise<RoundTripResult> {
+  mkdirSync(options.workDir, { recursive: true });
+  const archivePath = `${options.workDir}/backup.dump.enc`;
+
+  const dump = await dumpAndEncrypt({ sourceUrl: options.sourceUrl, env: options.sourceEnv, archivePath, passphrase: options.passphrase });
+  const restore = await authenticateAndRestore({
+    archivePath, passphrase: options.passphrase, restoreUrl: options.restoreUrl,
+    localEnv: options.localEnv, database: options.database,
+  });
+
+  const compareStart = Date.now();
+  const [source, restored] = [
+    await collectCatalog("psql", options.sourceUrl, options.sourceEnv, "source"),
+    await collectCatalog("psql", options.restoreUrl, options.localEnv, "restored"),
+  ];
+  const differences = compareCatalogs(source, restored);
+
+  return {
+    archive: { path: archivePath, bytes: dump.bytes, sha256: dump.sha256 },
+    dumpSeconds: dump.seconds,
+    restoreSeconds: restore.seconds,
+    compareSeconds: (Date.now() - compareStart) / 1000,
+    differences,
+    catalog: {
+      tables: source.tables.length,
+      columns: source.columns.length,
+      constraints: source.constraints.length,
+      indexes: source.indexes.length,
+      policies: source.policies.length,
+      sequences: source.sequences.length,
+    },
+  };
+}
