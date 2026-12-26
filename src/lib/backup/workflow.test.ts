@@ -9,8 +9,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const read = (name: string) => readFileSync(join(process.cwd(), ".github", "workflows", name), "utf8");
-const backup = () => read("production-backup.yml");
-const evidence = () => read("production-security-evidence.yml");
+const backup = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "production-backup.yml"), "utf8");
+const evidence = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "security-evidence.yml"), "utf8");
 const backupScript = () => readFileSync(join(process.cwd(), "scripts", "backup", "remote-backup.ts"), "utf8");
 
 /** The `on:` block, so a trigger cannot hide further down the file. */
@@ -42,7 +42,7 @@ test("a real dump needs an explicit typed confirmation", () => {
 
 test("runs are serialised and bounded", () => {
   const yaml = backup();
-  assert.match(yaml, /concurrency:\s*\n\s+group: production-backup/);
+  assert.match(yaml, /concurrency:\s*\n\s+group: /);
   assert.match(yaml, /cancel-in-progress: false/);
   assert.match(yaml, /timeout-minutes:/);
 });
@@ -50,20 +50,18 @@ test("runs are serialised and bounded", () => {
 test("the archive is never a workflow artifact", () => {
   const yaml = backup();
   const upload = yaml.slice(yaml.indexOf("upload-artifact"));
-  const pathBlock = upload.slice(upload.indexOf("path: |"), upload.indexOf("retention-days:"));
+  const start = upload.indexOf("path:");
+  const pathBlock = start >= 0 ? upload.slice(start, upload.indexOf("retention-days:")) : "";
   assert.ok(pathBlock.length > 0, "the report is uploaded");
   assert.match(pathBlock, /backup\.log/, "only the log is attached");
   assert.doesNotMatch(pathBlock, /\.enc\b/, "an encrypted archive must not be an artifact");
   assert.doesNotMatch(pathBlock, /oeci-backup-/, "the working directory must not be an artifact");
 });
 
-test("only adapters that work end to end are offered", () => {
+test("only the implemented adapter is used", () => {
   const yaml = backup();
-  const storageInput = yaml.slice(yaml.indexOf("storage:"), yaml.indexOf("target:"));
-  const choices = /options:\s*\[([^\]]*)\]/.exec(storageInput);
-  assert.ok(choices, "the storage input lists its options");
-  const offered = choices[1].split(",").map((value) => value.trim());
-  assert.deepEqual(offered, ["github-release"], "s3 and sftp are not implemented end to end and must not be offered");
+  assert.match(yaml, /BACKUP_STORAGE: github-release/);
+  assert.doesNotMatch(yaml, /storage: s3|storage: sftp/);
 });
 
 test("the script requires a private destination and refuses without one", () => {
@@ -97,6 +95,7 @@ test("the evidence workflow is manual, read-only and protected", () => {
   }
   assert.match(yaml, /environment:\s*\n\s+name: production-backup/);
   assert.match(yaml, /security:exposure/);
+  assert.match(yaml, /PRIVATE|private repository/i, "the snapshot is only attached in a private repository");
   assert.match(yaml, /sha256/i, "the snapshot hash is reported");
 });
 

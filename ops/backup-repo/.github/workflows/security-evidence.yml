@@ -1,19 +1,17 @@
-# Production security evidence, read-only, on a runner.
-#
-# Manual dispatch only, behind the same protected environment as the backup. The script
-# selects structure, permissions, RLS flags and aggregate counts; it never selects a
-# row's contents. Two dispatches - before and after - give the incident record its
-# pair of snapshots, each with a SHA-256 of its own body.
-#
-# It cannot modify production: the SQL contains no INSERT, UPDATE, DELETE, DDL or GRANT,
-# and src/lib/backup/workflow.test.ts enforces that.
-name: Production security evidence (read-only)
+name: OECI production security evidence (read-only)
+
+# Private repository only: a security snapshot of production must not be published as an
+# artifact of the public application repository.
 
 on:
   workflow_dispatch:
     inputs:
+      commit:
+        description: 'Full 40-character SHA of the application commit to execute (must be approved)'
+        required: true
+        type: string
       label:
-        description: "Which side of the change is this snapshot?"
+        description: 'Which side of the change is this snapshot?'
         required: true
         default: before
         type: choice
@@ -23,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-security-evidence
+  group: oeci-security-evidence
   cancel-in-progress: false
 
 jobs:
@@ -34,7 +32,22 @@ jobs:
       name: production-backup
       url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Check the commit is approved
+        env:
+          REQUESTED: ${{ inputs.commit }}
+        run: |
+          grep -qxF "${REQUESTED}" <(sed 's/#.*//' approved-commits.txt | tr -d '[:space:]' | grep -E '^[0-9a-f]{40}$') \
+            || { echo "::error title=Unapproved commit::${REQUESTED} is not on approved-commits.txt."; exit 2; }
+        # The allow-list is in this repository's default branch; the checkout below is
+        # the application at that commit.
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Osborn419/overcomersembassychurchinternational
+          ref: ${{ inputs.commit }}
+          token: ${{ secrets.OECI_READ_TOKEN }}
+          path: app
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -46,36 +59,23 @@ jobs:
           sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           . /etc/os-release
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-17
-
-      - name: Refuse to run without the protected environment
-        run: |
-          for name in DATABASE_URL DB_SSL_CA; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error title=Not configured::The production-backup environment is missing $name. Add it as an environment secret and re-run."
-              exit 2
-            fi
-          done
-        env:
-          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          DB_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
 
       - name: Take the snapshot
+        working-directory: app
         env:
           DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           DB_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
           DB_DRIVER: postgres
           NODE_ENV: production
         run: |
-          printf '%s' "$DB_SSL_CA" > "$RUNNER_TEMP/ca.pem"
-          chmod 600 "$RUNNER_TEMP/ca.pem"
+          printf '%s' "$DB_SSL_CA" > "$RUNNER_TEMP/ca.pem" && chmod 600 "$RUNNER_TEMP/ca.pem"
           export PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/ca.pem"
           npm ci --ignore-scripts --no-audit --no-fund
           npm run security:exposure -- --out "$RUNNER_TEMP/exposure-${{ inputs.label }}.json"
           sha256sum "$RUNNER_TEMP/exposure-${{ inputs.label }}.json" | tee "$RUNNER_TEMP/exposure.sha256"
 
-      - name: Attach the evidence
+      - name: Attach the evidence (private repository only)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -84,10 +84,7 @@ jobs:
             ${{ runner.temp }}/exposure-${{ inputs.label }}.json
             ${{ runner.temp }}/exposure.sha256
           retention-days: 90
-          if-no-files-found: warn
 
       - name: Destroy the certificate
         if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/ca.pem"
-          echo "The CA and any temporary file are gone; the runner is destroyed after this job."
+        run: rm -f "$RUNNER_TEMP/ca.pem"

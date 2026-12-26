@@ -433,6 +433,38 @@ requirement is only marked done when the code, a route and a test exist.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
 
+## 12e. The operations repository, restore preparation and read-back proof
+
+**Why a second repository.** GitHub will only manually dispatch a workflow that exists on
+a repository's default branch. The backup workflow lived on this feature branch, so it was
+unrunnable until PR #22 merged — and the backup has to exist *before* the merge. `ops/backup-repo/`
+is the complete private repository to push: its default branch holds the approved
+workflow, its protected `production-backup` environment holds the secrets, and its private
+releases hold the archives. The public repository no longer carries either workflow.
+
+**Reviewed-commit enforcement.** `approved-commits.txt` lists full 40-character SHAs. The
+guard job refuses a branch, a tag, a short SHA or an unlisted commit, and the backup job
+re-checks `git rev-parse HEAD` after checkout. `src/lib/backup/ops-repository.ts` and its
+tests cover the parsing and the workflow invariants.
+
+**Restore preparation.** `src/lib/backup/restore-prep.ts` creates `anon`, `authenticated`
+and `service_role` (NOLOGIN, no password, `service_role` BYPASSRLS, the client roles not)
+before `pg_restore --exit-on-error`, then reads them back and refuses the run if any is
+missing or has the wrong attributes. `--no-acl` is never used. Seven tests, including two
+against a real PGlite database.
+
+**Project identity.** `assertOeciProject` pins the pooler username
+(`postgres.afgjvlxvcxezjbodyumo`), the database (`postgres`), the pooler host shape, port
+5432 and `verify-full`; `assertLedgerIncludes` pins the migration history. Another
+Supabase project is refused, as is a direct (non-pooler) host.
+
+**Read-back proof.** A release that exists is not an archive that is intact. After publish
+the asset is downloaded again, re-hashed and compared with the verified digest and size,
+and the checksum asset must agree (`verifyReadBack`). The rule for `verify-only` is
+corrected: it checks the connection, identity, ledger and TLS and needs neither a
+destination nor a publishing token; `full` checks every destination requirement before
+the dump begins.
+
 ## 12d. Backup hardening: authenticated encryption, fail-closed destinations
 
 The remote backup no longer uses unauthenticated AES-CBC. `src/lib/backup/archive.ts`

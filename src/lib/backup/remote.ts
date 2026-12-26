@@ -210,3 +210,31 @@ export function renderReport(manifest: Manifest, reasons: string[]): string {
   lines.push("The passphrase for this archive is held separately and is not in this report, the workflow log, or the archive's storage location.");
   return lines.join("\n");
 }
+
+/**
+ * Proof that what reached storage is what was verified on the runner.
+ *
+ * Creating a release proves a release exists — not that it holds an intact copy of the
+ * archive. The asset is downloaded again and compared by digest and size, and the
+ * checksum sidecar is compared with the digest that was published, so an upload mistake
+ * costs a re-upload rather than a second production dump.
+ */
+export function verifyReadBack(input: {
+  localSha: string;
+  localBytes: number;
+  remoteSha: string;
+  remoteBytes: number;
+  checksumAssetSha: string | null;
+}): { ok: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!/^[0-9a-f]{64}$/.test(input.remoteSha)) reasons.push("the downloaded asset produced no usable digest");
+  if (input.remoteSha !== input.localSha) reasons.push("the stored archive does not match the verified digest");
+  if (input.remoteBytes !== input.localBytes) {
+    reasons.push(`the stored archive is ${input.remoteBytes} bytes, the verified archive is ${input.localBytes}`);
+  }
+  if (input.checksumAssetSha === null) reasons.push("the checksum asset could not be read back");
+  else if (input.checksumAssetSha.trim().split(/\s+/)[0] !== input.localSha) {
+    reasons.push("the checksum asset does not agree with the verified digest");
+  }
+  return { ok: reasons.length === 0, reasons };
+}

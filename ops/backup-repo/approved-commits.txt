@@ -1,0 +1,7 @@
+# Commits of Osborn419/overcomersembassychurchinternational that may run with
+# production secrets available. One full 40-character SHA per line. A branch name or a
+# tag can move, so neither is accepted; a person adds a line here after reviewing the
+# diff, and that line is itself reviewed.
+#
+# Add the commit that has been reviewed and CI-verified, for example:
+# 295791287544f2a4d0961515f7023aabb7b0a006

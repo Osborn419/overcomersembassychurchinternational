@@ -26,18 +26,22 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { authenticateArchive, encryptArchive, openVerifiedArchive } from "../../src/lib/backup/archive";
 import {
+  assertLedgerIncludes,
+  assertOeciProject,
   assertProductionUrl,
   isPrivateRepository,
   localEnvironment,
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
+import { PREPARE_ROLES_SQL, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
 import {
   CATALOG_SQL,
   compareCatalogs,
   decideVerdict,
   redactDatabaseUrl,
   renderReport,
+  verifyReadBack,
   type Catalog,
   type Manifest,
 } from "../../src/lib/backup/remote";
@@ -106,6 +110,8 @@ async function catalog(url: string, label: "source" | "restored"): Promise<Catal
 
 async function main() {
   /* ---------------------------------------------------------------- preflight */
+  const identity = assertOeciProject(sourceUrl);
+  if (!identity.ok) refuse(identity.reason);
   const url = assertProductionUrl(sourceUrl);
   if (!url.ok) refuse(url.reason);
   if (passphrase.length < 20) refuse("BACKUP_PASSPHRASE must be at least 20 characters.");
@@ -130,7 +136,11 @@ async function main() {
   if (probe.code !== 0) fail(`the production probe failed: ${probe.stderr.trim().slice(0, 300)}`);
   const [serverVersion, ssl] = probe.stdout.trim().split("|");
   if (ssl !== "true") refuse(`the connection reports ssl=${ssl}; refusing to dump over an unencrypted link.`);
-  log(`preflight ok: server ${serverVersion}, TLS verified against the bundled CA, ${redactDatabaseUrl(sourceUrl)}`);
+  const ledgerRows = await run("psql", [sourceUrl, "-X", "-q", "-A", "-t", "-c", "select name from public.schema_migrations order by name"], prodEnv);
+  if (ledgerRows.code !== 0) fail(`the migration ledger could not be read: ${ledgerRows.stderr.trim().slice(0, 300)}`);
+  const ledger = assertLedgerIncludes(ledgerRows.stdout.split("\n").map((line) => line.trim()).filter(Boolean), []);
+  if (!ledger.ok) refuse(`this is not the expected OECI schema history (missing: ${ledger.missing.join(", ") || "none"}; unexpected: ${ledger.unexpected.join(", ") || "none"})`);
+  log(`preflight ok: project ${identity.projectRef}, server ${serverVersion}, TLS verified against the bundled CA, ledger recognised, ${redactDatabaseUrl(sourceUrl)}`);
 
   if (mode !== "full") {
     log("verify-only mode: connection, TLS and certificate verified; nothing was dumped, and no destination was written to.");
@@ -173,6 +183,20 @@ async function main() {
   const restoreStart = Date.now();
   const created = await run("createdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", RESTORE_DB], localEnvironment());
   if (created.code !== 0) fail(`createdb failed: ${created.stderr.trim().slice(0, 300)}`);
+
+  const prepared = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], localEnvironment());
+  if (prepared.code !== 0) fail(`the restore database could not be prepared with the Supabase roles: ${prepared.stderr.trim().slice(0, 300)}`);
+  const roles = await run("psql", [restoreUrl, "-X", "-q", "-A", "-t", "-c",
+    "select rolname || '|' || rolsuper || '|' || rolbypassrls from pg_roles where rolname in ('anon','authenticated','service_role')"],
+  localEnvironment());
+  const roleRows = roles.stdout.split("\n").filter(Boolean).map((line) => {
+    const [rolname, rolsuper, rolbypassrls] = line.trim().split("|");
+    return { rolname, rolsuper: rolsuper === "t", rolbypassrls: rolbypassrls === "t" };
+  });
+  const present = assertRolesPresent(roleRows);
+  if (!present.ok) fail(`the restore database is missing required roles: ${present.missing.join(", ")}`);
+  const attributes = assertRoleAttributes(roleRows);
+  if (!attributes.ok) fail(`the restore roles do not match production attributes: ${attributes.problems.join("; ")}`);
 
   const restore = spawn("pg_restore", ["-d", RESTORE_DB, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error"], {
     env: { ...process.env, ...localEnvironment() },
@@ -279,7 +303,23 @@ async function publish(manifest: Manifest, sha256: string, repo: string, authent
 
   const listed = await run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"]);
   if (listed.code !== 0 || !listed.stdout.includes(name)) fail("the archive is not listed on the release after upload");
-  log(`published to the private release ${repo}@${tag}; the archive alone is useless without the passphrase`);
+
+  /* Creating a release proves a release exists, not that it holds the right bytes. */
+  const readBackDir = join(WORK, "readback");
+  mkdirSync(readBackDir, { recursive: true });
+  const downloaded = await run("gh", ["release", "download", tag, "--repo", repo, "--pattern", name, "--dir", readBackDir]);
+  if (downloaded.code !== 0) fail(`the archive could not be downloaded again for verification: ${downloaded.stderr.trim().slice(0, 300)}`);
+  const readBackPath = join(readBackDir, name);
+  const remoteSha = await sha256OfFile(readBackPath);
+  const remoteBytes = statSync(readBackPath).size;
+  const checksumDownload = await run("gh", ["release", "download", tag, "--repo", repo, "--pattern", `${name}.sha256`, "--dir", readBackDir]);
+  let checksumAssetSha: string | null = null;
+  if (checksumDownload.code === 0 && existsSync(join(readBackDir, `${name}.sha256`))) {
+    checksumAssetSha = readFileSync(join(readBackDir, `${name}.sha256`), "utf8");
+  }
+  const readBack = verifyReadBack({ localSha: sha256, localBytes: manifest.archive.bytes, remoteSha, remoteBytes, checksumAssetSha });
+  if (!readBack.ok) fail(`the published archive did not verify on read-back: ${readBack.reasons.join("; ")}`);
+  log(`read-back verified: the stored archive is ${remoteBytes} bytes with the same SHA-256, and the checksum asset agrees`);
 }
 
 /** Drops the restore database and removes every temporary file, confirming each one. */
