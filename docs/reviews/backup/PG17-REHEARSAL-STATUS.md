@@ -328,8 +328,30 @@ The source `public` schema carries a `PUBLIC=USAGE` ACL entry that the restored 
 does not. This is a real fidelity question about schema ACLs rather than a test artefact,
 and it is the next thing to investigate — the comparison was deliberately left strict.
 
-So: the workflow exists and executes PostgreSQL 17 with verified TLS, but **no run has
-passed**. The rehearsal is not complete.
+### Milestone 4.1 — the public-schema ACL, and where it stands
+
+Diagnosis: the reset dropped `public` and recreated it empty, so the destination lost the
+standard ACL initdb gives the schema (`pg_database_owner` owner, `USAGE` to `PUBLIC`). The
+archive's own `CREATE SCHEMA public` then built a schema with no `PUBLIC` entry, and the
+comparison correctly refused it.
+
+Correction under way: the reset now empties the schema instead of destroying it, and the
+restore is meant to skip only the archive's `SCHEMA - public` definition through a filtered
+TOC list, leaving ACL, owner and comment entries in place. `filterToc()` is unit-tested.
+
+**Blocked:** `pg_restore -l` rejects the decrypted custom archive when it arrives on stdin
+("input file does not appear to be a valid archive"), so the TOC cannot yet be read from the
+ciphertext-only pipeline. Two constraints collide — a plaintext dump must never touch the
+disk, and the TOC listing appears to need a seekable input. The next step is to resolve
+that, most likely by validating whether `pg_restore` can list from a non-seekable stream in
+17 and, if not, choosing a restore strategy that needs no TOC filtering while still
+preserving the destination's standard schema ACL.
+
+Latest failing run:
+https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51929700729
+
+So: the workflow executes PostgreSQL 17 with verified TLS and reaches the restore, but **no
+run has passed**. The rehearsal is not complete.
 
 ## Remaining work
 
