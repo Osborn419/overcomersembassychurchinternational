@@ -199,24 +199,33 @@ export async function encryptArchive(input: Readable, output: Writable, passphra
 }
 
 /** Streams the plaintext out of an already-authenticated archive. */
+/**
+ * Pipes authenticated ciphertext into a decipher, forwarding source errors.
+ *
+ * Exported so the forwarding itself can be tested with a source that emits a genuine
+ * `error` event, which a FileReadStream on a healthy file never does.
+ */
+export function pipeAuthenticatedCiphertext(
+  ciphertext: Readable,
+  authenticated: { encKey: Buffer; iv: Buffer },
+): ReturnType<typeof createDecipheriv> {
+  const decipher = createDecipheriv("aes-256-cbc", authenticated.encKey, authenticated.iv);
+  ciphertext.on("error", (error: Error) => {
+    zeroize(authenticated.encKey);
+    decipher.destroy(error);
+  });
+  decipher.on("error", () => zeroize(authenticated.encKey));
+  ciphertext.pipe(decipher);
+  return decipher;
+}
+
 export function openAuthenticatedArchive(path: string, authenticated: Awaited<ReturnType<typeof authenticateArchive>>) {
   const ciphertext = createReadStream(path, {
     start: HEADER_BYTES,
     end: HEADER_BYTES + authenticated.ciphertextBytes - 1,
   });
-  const decipher = createDecipheriv("aes-256-cbc", authenticated.encKey, authenticated.iv);
-
-  /* `pipe()` does not forward source errors: a failed read would leave the consumer
-     waiting forever and a restore could look successful. The error is re-emitted on the
-     decipher so the consumer sees it, and the key dies with the stream. */
-  const forward = (error: Error) => {
-    zeroize(authenticated.encKey);
-    decipher.destroy(error);
-  };
-  ciphertext.on("error", forward);
-  decipher.on("error", () => zeroize(authenticated.encKey));
-  ciphertext.pipe(decipher);
-  return decipher;
+  /* `pipe()` does not forward source errors; the helper does. */
+  return pipeAuthenticatedCiphertext(ciphertext, authenticated);
 }
 
 /** The one call the backup script uses: authenticate, then hand back a readable. */

@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { ArchiveAuthError, authenticateArchive, encryptArchive, zeroize } from "@/lib/backup/archive";
+import { ArchiveAuthError, authenticateArchive, encryptArchive, pipeAuthenticatedCiphertext, zeroize } from "@/lib/backup/archive";
 
 const PASSPHRASE = "a-passphrase-for-the-church-backup-2026";
 
@@ -102,6 +102,23 @@ test("a failing ciphertext source reaches the consumer and is never a silent suc
     }
   });
   assert.ok(authenticated.encKey.equals(Buffer.alloc(32)), "the decryption key is cleared on the failure path");
+});
+
+test("a genuine source error reaches the decipher consumer, and the key is cleared", async () => {
+  /* Not a truncation: the source emits data, then an actual error event. */
+  const source = new Readable({
+    read() {
+      this.push(Buffer.alloc(32, 5));
+      this.destroy(new Error("the storage layer dropped the read"));
+    },
+  });
+  const key = Buffer.alloc(32, 3);
+  const decipher = pipeAuthenticatedCiphertext(source, { encKey: key, iv: Buffer.alloc(16) });
+
+  await assert.rejects(async () => {
+    for await (const _chunk of decipher) void _chunk;
+  }, /dropped the read/);
+  assert.ok(key.equals(Buffer.alloc(32)), "the decryption key is zeroed when the source fails");
 });
 
 test("zeroize clears a key buffer and tolerates nothing", () => {
