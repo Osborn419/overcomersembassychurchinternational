@@ -103,7 +103,9 @@ export function compareCatalogs(source: Catalog, restored: Catalog): Difference[
 
   const schemaGrants = (catalog: Catalog) =>
     catalog.schema_grants.map((g) => `${g.schema_name}:${g.owner}:${g.privileges}`).sort().join("|");
-  if (schemaGrants(source) !== schemaGrants(restored)) push("schema grants", "the public schema owner differs");
+  if (schemaGrants(source) !== schemaGrants(restored)) {
+    push("schema grants", `the public schema differs: source ${schemaGrants(source) || "none"} / restored ${schemaGrants(restored) || "none"}`);
+  }
 
   const policies = (catalog: Catalog) =>
     catalog.policies
