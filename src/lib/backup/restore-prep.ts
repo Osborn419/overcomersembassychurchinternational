@@ -43,17 +43,51 @@ export function assertRolesPresent(
   return missing.length === 0 ? { ok: true } : { ok: false, missing };
 }
 
-/** `service_role` bypasses RLS; the client roles must not. */
+export type RoleAttributes = {
+  rolname: string;
+  rolsuper: boolean;
+  rolcanlogin: boolean;
+  rolinherit: boolean;
+  rolcreatedb: boolean;
+  rolcreaterole: boolean;
+  rolreplication: boolean;
+  rolbypassrls: boolean;
+  no_password: boolean;
+};
+
+/**
+ * Every attribute Supabase gives these roles, checked rather than assumed. A restore
+ * database whose roles differ from production is not a faithful restore, even if every
+ * row matches, because the grants it accepts are different ones.
+ */
 export function assertRoleAttributes(
-  rows: { rolname: string; rolsuper: boolean; rolbypassrls: boolean }[],
+  rows: RoleAttributes[],
 ): { ok: true } | { ok: false; problems: string[] } {
   const problems: string[] = [];
   for (const row of rows) {
-    if (row.rolsuper) problems.push(`${row.rolname} must not be a superuser`);
-    if (row.rolname === "service_role" && !row.rolbypassrls) problems.push("service_role must bypass RLS, as it does in production");
-    if ((row.rolname === "anon" || row.rolname === "authenticated") && row.rolbypassrls) {
-      problems.push(`${row.rolname} must not bypass RLS`);
+    const where = row.rolname;
+    if (row.rolsuper) problems.push(`${where} must not be a superuser`);
+    if (row.rolcanlogin) problems.push(`${where} must not be able to log in`);
+    if (row.rolinherit) problems.push(`${where} must not inherit privileges`);
+    if (row.rolcreatedb) problems.push(`${where} must not create databases`);
+    if (row.rolcreaterole) problems.push(`${where} must not create roles`);
+    if (row.rolreplication) problems.push(`${where} must not replicate`);
+    if (!row.no_password) problems.push(`${where} must have no password`);
+    const shouldBypass = where === "service_role";
+    if (row.rolbypassrls !== shouldBypass) {
+      problems.push(
+        shouldBypass ? "service_role must bypass RLS, as it does in production" : `${where} must not bypass RLS`,
+      );
     }
   }
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
 }
+
+/** The query that reads those attributes back from the restore database. */
+export const ROLE_ATTRIBUTES_SQL = `
+SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole,
+       rolreplication, rolbypassrls, (rolpassword IS NULL OR rolpassword IN ('', '********')) AS no_password
+  FROM pg_roles
+ WHERE rolname IN ('anon', 'authenticated', 'service_role')
+ ORDER BY rolname;
+`;

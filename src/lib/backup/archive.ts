@@ -111,12 +111,19 @@ export async function authenticateArchive(path: string, passphrase: string) {
   hmac.update(header.salt);
   hmac.update(header.iv);
 
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path, { start: HEADER_BYTES, end: HEADER_BYTES + header.ciphertextBytes - 1 });
-    stream.on("data", (chunk) => hmac.update(chunk as Buffer));
-    stream.on("error", reject);
-    stream.on("end", resolve);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const stream = createReadStream(path, { start: HEADER_BYTES, end: HEADER_BYTES + header.ciphertextBytes - 1 });
+      stream.on("data", (chunk) => hmac.update(chunk as Buffer));
+      stream.on("error", reject);
+      stream.on("end", resolve);
+    });
+  } catch (error) {
+    /* A read failure must not leave key material behind. */
+    zeroize(encKey);
+    zeroize(macKey);
+    throw error;
+  }
 
   const computed = hmac.digest();
   macKey.fill(0);

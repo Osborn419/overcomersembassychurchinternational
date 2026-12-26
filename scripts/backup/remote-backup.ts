@@ -34,7 +34,7 @@ import {
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
-import { PREPARE_ROLES_SQL, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
+import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
 import {
   CATALOG_SQL,
   compareCatalogs,
@@ -193,13 +193,20 @@ async function main() {
 
   const prepared = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], localEnvironment());
   if (prepared.code !== 0) fail(`the restore database could not be prepared with the Supabase roles: ${prepared.stderr.trim().slice(0, 300)}`);
-  const roles = await run("psql", [restoreUrl, "-X", "-q", "-A", "-t", "-c",
-    "select rolname || '|' || rolsuper || '|' || rolbypassrls from pg_roles where rolname in ('anon','authenticated','service_role')"],
-  localEnvironment());
-  const roleRows = roles.stdout.split("\n").filter(Boolean).map((line) => {
-    const [rolname, rolsuper, rolbypassrls] = line.trim().split("|");
-    return { rolname, rolsuper: rolsuper === "t", rolbypassrls: rolbypassrls === "t" };
-  });
+  const roles = await run("psql", [restoreUrl, "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1", "-c", ROLE_ATTRIBUTES_SQL], localEnvironment());
+  if (roles.code !== 0) fail(`the restore roles could not be read back: ${roles.stderr.trim().slice(0, 300)}`);
+  const roleRows = roles.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, noPassword] =
+        line.split("|");
+      const yes = (value: string) => value === "t";
+      return { rolname, rolsuper: yes(rolsuper), rolcanlogin: yes(rolcanlogin), rolinherit: yes(rolinherit),
+        rolcreatedb: yes(rolcreatedb), rolcreaterole: yes(rolcreaterole), rolreplication: yes(rolreplication),
+        rolbypassrls: yes(rolbypassrls), no_password: yes(noPassword) };
+    });
   const present = assertRolesPresent(roleRows);
   if (!present.ok) fail(`the restore database is missing required roles: ${present.missing.join(", ")}`);
   const attributes = assertRoleAttributes(roleRows);

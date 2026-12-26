@@ -18,6 +18,11 @@ import { assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/ba
 import { PREPARE_ROLES_SQL, REQUIRED_ROLES, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
 
+const cleanRole = (rolname: string) => ({
+  rolname, rolsuper: false, rolcanlogin: false, rolinherit: false, rolcreatedb: false,
+  rolcreaterole: false, rolreplication: false, rolbypassrls: rolname === "service_role", no_password: true,
+});
+
 const SHA = "295791287544f2a4d0961515f7023aabb7b0a006";
 const URL_OK =
   `postgresql://postgres.${OECI_PROJECT_REF}:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`;
@@ -112,8 +117,11 @@ test("the restore is prepared with the Supabase roles before anything is restore
   await pg.exec(PREPARE_ROLES_SQL);
   await pg.exec(PREPARE_ROLES_SQL); // idempotent: running it twice is not an error
 
-  const after = await pg.query<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>(
-    "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')",
+  const after = await pg.query<{
+    rolname: string; rolsuper: boolean; rolcanlogin: boolean; rolinherit: boolean; rolcreatedb: boolean;
+    rolcreaterole: boolean; rolreplication: boolean; rolbypassrls: boolean; no_password: boolean;
+  }>(
+    "SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, (rolpassword IS NULL OR rolpassword IN ('', '********')) AS no_password FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')",
   );
   const present = assertRolesPresent(after.rows);
   assert.deepEqual(present, { ok: true });
@@ -133,11 +141,26 @@ test("an incomplete restore database is refused", () => {
   if (!incomplete.ok) assert.deepEqual(incomplete.missing, ["service_role"]);
 
   const wrongAttributes = assertRoleAttributes([
-    { rolname: "anon", rolsuper: false, rolbypassrls: true },
-    { rolname: "service_role", rolsuper: false, rolbypassrls: false },
+    { ...cleanRole("anon"), rolbypassrls: true },
+    { ...cleanRole("service_role"), rolbypassrls: false },
   ]);
   assert.equal(wrongAttributes.ok, false);
   if (!wrongAttributes.ok) assert.equal(wrongAttributes.problems.length, 2);
+
+  /* Each attribute is checked on its own, so one mistake cannot hide behind another. */
+  const misconfigurations: [keyof ReturnType<typeof cleanRole>, string][] = [
+    ["rolsuper", "superuser"], ["rolcanlogin", "log in"], ["rolinherit", "inherit"],
+    ["rolcreatedb", "create databases"], ["rolcreaterole", "create roles"],
+    ["rolreplication", "replicate"], ["no_password", "no password"],
+  ];
+  for (const [field, wording] of misconfigurations) {
+    const row = { ...cleanRole("anon"), [field]: field === "no_password" ? false : true };
+    const result = assertRoleAttributes([row]);
+    assert.equal(result.ok, false, `${String(field)} must be rejected`);
+    if (!result.ok) {
+      assert.ok(result.problems.some((problem) => problem.includes(wording)), `${String(field)} says "${wording}": ${result.problems.join("; ")}`);
+    }
+  }
 });
 
 test("a read-back that differs is refused, and says which part", () => {
