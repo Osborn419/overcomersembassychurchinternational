@@ -16,7 +16,27 @@ That is the Supabase **Data API** (PostgREST) surface. It is reachable by anyone
 holds the project's `anon` key, from anywhere on the internet, with no session.
 
 
-## 1a. Verified inventory (supabase and vercel connectors, 2026-12-27)
+## 0. The order to do this in
+
+This is the only sequence in this document; if any later section appears to disagree,
+this list wins.
+
+1. **Preserve pre-change evidence** — API gateway logs if they still exist, and
+   `npm run security:exposure -- --out exposure-before.json`.
+2. **Check external consumers** — repository, environment variables, Edge Functions,
+   webhooks, cron, and a direct question to the office about spreadsheets and forms.
+3. **Disable the Data API** if that check is clean (section 1c).
+4. **Migrate any consumer** onto the publishable/secret keys.
+5. **Retire the legacy `anon`/`service_role` keys** only once their dependencies are
+   resolved (section 1b). Reversible until step 6.
+6. **Consider rotating the JWT signing secret last**, with the consequences understood:
+   it invalidates every legacy key and every GoTrue-issued JWT at once.
+7. **Apply migration 014** as the permanent database fix, after a verified backup.
+
+Steps 3 and 5 are containment; step 7 is the fix. None of them is a substitute for the
+others, and none has been performed.
+
+## 1a. Verified inventory (supabase and vercel connectors, 2026-12-03)
 
 Read-only. No SQL was executed, no setting changed, no key value is reproduced here.
 

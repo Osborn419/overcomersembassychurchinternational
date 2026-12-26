@@ -22,13 +22,13 @@ on:
         type: choice
         options: [verify-only, full]
       storage:
-        description: "Where the encrypted archive goes"
+        description: "Where the encrypted archive goes (s3 and sftp are not implemented end to end and are not offered)"
         required: true
         default: github-release
         type: choice
-        options: [github-release, s3, sftp]
+        options: [github-release]
       target:
-        description: "Release repo (owner/private-repo), s3://bucket/prefix, or user@host:/path"
+        description: "Dedicated PRIVATE release repository, owner/repo. Required; never inferred."
         required: false
         default: ""
         type: string
@@ -104,9 +104,6 @@ jobs:
           BACKUP_TARGET: ${{ inputs.target }}
           BACKUP_MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ secrets.BACKUP_PUBLISH_TOKEN }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_AWS_REGION }}
         run: |
           node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
             scripts/backup/remote-backup.ts | tee -a "$RUNNER_TEMP/backup.log"

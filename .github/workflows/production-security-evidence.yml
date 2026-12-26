@@ -1,0 +1,93 @@
+# Production security evidence, read-only, on a runner.
+#
+# Manual dispatch only, behind the same protected environment as the backup. The script
+# selects structure, permissions, RLS flags and aggregate counts; it never selects a
+# row's contents. Two dispatches - before and after - give the incident record its
+# pair of snapshots, each with a SHA-256 of its own body.
+#
+# It cannot modify production: the SQL contains no INSERT, UPDATE, DELETE, DDL or GRANT,
+# and src/lib/backup/workflow.test.ts enforces that.
+name: Production security evidence (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Which side of the change is this snapshot?"
+        required: true
+        default: before
+        type: choice
+        options: [before, after, followup]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-security-evidence
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production-backup
+      url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install the PostgreSQL client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Refuse to run without the protected environment
+        run: |
+          for name in DATABASE_URL DB_SSL_CA; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Not configured::The production-backup environment is missing $name. Add it as an environment secret and re-run."
+              exit 2
+            fi
+          done
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          DB_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+
+      - name: Take the snapshot
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          DB_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+          DB_DRIVER: postgres
+          NODE_ENV: production
+        run: |
+          printf '%s' "$DB_SSL_CA" > "$RUNNER_TEMP/ca.pem"
+          chmod 600 "$RUNNER_TEMP/ca.pem"
+          export PGSSLMODE=verify-full PGSSLROOTCERT="$RUNNER_TEMP/ca.pem"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run security:exposure -- --out "$RUNNER_TEMP/exposure-${{ inputs.label }}.json"
+          sha256sum "$RUNNER_TEMP/exposure-${{ inputs.label }}.json" | tee "$RUNNER_TEMP/exposure.sha256"
+
+      - name: Attach the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exposure-${{ inputs.label }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/exposure-${{ inputs.label }}.json
+            ${{ runner.temp }}/exposure.sha256
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Destroy the certificate
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/ca.pem"
+          echo "The CA and any temporary file are gone; the runner is destroyed after this job."

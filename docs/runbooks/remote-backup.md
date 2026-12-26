@@ -13,8 +13,8 @@ runner and is destroyed when it finishes.
 | Approve the run | GitHub environment `production-backup` | No unattended production dump exists |
 | Connect | Session pooler, port 5432, `sslmode=verify-full`, Supabase Root 2021 CA | TLS is verified; the transaction pooler is refused because it cannot stream a dump |
 | Dump | `pg_dump -Fc -Z1 --no-owner --schema=public --lock-wait-timeout=30000` | One connection, one short lock wait |
-| Encrypt | `openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt` as a pipe | A plaintext dump never touches a disk |
-| Checksum | SHA-256 of the encrypted archive | The archive that is stored is the archive that was verified |
+| Encrypt and authenticate | AES-256-CBC with HMAC-SHA256 over the header and ciphertext, encryption and authentication keys derived separately from the passphrase (scrypt + HKDF), as a pipe | A plaintext dump never touches a disk, and a modified archive is refused **before** anything is restored |
+| Checksum | Streaming SHA-256 of the encrypted archive | The archive that is stored is the archive that was verified, without holding it in memory |
 | Restore | Throwaway PostgreSQL 17 service container | The archive is recoverable, not merely present |
 | Compare | `CATALOG_SQL` on both sides | Tables, row counts, row digests, grants, policies, RLS, constraints, sequences and the migration ledger all match |
 | Publish | The chosen storage adapter | The archive reaches storage you control, not an expiring CI artifact |
@@ -40,23 +40,38 @@ already have; none requires a purchase.
    - `BACKUP_DATABASE_URL` (session pooler URL, `?sslmode=verify-full`)
    - `BACKUP_PASSPHRASE` (see below)
    - `BACKUP_SSL_CA` (the Supabase Root 2021 certificate body)
-4. Dispatch with `storage: github-release`, `target: <owner>/oeci-backups`.
+4. Dispatch with `storage: github-release`, `target: <owner>/oeci-backups`. The target is
+   **required**: it is never inferred from the repository running the workflow. Before a
+   single byte is published, the script asks the API whether that repository is private
+   and stops if it is not.
 
 Each run creates one release tagged `backup-<timestamp>` holding the encrypted archive
 and its `.sha256`. Delete old releases only after an older restore has been verified.
 
-### B. S3-compatible bucket
+### Not offered yet: S3 and SFTP
+
+The workflow's storage input offers **only `github-release`**. S3 and SFTP have the
+beginnings of a code path but no end-to-end authentication and no post-upload
+verification, and an adapter that half-works is worse than one that is absent: the
+script refuses them with a message rather than pretending. When they are completed —
+signed upload, server-side encryption confirmed, and a read-back comparison — they can
+be offered again.
+
+### B. S3-compatible bucket (not implemented end to end)
 
 A bucket with versioning and default SSE, an access key restricted to
 `s3:PutObject`, `s3:ListBucket` on one prefix. Secrets: `BACKUP_AWS_ACCESS_KEY_ID`,
 `BACKUP_AWS_SECRET_ACCESS_KEY`, `BACKUP_AWS_REGION`. Dispatch with `storage: s3`,
 `target: s3://<bucket>/oeci`.
 
-### C. SFTP/SSH host
+### C. SFTP/SSH host (not implemented end to end)
 
 A host you already pay for, an SSH key with write access to one directory, and host-key
 pinning (`StrictHostKeyChecking=yes` is on; the host key must already be known to the
 runner, so prefer A or B unless you have this ready).
+
+The publishing token is a fine-grained PAT with `Contents: read and write` on the
+backup repository **only** — nothing else, no other repository, no organisation scope.
 
 **No adapter is configured today.** Until one is, the workflow stops at preflight and
 says which secret is missing. That is deliberate: a backup that cannot reach permanent

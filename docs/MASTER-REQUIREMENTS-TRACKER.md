@@ -433,6 +433,37 @@ requirement is only marked done when the code, a route and a test exist.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
 
+## 12d. Backup hardening: authenticated encryption, fail-closed destinations
+
+The remote backup no longer uses unauthenticated AES-CBC. `src/lib/backup/archive.ts`
+implements encrypt-then-MAC: AES-256-CBC for confidentiality, HMAC-SHA256 over the magic,
+salt, IV and ciphertext for authenticity, with the two keys derived independently from
+the passphrase (scrypt N=2^15, then HKDF with distinct labels). The archive is
+authenticated **before** anything is decrypted or restored; a modified header,
+ciphertext, tag, a truncated file or a wrong passphrase is refused. Nine tests modify
+real bytes on disk and prove each refusal.
+
+`src/lib/backup/production-connection.ts` centralises the connection rules: every
+production call (probe, dump, source catalog) uses `PGSSLMODE=verify-full` with
+`PGSSLROOTCERT` pinned to the bundled Supabase CA, the transaction pooler and a URL
+without `verify-full` are refused before a socket opens, and the local restore target is
+a separate environment with TLS disabled and no password. Ten tests cover the rules.
+
+Fail-closed publishing: `BACKUP_TARGET` is required and never inferred from
+`GITHUB_REPOSITORY`; the destination is read back from the API and must report
+`private: true` or nothing is uploaded; only `github-release` is offered, because S3 and
+SFTP have no end-to-end authentication or read-back verification and a half-working
+adapter is worse than an absent one.
+
+Operational correctness: both dump and restore exit codes are checked, streams carry
+error handlers, the checksum is a streaming SHA-256, the working directory is
+`RUNNER_TEMP` (the same one the workflow empties), `dropdb` failure is reported as a
+warning instead of a success, and the archive, certificate, report and manifest are
+removed with a positive check. `src/lib/backup/workflow.test.ts` (10 tests) asserts the
+safety envelope itself: manual dispatch only, protected environment, typed confirmation,
+concurrency, no archive in artifacts, only working adapters offered, and that the
+evidence script contains no writing statement.
+
 ## 12c. Remote backup, and the corrected key strategy
 
 **Remote backup (no load on the owner's PC).** `.github/workflows/production-backup.yml`

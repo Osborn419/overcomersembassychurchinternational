@@ -1,28 +1,37 @@
 /**
  * A production backup that does no work on the owner's computer.
  *
- * This runs on a GitHub-hosted runner (`.github/workflows/production-backup.yml`,
- * manual dispatch only, behind a protected environment). It dumps through the verified
- * Session Pooler connection, encrypts the stream with AES-256 as it goes — a plaintext
- * dump never touches a disk — restores into a temporary database on the runner, and
- * compares the two catalogs before reporting.
+ * Runs on a GitHub-hosted runner (`.github/workflows/production-backup.yml`, manual
+ * dispatch, protected environment). It dumps through the verified Session Pooler,
+ * encrypt-then-MACs the stream as it goes — a plaintext dump never touches a disk —
+ * authenticates the archive, restores it into a throwaway database, compares the two
+ * catalogs, and only then publishes to a private destination.
  *
  *   node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
  *     scripts/backup/remote-backup.ts
  *
- * Environment (all secrets come from the protected environment, never from the repo):
- *   BACKUP_DATABASE_URL   postgres://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=verify-full
- *   BACKUP_PASSPHRASE     at least 20 characters; held separately from the archive
- *   BACKUP_SSL_CA         the CA certificate body (Supabase Root 2021)
- *   BACKUP_STORAGE        github-release | s3 | sftp
- *   BACKUP_TARGET         release tag / bucket+prefix / user@host:/path
- *   GH_TOKEN, AWS_* , or SSH_KEY for the chosen adapter
+ * Environment (secrets come from the protected environment, never from the repo):
+ *   BACKUP_DATABASE_URL   session pooler URL with ?sslmode=verify-full
+ *   BACKUP_PASSPHRASE     at least 20 characters, held separately from the archive
+ *   BACKUP_SSL_CA         the Supabase Root 2021 certificate body
+ *   BACKUP_TARGET         the dedicated PRIVATE backup repository, owner/repo
+ *   BACKUP_STORAGE        github-release (the only adapter implemented end to end)
+ *   GH_TOKEN              a fine-grained token with Contents:write on BACKUP_TARGET only
  */
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
+import { authenticateArchive, encryptArchive, openVerifiedArchive } from "../../src/lib/backup/archive";
+import {
+  assertProductionUrl,
+  isPrivateRepository,
+  localEnvironment,
+  productionEnvironment,
+  resolveReleaseRepo,
+} from "../../src/lib/backup/production-connection";
 import {
   CATALOG_SQL,
   compareCatalogs,
@@ -33,26 +42,25 @@ import {
   type Manifest,
 } from "../../src/lib/backup/remote";
 
-const WORK = join(tmpdir(), `oeci-backup-${randomUUID()}`);
+/* The runner's own temp directory: the same one the workflow empties afterwards. */
+const WORK = join(process.env.RUNNER_TEMP ?? tmpdir(), `oeci-backup-${randomUUID()}`);
 const ARCHIVE = join(WORK, "oeci-production.dump.enc");
 const REPORT = join(WORK, "backup-report.md");
+const CA_PATH = join(WORK, "ca.pem");
 const RESTORE_DB = `oeci_verify_${Date.now()}`;
 
-const mode = process.env.BACKUP_MODE ?? "full";
+const mode = process.env.BACKUP_MODE ?? "verify-only";
 const sourceUrl = process.env.BACKUP_DATABASE_URL ?? "";
 const passphrase = process.env.BACKUP_PASSPHRASE ?? "";
 const storage = process.env.BACKUP_STORAGE ?? "github-release";
 const target = process.env.BACKUP_TARGET ?? "";
+const restoreUrl = `postgresql://postgres@127.0.0.1:5432/${RESTORE_DB}`;
 
 const startedAt = new Date().toISOString();
 const cpuStart = process.cpuUsage();
 
 function log(message: string) {
-  // Every line is sanitised: a URL or a passphrase must never reach a workflow log.
-  const safe = message
-    .replaceAll(sourceUrl, redactDatabaseUrl(sourceUrl))
-    .replaceAll(passphrase, "***");
-  console.log(safe);
+  console.log(message.replaceAll(sourceUrl, redactDatabaseUrl(sourceUrl)).replaceAll(passphrase, "***"));
 }
 
 function fail(message: string): never {
@@ -65,27 +73,28 @@ function refuse(message: string): never {
   process.exit(2);
 }
 
-async function run(command: string, args: string[], options: { env?: NodeJS.ProcessEnv; input?: string } = {}) {
-  return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-    const child = spawn(command, args, { env: { ...process.env, ...options.env }, stdio: ["pipe", "pipe", "pipe"] });
+async function run(command: string, args: string[], env: Record<string, string> = {}) {
+  return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    if (options.input) child.stdin.end(options.input);
-    else child.stdin.end();
+    child.on("error", reject);
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
 }
 
+/** A streaming digest: the file is never held in memory. */
 async function sha256OfFile(path: string): Promise<string> {
   const hash = createHash("sha256");
-  hash.update(readFileSync(path));
+  await finished(createReadStream(path).on("data", (chunk) => hash.update(chunk)));
   return hash.digest("hex");
 }
 
-async function psqlCatalog(url: string, label: string): Promise<Catalog> {
-  const result = await run("psql", [url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", CATALOG_SQL]);
+async function catalog(url: string, label: "source" | "restored"): Promise<Catalog> {
+  const env = label === "source" ? productionEnvironment(CA_PATH) : localEnvironment();
+  const result = await run("psql", [url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", CATALOG_SQL], env);
   if (result.code !== 0) fail(`reading the ${label} catalog failed: ${result.stderr.trim().slice(0, 400)}`);
   const line = result.stdout.trim().split("\n").filter(Boolean).pop() ?? "";
   try {
@@ -97,184 +106,204 @@ async function psqlCatalog(url: string, label: string): Promise<Catalog> {
 
 async function main() {
   /* ---------------------------------------------------------------- preflight */
-  if (!sourceUrl) refuse("BACKUP_DATABASE_URL is not set.");
-  if (!/sslmode=verify-full/.test(sourceUrl)) refuse("the connection string must carry sslmode=verify-full; TLS is never downgraded.");
-  if (!/pooler\.supabase\.com:5432/.test(sourceUrl)) {
-    refuse("the connection must be the session pooler on port 5432 (the transaction pooler cannot stream a dump).");
-  }
+  const url = assertProductionUrl(sourceUrl);
+  if (!url.ok) refuse(url.reason);
   if (passphrase.length < 20) refuse("BACKUP_PASSPHRASE must be at least 20 characters.");
   if (!process.env.BACKUP_SSL_CA) refuse("BACKUP_SSL_CA is required: verify-full needs the certificate to verify against.");
-  if (!["github-release", "s3", "sftp"].includes(storage)) refuse(`unknown storage adapter: ${storage}`);
-  if (storage !== "github-release" && !target) refuse("BACKUP_TARGET is required for this storage adapter.");
+  if (storage !== "github-release") {
+    refuse(`the ${storage} adapter is not implemented end to end; only github-release is offered. Refusing rather than half-working.`);
+  }
+  const repo = resolveReleaseRepo(target);
+  if (!repo.ok) refuse(repo.reason);
 
   mkdirSync(WORK, { recursive: true });
-  const caPath = join(WORK, "ca.pem");
-  writeFileSync(caPath, process.env.BACKUP_SSL_CA, { mode: 0o600 });
+  writeFileSync(CA_PATH, process.env.BACKUP_SSL_CA, { mode: 0o600 });
 
-  const env = {
-    PGSSLMODE: "verify-full",
-    PGSSLROOTCERT: caPath,
-    PGCONNECT_TIMEOUT: "20",
-    PGOPTIONS: "",
-    PGSERVICEFILE: "",
-  };
-
+  const prodEnv = productionEnvironment(CA_PATH);
   const version = await run("pg_dump", ["--version"]);
-  const serverRow = await run("psql", [sourceUrl, "-X", "-q", "-A", "-t", "-c",
-    "select current_setting('server_version') || '|' || (select coalesce(ssl::text,'false') from pg_stat_ssl where pid = pg_backend_pid())"]);
-  if (serverRow.code !== 0) fail(`the production probe failed: ${serverRow.stderr.trim().slice(0, 300)}`);
-  const [serverVersion, ssl] = serverRow.stdout.trim().split("|");
+  const probe = await run(
+    "psql",
+    [sourceUrl, "-X", "-q", "-A", "-t", "-c",
+      "select current_setting('server_version') || '|' || (select coalesce(ssl::text,'false') from pg_stat_ssl where pid = pg_backend_pid())"],
+    prodEnv,
+  );
+  if (probe.code !== 0) fail(`the production probe failed: ${probe.stderr.trim().slice(0, 300)}`);
+  const [serverVersion, ssl] = probe.stdout.trim().split("|");
   if (ssl !== "true") refuse(`the connection reports ssl=${ssl}; refusing to dump over an unencrypted link.`);
-  log(`preflight ok: server ${serverVersion}, TLS on, ${redactDatabaseUrl(sourceUrl)}`);
+  log(`preflight ok: server ${serverVersion}, TLS verified against the bundled CA, ${redactDatabaseUrl(sourceUrl)}`);
+
+  if (mode !== "full") {
+    log("verify-only mode: connection, TLS and certificate verified; nothing was dumped, and no destination was written to.");
+    return;
+  }
 
   /* --------------------------------------------------------------------- dump */
-  if (mode !== "verify-only") {
-    const dumpStart = Date.now();
-    const dump = spawn("pg_dump", [
-      "-Fc", "-Z1", "--no-owner", "--schema=public", "--lock-wait-timeout=30000", sourceUrl,
-    ], { env: { ...process.env, ...env } });
-    const encrypt = spawn("openssl", [
-      "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-salt",
-      "-pass", "env:BACKUP_PASSPHRASE", "-out", ARCHIVE,
-    ], { env: { ...process.env, BACKUP_PASSPHRASE: passphrase } });
+  const dumpStart = Date.now();
+  const dump = spawn("pg_dump", ["-Fc", "-Z1", "--no-owner", "--schema=public", "--lock-wait-timeout=30000", sourceUrl], {
+    env: { ...process.env, ...prodEnv },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let dumpError = "";
+  dump.stderr.on("data", (chunk) => (dumpError += chunk));
+  const dumpExit = new Promise<number>((resolve, reject) => {
+    dump.on("error", reject);
+    dump.on("close", (code) => resolve(code ?? 1));
+  });
 
-    /* The plaintext never lands on a disk: pg_dump's stdout is openssl's stdin. */
-    dump.stdout.pipe(encrypt.stdin);
-    let dumpErr = "";
-    let encErr = "";
-    dump.stderr.on("data", (chunk) => (dumpErr += chunk));
-    encrypt.stderr.on("data", (chunk) => (encErr += chunk));
-    const dumpCode = await new Promise<number>((resolve) => dump.on("close", (code) => resolve(code ?? 1)));
-    const encCode = await new Promise<number>((resolve) => encrypt.on("close", (code) => resolve(code ?? 1)));
-    if (dumpCode !== 0) fail(`pg_dump failed (exit ${dumpCode}): ${dumpErr.trim().slice(0, 400)}`);
-    if (encCode !== 0) fail(`encryption failed (exit ${encCode}): ${encErr.trim().slice(0, 400)}`);
-    const dumpSeconds = (Date.now() - dumpStart) / 1000;
-    const bytes = statSync(ARCHIVE).size;
-    const sha256 = await sha256OfFile(ARCHIVE);
-    log(`dump + encrypt: ${bytes} bytes in ${dumpSeconds}s, sha256 ${sha256}`);
+  /* pg_dump stdout goes straight into the encrypting stream: no plaintext file. */
+  await encryptArchive(dump.stdout, createWriteStream(ARCHIVE, { mode: 0o600 }), passphrase);
+  const dumpCode = await dumpExit;
+  if (dumpCode !== 0) fail(`pg_dump failed (exit ${dumpCode}): ${dumpError.trim().slice(0, 400)}`);
 
-    /* ------------------------------------------------------------------ restore */
-    const restoreStart = Date.now();
-    const created = await run("createdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", RESTORE_DB],
-      { env: { PGSSLMODE: "disable", PGPASSWORD: "", NODE_ENV: process.env.NODE_ENV ?? "production" } });
-    if (created.code !== 0) fail(`createdb failed: ${created.stderr.trim().slice(0, 300)}`);
+  const dumpSeconds = (Date.now() - dumpStart) / 1000;
+  const bytes = statSync(ARCHIVE).size;
+  const sha256 = await sha256OfFile(ARCHIVE);
+  log(`dump + encrypt-then-MAC: ${bytes} bytes in ${dumpSeconds}s, sha256 ${sha256}`);
 
-    const decrypt = spawn("openssl", [
-      "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-pass", "env:BACKUP_PASSPHRASE",
-    ], { env: { ...process.env, BACKUP_PASSPHRASE: passphrase } });
-    const restore = spawn("pg_restore", ["-d", RESTORE_DB, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error"],
-      { env: { ...process.env, PGSSLMODE: "disable", PGPASSWORD: "" } });
-    decrypt.stdout.pipe(restore.stdin);
-    createReadStream(ARCHIVE).pipe(decrypt.stdin);
-    const restoreCode = await new Promise<number>((resolve) => restore.on("close", (code) => resolve(code ?? 1)));
-    if (restoreCode !== 0) fail(`pg_restore failed (exit ${restoreCode}); the archive may not be recoverable.`);
-    const restoreSeconds = (Date.now() - restoreStart) / 1000;
-
-    /* ----------------------------------------------------------------- compare */
-    const compareStart = Date.now();
-    const restoreUrl = `postgres://postgres@127.0.0.1:5432/${RESTORE_DB}?sslmode=disable`;
-    const [sourceCatalog, restoredCatalog] = [await psqlCatalog(sourceUrl, "source"), await psqlCatalog(restoreUrl, "restored")];
-    const differences = compareCatalogs(sourceCatalog, restoredCatalog);
-    const compareSeconds = (Date.now() - compareStart) / 1000;
-
-    const decided = decideVerdict({
-      differences,
-      archiveBytes: bytes,
-      cipher: "aes-256-cbc/pbkdf2",
-      restoredTableCount: restoredCatalog.tables.length,
-    });
-
-    const reasons = decided.reasons;
-    const cpu = process.cpuUsage(cpuStart);
-    const manifest: Manifest = {
-      schema: "oeci.remote-backup/1",
-      startedAtUtc: startedAt,
-      finishedAtUtc: new Date().toISOString(),
-      mode,
-      serverVersion,
-      pgDumpVersion: version.stdout.trim(),
-      source: {
-        host: hostname(),
-        database: "public schema",
-        ssl: "verify-full",
-        connections: 3,
-      },
-      archive: { name: `oeci-production-${startedAt.slice(0, 10)}.dump.enc`, bytes, sha256, cipher: "AES-256-CBC (PBKDF2, 600000 iterations)" },
-      restore: { database: RESTORE_DB, seconds: restoreSeconds },
-      timings: { dumpSeconds, encryptSeconds: 0, restoreSeconds, compareSeconds },
-      resources: {
-        cpuSeconds: Math.round(((cpu.user + cpu.system) / 1e6) * 10) / 10,
-        peakMemoryMb: readPeakMemoryMb(),
-      },
-      differences,
-      verdict: decided.verdict,
-    };
-
-    const report = renderReport(manifest, reasons);
-    writeFileSync(REPORT, report);
-    writeFileSync(join(WORK, "manifest.json"), JSON.stringify(manifest, null, 2));
-    console.log(report);
-
-    /* ----------------------------------------------------------------- publish */
-    if (manifest.verdict === "verified") await publish(manifest, ARCHIVE, sha256);
-    await cleanUp(RESTORE_DB);
-    if (manifest.verdict !== "verified") fail(`verification failed: ${reasons.join("; ")}`);
-  } else {
-    log("verify-only mode: the connection, TLS and certificates were checked; nothing was dumped.");
+  /* ------------------------------------------------------- authenticate first */
+  let verified;
+  try {
+    verified = await authenticateArchive(ARCHIVE, passphrase);
+    log("the archive authenticated: HMAC-SHA256 over the header and ciphertext matches");
+  } catch (error) {
+    fail(`the archive did not authenticate, so nothing was restored: ${error instanceof Error ? error.message : String(error)}`);
   }
+
+  /* ------------------------------------------------------------------ restore */
+  const restoreStart = Date.now();
+  const created = await run("createdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", RESTORE_DB], localEnvironment());
+  if (created.code !== 0) fail(`createdb failed: ${created.stderr.trim().slice(0, 300)}`);
+
+  const restore = spawn("pg_restore", ["-d", RESTORE_DB, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error"], {
+    env: { ...process.env, ...localEnvironment() },
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  let restoreError = "";
+  restore.stderr.on("data", (chunk) => (restoreError += chunk));
+  const restoreExit = new Promise<number>((resolve, reject) => {
+    restore.on("error", reject);
+    restore.on("close", (code) => resolve(code ?? 1));
+  });
+
+  const { stream } = await openVerifiedArchive(ARCHIVE, passphrase);
+  stream.on("error", (error) => fail(`the decryption stream failed: ${error.message}`));
+  stream.pipe(restore.stdin);
+  const restoreCode = await restoreExit;
+  if (restoreCode !== 0) fail(`pg_restore failed (exit ${restoreCode}): ${restoreError.trim().slice(0, 400)}`);
+  const restoreSeconds = (Date.now() - restoreStart) / 1000;
+
+  /* ----------------------------------------------------------------- compare */
+  const compareStart = Date.now();
+  const [sourceCatalog, restoredCatalog] = [await catalog(sourceUrl, "source"), await catalog(restoreUrl, "restored")];
+  const differences = compareCatalogs(sourceCatalog, restoredCatalog);
+  const compareSeconds = (Date.now() - compareStart) / 1000;
+
+  const decided = decideVerdict({
+    differences,
+    archiveBytes: bytes,
+    cipher: "aes-256-cbc + hmac-sha256 (encrypt-then-MAC)",
+    restoredTableCount: restoredCatalog.tables.length,
+  });
+
+  const cpu = process.cpuUsage(cpuStart);
+  const manifest: Manifest = {
+    schema: "oeci.remote-backup/1",
+    startedAtUtc: startedAt,
+    finishedAtUtc: new Date().toISOString(),
+    mode,
+    serverVersion,
+    pgDumpVersion: version.stdout.trim(),
+    source: { host: hostname(), database: url.database, ssl: "verify-full", connections: 3 },
+    archive: {
+      name: `oeci-production-${startedAt.slice(0, 10)}.dump.enc`,
+      bytes,
+      sha256,
+      cipher: "AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC, separate keys)",
+    },
+    restore: { database: RESTORE_DB, seconds: restoreSeconds },
+    timings: { dumpSeconds, encryptSeconds: 0, restoreSeconds, compareSeconds },
+    resources: { cpuSeconds: Math.round(((cpu.user + cpu.system) / 1e6) * 10) / 10, peakMemoryMb: readPeakMemoryMb() },
+    differences,
+    verdict: decided.verdict,
+  };
+
+  const report = renderReport(manifest, decided.reasons);
+  writeFileSync(REPORT, report);
+  writeFileSync(join(WORK, "manifest.json"), JSON.stringify(manifest, null, 2));
+  console.log(report);
+
+  if (decided.verdict === "verified") await publish(manifest, sha256, repo.repo, verified.ciphertextBytes);
+  else log("::error title=Verification failed::nothing was published; the archive stays on the runner, which is destroyed with this job.");
+
+  await cleanUp();
+
+  if (decided.verdict !== "verified") fail(`verification failed: ${decided.reasons.join("; ")}`);
 }
 
 function readPeakMemoryMb(): number | null {
   try {
-    const status = readFileSync("/proc/self/status", "utf8");
-    const match = /VmHWM:\s+(\d+) kB/.exec(status);
+    const match = /VmHWM:\s+(\d+) kB/.exec(readFileSync("/proc/self/status", "utf8"));
     return match ? Math.round(Number(match[1]) / 1024) : null;
   } catch {
     return null;
   }
 }
 
-async function publish(manifest: Manifest, archivePath: string, sha256: string) {
+async function publish(manifest: Manifest, sha256: string, repo: string, authenticatedBytes: number) {
+  /* The destination must be private, and we ask rather than assume. */
+  const metadata = await run("gh", ["api", `repos/${repo}`]);
+  if (metadata.code !== 0) {
+    fail(`the destination ${repo} could not be read; refusing to publish to a repository whose privacy cannot be established`);
+  }
+  let parsed: { private?: unknown } = {};
+  try {
+    parsed = JSON.parse(metadata.stdout) as { private?: unknown };
+  } catch {
+    fail(`the destination ${repo} returned unreadable metadata; refusing to publish`);
+  }
+  if (!isPrivateRepository(parsed)) {
+    fail(`the destination ${repo} is not private; an encrypted backup is still not for public storage`);
+  }
+
   const tag = `backup-${manifest.startedAtUtc.replace(/[:.]/g, "-")}`;
   const name = manifest.archive.name;
-  writeFileSync(join(WORK, `${name}.sha256`), `${sha256}  ${name}\n`);
+  const checksumPath = join(WORK, `${name}.sha256`);
+  writeFileSync(checksumPath, `${sha256}  ${name}  (authenticated ciphertext ${authenticatedBytes} bytes)\n`);
 
-  if (storage === "github-release") {
-    const repo = process.env.BACKUP_TARGET || process.env.GITHUB_REPOSITORY;
-    if (!repo) fail("BACKUP_TARGET (owner/private-repo) is required for github-release storage.");
-    const create = await run("gh", ["release", "create", tag, "--repo", repo, "--title", `Production backup ${tag}`,
-      "--notes", "Encrypted production backup. The passphrase is held separately and is not stored here.", "--latest=false"]);
-    if (create.code !== 0) fail(`gh release create failed: ${create.stderr.trim().slice(0, 300)}`);
-    const upload = await run("gh", ["release", "upload", tag, archivePath, join(WORK, `${name}.sha256`), "--repo", repo]);
-    if (upload.code !== 0) fail(`gh release upload failed: ${upload.stderr.trim().slice(0, 300)}`);
-    const listed = await run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"]);
-    if (!listed.stdout.includes(name)) fail("the archive is not listed on the release after upload");
-    log(`published to the private release ${repo}@${tag}; the archive alone is useless without the passphrase`);
-    return;
-  }
+  const create = await run("gh", ["release", "create", tag, "--repo", repo, "--title", `Production backup ${tag}`,
+    "--notes", "Encrypted production backup. The passphrase is held separately and is not stored here.", "--latest=false"]);
+  if (create.code !== 0) fail(`gh release create failed: ${create.stderr.trim().slice(0, 300)}`);
 
-  if (storage === "s3") {
-    const upload = await run("aws", ["s3", "cp", archivePath, `${target}/${name}`, "--sse", "AES256"]);
-    if (upload.code !== 0) fail(`s3 upload failed: ${upload.stderr.trim().slice(0, 300)}`);
-    const head = await run("aws", ["s3", "ls", `${target}/${name}`]);
-    if (head.code !== 0) fail("the archive could not be listed after upload");
-    return;
-  }
+  const upload = await run("gh", ["release", "upload", tag, ARCHIVE, checksumPath, "--repo", repo]);
+  if (upload.code !== 0) fail(`gh release upload failed: ${upload.stderr.trim().slice(0, 300)}`);
 
-  const copy = await run("scp", ["-o", "StrictHostKeyChecking=yes", archivePath, `${target}/${name}`]);
-  if (copy.code !== 0) fail(`scp failed: ${copy.stderr.trim().slice(0, 300)}`);
+  const listed = await run("gh", ["release", "view", tag, "--repo", repo, "--json", "assets"]);
+  if (listed.code !== 0 || !listed.stdout.includes(name)) fail("the archive is not listed on the release after upload");
+  log(`published to the private release ${repo}@${tag}; the archive alone is useless without the passphrase`);
 }
 
-async function cleanUp(database: string) {
-  const dropped = await run("dropdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--if-exists", database],
-    { env: { PGSSLMODE: "disable", PGPASSWORD: "", NODE_ENV: process.env.NODE_ENV ?? "production" } });
-  if (dropped.code !== 0) log(`::warning title=Cleanup::dropdb did not report success: ${dropped.stderr.trim().slice(0, 200)}`);
-  /* The encrypted archive and the CA stay in the runner's temp directory, which the
-     workflow deletes; nothing is left behind on a persistent disk. */
-  log(`temporary database ${database} dropped`);
+/** Drops the restore database and removes every temporary file, confirming each one. */
+async function cleanUp() {
+  const dropped = await run(
+    "dropdb",
+    ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--if-exists", RESTORE_DB],
+    localEnvironment(),
+  );
+  if (dropped.code !== 0) log(`::warning title=Cleanup::dropdb failed: ${dropped.stderr.trim().slice(0, 200)}`);
+  else log(`temporary database ${RESTORE_DB} dropped`);
+
+  for (const path of [ARCHIVE, CA_PATH, REPORT, join(WORK, "manifest.json")]) {
+    try {
+      if (existsSync(path)) unlinkSync(path);
+    } catch (error) {
+      log(`::warning title=Cleanup::could not remove ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    if (existsSync(path)) log(`::warning title=Cleanup::${path} still exists`);
+  }
+  log("temporary archive, certificate and report removed; the runner is destroyed with this job.");
 }
 
 void main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  fail(`unexpected failure: ${message}`);
+  fail(`unexpected failure: ${error instanceof Error ? error.message : String(error)}`);
 });
