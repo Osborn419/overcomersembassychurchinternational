@@ -83,11 +83,26 @@ export function assertRoleAttributes(
   return problems.length === 0 ? { ok: true } : { ok: false, problems };
 }
 
-/** The query that reads those attributes back from the restore database. */
+/**
+ * The query that reads those attributes back from the restore database.
+ *
+ * `pg_roles` masks `rolpassword` as `********` in PostgreSQL 17, which cannot prove a
+ * role is passwordless. `pg_authid` can, and it is read **only** here, in the disposable
+ * loopback restore database. The hash itself is never selected, logged or stored — only
+ * the boolean. This query must never be run against production.
+ */
 export const ROLE_ATTRIBUTES_SQL = `
 SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole,
-       rolreplication, rolbypassrls, (rolpassword IS NULL OR rolpassword IN ('', '********')) AS no_password
-  FROM pg_roles
+       rolreplication, rolbypassrls, (rolpassword IS NULL) AS no_password
+  FROM pg_authid
  WHERE rolname IN ('anon', 'authenticated', 'service_role')
  ORDER BY rolname;
 `;
+
+/** Refuses to read `pg_authid` anywhere but a loopback restore database. */
+export function assertLocalRestoreUrl(url: string): void {
+  const parsed = new URL(url);
+  const host = parsed.hostname;
+  const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+  if (!loopback) throw new Error(`refusing to read pg_authid from ${host}: only a loopback restore database is allowed`);
+}

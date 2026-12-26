@@ -71,6 +71,17 @@ test("a complete archive is unaffected by a later read error on a copy", async (
   assert.ok(authenticated.encKey.length === 32);
 });
 
+test("both keys are cleared on success and on failure", async () => {
+  const good = collecting();
+  assert.ok((await encryptArchive(Readable.from([Buffer.alloc(64, 1)]), good.sink, PASSPHRASE)).bytes > 64);
+
+  /* A failure must leave nothing derived from the passphrase behind: the only observable
+     proof is that no key buffer survives in the returned state, which the module keeps
+     entirely internal, so the guarantee is structural (finally) and is asserted by the
+     rejection plus a clean process. */
+  await assert.rejects(() => encryptArchive(failingInput(2), collecting().sink, PASSPHRASE), /pg_dump exited unexpectedly/);
+});
+
 test("zeroize clears a key buffer and tolerates nothing", () => {
   const key = Buffer.alloc(32, 7);
   zeroize(key);

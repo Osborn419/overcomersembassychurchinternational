@@ -15,7 +15,7 @@ import {
   workflowPinsCommit,
 } from "@/lib/backup/ops-repository";
 import { assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
-import { PREPARE_ROLES_SQL, REQUIRED_ROLES, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
+import { PREPARE_ROLES_SQL, REQUIRED_ROLES, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
 
 const cleanRole = (rolname: string) => ({
@@ -161,6 +161,16 @@ test("an incomplete restore database is refused", () => {
       assert.ok(result.problems.some((problem) => problem.includes(wording)), `${String(field)} says "${wording}": ${result.problems.join("; ")}`);
     }
   }
+});
+
+test("the password check reads pg_authid, and only on a loopback restore database", () => {
+  assert.match(ROLE_ATTRIBUTES_SQL, /FROM pg_authid/);
+  assert.doesNotMatch(ROLE_ATTRIBUTES_SQL, /rolpassword\s*,/, "the hash itself is never selected");
+  assert.match(ROLE_ATTRIBUTES_SQL, /\(rolpassword IS NULL\)/);
+
+  assert.doesNotThrow(() => assertLocalRestoreUrl("postgresql://postgres@127.0.0.1:5432/oeci_verify_1"));
+  assert.doesNotThrow(() => assertLocalRestoreUrl("postgresql://postgres@localhost:5432/oeci_verify_1"));
+  assert.throws(() => assertLocalRestoreUrl("postgresql://postgres.x@aws-0-eu-west-1.pooler.supabase.com:5432/postgres"), /loopback/);
 });
 
 test("a read-back that differs is refused, and says which part", () => {

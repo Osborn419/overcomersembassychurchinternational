@@ -34,7 +34,7 @@ import {
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
-import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
+import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
 import {
   CATALOG_SQL,
   compareCatalogs,
@@ -193,6 +193,7 @@ async function main() {
 
   const prepared = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], localEnvironment());
   if (prepared.code !== 0) fail(`the restore database could not be prepared with the Supabase roles: ${prepared.stderr.trim().slice(0, 300)}`);
+  assertLocalRestoreUrl(restoreUrl);
   const roles = await run("psql", [restoreUrl, "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1", "-c", ROLE_ATTRIBUTES_SQL], localEnvironment());
   if (roles.code !== 0) fail(`the restore roles could not be read back: ${roles.stderr.trim().slice(0, 300)}`);
   const roleRows = roles.stdout

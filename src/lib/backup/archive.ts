@@ -139,49 +139,63 @@ export async function authenticateArchive(path: string, passphrase: string) {
 export async function encryptArchive(input: Readable, output: Writable, passphrase: string): Promise<{ bytes: number }> {
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
-  const { encKey, macKey } = deriveKeys(passphrase, salt);
-  const hmac = createHmac("sha256", macKey);
+  const keys = deriveKeys(passphrase, salt);
+  const header = Buffer.concat([MAGIC, salt, iv]);
+  let cipher: ReturnType<typeof createCipheriv> | null = null;
+  let passThrough: PassThrough | null = null;
 
-  hmac.update(MAGIC);
-  hmac.update(salt);
-  hmac.update(iv);
-  output.write(Buffer.concat([MAGIC, salt, iv]));
+  /* One cleanup path for every outcome: success, a failing input, a failing cipher, a
+     failing pass-through, a failing output, or a completion error. Nothing derived from
+     the passphrase survives this function. */
+  try {
+    const hmac = createHmac("sha256", keys.macKey);
+    hmac.update(MAGIC);
+    hmac.update(salt);
+    hmac.update(iv);
+    output.write(header);
 
-  const cipher = createCipheriv("aes-256-cbc", encKey, iv);
-  const passThrough = new PassThrough();
-  let written = HEADER_BYTES;
+    cipher = createCipheriv("aes-256-cbc", keys.encKey, iv);
+    passThrough = new PassThrough();
+    let written = HEADER_BYTES;
 
-  /* The HMAC sees every ciphertext byte as it passes, so the file is authenticated
-     without ever holding it in memory. */
-  passThrough.on("data", (chunk: Buffer) => {
-    hmac.update(chunk);
-    written += chunk.length;
-  });
+    passThrough.on("data", (chunk: Buffer) => {
+      hmac.update(chunk);
+      written += chunk.length;
+    });
 
-  await new Promise<void>((resolve, reject) => {
-    let failure: Error | null = null;
-    /* An error must reject immediately: waiting for an "end" that a broken stream will
-       never emit is how a backup job hangs instead of failing. */
-    const stop = (error: Error) => {
-      if (failure) return;
-      failure = error;
-      reject(error);
-    };
-    input.on("error", stop);
-    cipher.on("error", stop);
-    passThrough.on("error", stop);
-    output.on("error", stop);
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const fail = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+      input.on("error", fail);
+      cipher?.on("error", fail);
+      passThrough?.on("error", fail);
+      output.on("error", fail);
 
-    input.pipe(cipher).pipe(passThrough).pipe(output, { end: false });
+      input.pipe(cipher as ReturnType<typeof createCipheriv>).pipe(passThrough as PassThrough).pipe(output, { end: false });
 
-    passThrough.on("end", () => (failure ? undefined : resolve()));
-  });
+      (passThrough as PassThrough).on("end", () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      });
+    });
 
-  output.end(hmac.digest());
-  await finished(output);
-  encKey.fill(0);
-  written += TAG_BYTES;
-  return { bytes: written };
+    const tag = hmac.digest();
+    output.end(tag);
+    await finished(output);
+    return { bytes: written + tag.length };
+  } finally {
+    zeroize(keys.encKey);
+    zeroize(keys.macKey);
+    /* Incomplete streams are torn down rather than left half-open. */
+    if (!output.writableEnded) output.destroy();
+    cipher?.destroy();
+    passThrough?.destroy();
+  }
 }
 
 /** Streams the plaintext out of an already-authenticated archive. */
