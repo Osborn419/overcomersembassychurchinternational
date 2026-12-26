@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 2C of 4 — PostgreSQL 17 rehearsal harness written (never executed) |
+| Milestone | 3 of 4 — PostgreSQL 17 TLS workflow written (run pending) |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -278,6 +278,29 @@ primary)` — an `AggregateError` keeping both — when it does not. Drops use
 **Tests:** 30 harness tests pass, including an order test. **Caveat:** that order test
 inspects the orchestration source rather than executing it against a server, so it proves
 sequence, not PostgreSQL behaviour.
+
+## Milestone 3 — the workflow exists; it has not run yet
+
+`.github/workflows/remote-backup-postgres17.yml` starts the official `postgres:17` image
+with `ssl=on`, using a certificate generated inside that run (`subjectAltName=
+IP:127.0.0.1,DNS:localhost`, one-day validity) mounted read-only into the container. Its
+PEM is exported to `OECI_REHEARSAL_CA_PEM`; the admin URL is
+`postgresql://postgres@127.0.0.1:5432/postgres` with no password. The port is published as
+`127.0.0.1:5432:5432`, so it is not reachable from outside the runner.
+
+PostgreSQL 17 client tools are installed from the PGDG repository, and the harness itself
+re-confirms that server, `pg_dump` and `pg_restore` are all major 17 and that
+`pg_stat_ssl` reports the session as encrypted — the workflow does not merely assert it.
+
+The job installs dependencies, runs the harness tests, the backup engine tests and
+`npm run typecheck`, then `npm run db:rehearsal:pg17`. Permissions are `contents: read`,
+the timeout is 30 minutes, and the container and certificate are removed in
+`if: always()` steps. Triggers: `workflow_dispatch`, `push` to this branch, and
+`pull_request` with path filters covering the harness, the backup library, the schema,
+the migration runner, `env.ts` and the release-check script.
+
+**No workflow run has completed, so there is no run URL and no PostgreSQL 17 result to
+report.** Until one does, the rehearsal remains unexecuted.
 
 ## Remaining work
 

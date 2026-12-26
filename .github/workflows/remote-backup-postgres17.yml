@@ -1,0 +1,118 @@
+name: Remote backup rehearsal (PostgreSQL 17)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["arena/db6a8615-overcomersembassychurchinterna"]
+    paths:
+      - "scripts/backup/**"
+      - "src/lib/backup/**"
+      - "src/lib/db/schema.ts"
+      - "src/lib/db/migrate.ts"
+      - "src/lib/env.ts"
+      - "scripts/db-release-check.ts"
+      - ".github/workflows/remote-backup-postgres17.yml"
+  pull_request:
+    paths:
+      - "scripts/backup/**"
+      - "src/lib/backup/**"
+      - "src/lib/db/schema.ts"
+      - "src/lib/db/migrate.ts"
+      - "src/lib/env.ts"
+      - "scripts/db-release-check.ts"
+      - ".github/workflows/remote-backup-postgres17.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pg17-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    name: PostgreSQL 17 TLS rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install PostgreSQL 17 client tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+            https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+          pg_restore --version || true
+
+      - name: Generate a certificate for this run only
+        run: |
+          set -euo pipefail
+          certs="$RUNNER_TEMP/pg17-certs"
+          mkdir -p "$certs"
+          openssl req -new -x509 -days 1 -nodes \
+            -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" \
+            -keyout "$certs/server.key" -out "$certs/server.crt"
+          chmod 600 "$certs/server.key"
+          chmod 644 "$certs/server.crt"
+          # PEM on one line so it can travel through the environment.
+          { echo "OECI_REHEARSAL_CA_PEM<<__CA__"; cat "$certs/server.crt"; echo "__CA__"; } >> "$GITHUB_ENV"
+          echo "PG17_CERTS=$certs" >> "$GITHUB_ENV"
+
+      - name: Start PostgreSQL 17 with TLS on loopback only
+        run: |
+          set -euo pipefail
+          docker run -d --name pg17-rehearsal \
+            -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -v "$PG17_CERTS:/certs:ro" \
+            postgres:17 \
+            -c ssl=on \
+            -c ssl_cert_file=/certs/server.crt \
+            -c ssl_key_file=/certs/server.key
+          for i in $(seq 1 60); do
+            if docker exec pg17-rehearsal pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec pg17-rehearsal pg_isready -h 127.0.0.1 -U postgres
+          docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW server_version"
+          docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW ssl"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rehearsal harness tests
+        run: node --test scripts/backup/postgres17-rehearsal.test.ts
+
+      - name: Backup engine tests
+        run: node --test src/lib/backup/*.test.ts
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Run the rehearsal
+        env:
+          OECI_REHEARSAL_ADMIN_URL: postgresql://postgres@127.0.0.1:5432/postgres
+          PGSSLMODE: verify-full
+        run: npm run db:rehearsal:pg17
+
+      - name: Stop the PostgreSQL container
+        if: always()
+        run: docker rm -f pg17-rehearsal || true
+
+      - name: Remove the run certificate
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/pg17-certs" || true
