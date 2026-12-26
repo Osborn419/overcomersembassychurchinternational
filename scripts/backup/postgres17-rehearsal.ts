@@ -685,7 +685,8 @@ if (invokedDirectly) {
       console.log(`\nrehearsal passed: ${report.differences} catalog differences, ${report.archiveBytes} archive bytes (${report.ciphertextBytes} ciphertext)`);
     })
     .catch((error) => {
-      console.error(`::error title=Rehearsal failed::${error instanceof Error ? error.message : String(error)}`);
+      /* stdout, so GitHub turns this into a check annotation instead of a stderr line. */
+      console.log(`::error title=Rehearsal failed::${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
     });
 }
