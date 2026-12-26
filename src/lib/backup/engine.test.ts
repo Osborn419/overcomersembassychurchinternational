@@ -103,6 +103,7 @@ exit 0
   chmodSync(join(bin, "psql"), 0o755);
   writeFileSync(join(bin, "pg_restore"), `#!/bin/sh
 if [ "$1" = "-l" ]; then
+  cat > /dev/null
   echo "1; 1262 1 SCHEMA - public postgres"
   exit 0
 fi

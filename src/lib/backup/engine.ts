@@ -57,6 +57,35 @@ export async function collectCatalog(command: "psql", url: string, env: Env, lab
   }
 }
 
+/**
+ * The archive on disk is ciphertext, so the TOC has to be read from the decrypted stream:
+ * `pg_restore -l` reads the archive from stdin here rather than from the file.
+ */
+async function listArchiveToc(options: RestoreOptions): Promise<string> {
+  const lister = spawn(options.pgRestore ?? "pg_restore", ["-l"], {
+    env: { ...process.env, ...options.localEnv }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  lister.stdout.on("data", (chunk) => (stdout += chunk));
+  lister.stderr.on("data", (chunk) => (stderr += chunk));
+  const exit = new Promise<number>((resolve, reject) => {
+    lister.on("error", reject);
+    lister.on("close", (code) => resolve(code ?? 1));
+  });
+  const { stream } = await openVerifiedArchive(options.archivePath, options.passphrase);
+  try {
+    await pipeline(stream, lister.stdin);
+  } catch (error) {
+    lister.kill("SIGTERM");
+    await exit.catch(() => 1);
+    throw new Error(`decrypting the archive for its table of contents failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const code = await exit;
+  if (code !== 0) throw new Error(`listing the archive TOC failed: ${stderr.trim().slice(0, 300)}`);
+  return stdout;
+}
+
 export type DumpOptions = {
   sourceUrl: string;
   env: Env;
