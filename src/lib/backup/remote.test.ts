@@ -12,19 +12,35 @@ import {
 function catalog(overrides: Partial<Catalog> = {}): Catalog {
   return {
     tables: [
-      { name: "profiles", rls: true, rls_forced: false, owner: "postgres" },
-      { name: "attendance_records", rls: true, rls_forced: false, owner: "postgres" },
+      { name: "profiles", owner: "postgres", rls: true, rls_forced: false },
+      { name: "contact_messages", owner: "postgres", rls: true, rls_forced: false },
+    ],
+    columns: [
+      { table_name: "profiles", column_name: "id", data_type: "uuid", is_nullable: "NO", column_default: "gen_random_uuid()", is_identity: "NO", identity_generation: null, is_generated: "NEVER", generation_expression: null },
+      { table_name: "profiles", column_name: "full_name", data_type: "text", is_nullable: "NO", column_default: null, is_identity: "NO", identity_generation: null, is_generated: "NEVER", generation_expression: null },
+    ],
+    constraints: [
+      { table_name: "profiles", name: "profiles_pkey", kind: "p", definition: "PRIMARY KEY (id)", validated: true },
+      { table_name: "contact_messages", name: "contact_messages_profiles_fk", kind: "f", definition: "FOREIGN KEY (profile_id) REFERENCES profiles(id)", validated: true },
+    ],
+    indexes: [
+      { table_name: "profiles", name: "profiles_pkey", definition: "CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id)" },
     ],
     grants: [
-      { table_name: "profiles", grantee: "anon", privileges: "SELECT" },
-      { table_name: "profiles", grantee: "authenticated", privileges: "SELECT" },
+      { schema_name: "public", table_name: "profiles", grantee: "anon", privileges: "SELECT" },
+      { schema_name: "public", table_name: "profiles", grantee: "authenticated", privileges: "SELECT" },
     ],
-    policies: [{ table_name: "profiles", name: "own_profile", command: "r" }],
-    constraints: [{ table_name: "profiles", name: "profiles_pkey", kind: "p" }],
-    sequences: [],
+    sequence_grants: [{ sequence_name: "contact_sequence", grantee: "anon", privileges: "USAGE" }],
+    schema_grants: [{ schema_name: "public", owner: "postgres" }],
+    policies: [
+      { table_name: "profiles", name: "own_profile", command: "r", roles: "authenticated", using_expression: "(auth_uid() = id)", with_check_expression: "" },
+    ],
+    sequences: [
+      { name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "42" },
+    ],
     ledger: [{ name: "014_client_role_lockdown" }],
-    counts: { profiles: 3, attendance_records: 13 },
-    digests: { profiles: "aa", attendance_records: "bb" },
+    counts: { profiles: 3, contact_messages: 13 },
+    digests: { profiles: "aa", contact_messages: "bb" },
     ...overrides,
   };
 }
@@ -48,7 +64,7 @@ test("a faithful restore has no differences and is verified", () => {
 
 test("a lost table, a changed count and changed content are each named", () => {
   const restored = catalog({
-    tables: [{ name: "profiles", rls: true, rls_forced: false, owner: "postgres" }],
+    tables: [{ name: "profiles", owner: "postgres", rls: true, rls_forced: false }],
     counts: { profiles: 3 },
     digests: { profiles: "zz" },
   });
@@ -56,7 +72,7 @@ test("a lost table, a changed count and changed content are each named", () => {
   const areas = differences.map((difference) => difference.area);
 
   assert.ok(areas.includes("tables"), "the missing table is reported");
-  assert.ok(differences.some((d) => d.detail.includes("attendance_records")));
+  assert.ok(differences.some((d) => d.detail.includes("contact_messages")));
   assert.ok(areas.includes("row digests"), "changed content is reported even when the count matches");
   assert.ok(areas.includes("sequences") === false, "sequences match here");
 });
@@ -64,12 +80,12 @@ test("a lost table, a changed count and changed content are each named", () => {
 test("a restore that loses the security posture fails comparison", () => {
   const restored = catalog({
     tables: [
-      { name: "profiles", rls: false, rls_forced: false, owner: "postgres" },
-      { name: "attendance_records", rls: true, rls_forced: false, owner: "postgres" },
+      { name: "profiles", owner: "postgres", rls: false, rls_forced: false },
+      { name: "contact_messages", owner: "postgres", rls: true, rls_forced: false },
     ],
     grants: [
-      { table_name: "profiles", grantee: "anon", privileges: "DELETE,INSERT,SELECT,UPDATE" },
-      { table_name: "profiles", grantee: "authenticated", privileges: "SELECT" },
+      { schema_name: "public", table_name: "profiles", grantee: "anon", privileges: "DELETE,INSERT,SELECT,UPDATE" },
+      { schema_name: "public", table_name: "profiles", grantee: "authenticated", privileges: "SELECT" },
     ],
     policies: [],
   });
@@ -79,6 +95,33 @@ test("a restore that loses the security posture fails comparison", () => {
   assert.ok(areas.includes("row level security"));
   assert.ok(areas.includes("grants"), "a widened or narrowed privilege set must be visible");
   assert.ok(areas.includes("policies"));
+});
+
+test("every extended category detects a meaningful difference", () => {
+  const cases: [string, Partial<Catalog>][] = [
+    ["columns", { columns: [{ table_name: "profiles", column_name: "id", data_type: "text", is_nullable: "YES", column_default: null, is_identity: "NO", identity_generation: null, is_generated: "NEVER", generation_expression: null }, ...catalog().columns.slice(1)] }],
+    ["constraints", { constraints: [{ table_name: "profiles", name: "profiles_pkey", kind: "p", definition: "PRIMARY KEY (id)", validated: false }] }],
+    ["indexes", { indexes: [{ table_name: "profiles", name: "profiles_pkey", definition: "CREATE INDEX profiles_pkey ON public.profiles USING btree (id)" }] }],
+    ["grants", { grants: [{ schema_name: "public", table_name: "profiles", grantee: "anon", privileges: "SELECT,UPDATE" }] }],
+    ["sequence grants", { sequence_grants: [] }],
+    ["schema grants", { schema_grants: [{ schema_name: "public", owner: "anon" }] }],
+    ["policies", { policies: [{ table_name: "profiles", name: "own_profile", command: "r", roles: "authenticated", using_expression: "(true)", with_check_expression: "" }] }],
+    ["sequences", { sequences: [{ name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "43" }] }],
+    ["migration ledger", { ledger: [{ name: "013_pastor_biography" }] }],
+  ];
+
+  for (const [area, overrides] of cases) {
+    const differences = compareCatalogs(catalog(), catalog(overrides));
+    assert.ok(differences.some((d) => d.area === area), `${area} must be detected`);
+  }
+});
+
+test("a WITH CHECK change is caught even when USING is identical", () => {
+  const changed = catalog({
+    policies: [{ table_name: "profiles", name: "own_profile", command: "r", roles: "authenticated", using_expression: "(auth_uid() = id)", with_check_expression: "(auth_uid() IS NOT NULL)" }],
+  });
+  const differences = compareCatalogs(catalog(), changed);
+  assert.ok(differences.some((d) => d.area === "policies"));
 });
 
 test("the verdict refuses an archive that is not encrypted or too small", () => {

@@ -8,68 +8,30 @@
  */
 
 /** The catalog we compare. Names, counts, digests, grants — never row contents. */
-export const CATALOG_SQL = `
-WITH tables AS (
-  SELECT c.relname AS name,
-         c.relrowsecurity AS rls,
-         c.relforcerowsecurity AS rls_forced,
-         pg_get_userbyid(c.relowner) AS owner
-    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname = 'public' AND c.relkind = 'r'
-),
-grants AS (
-  SELECT table_name, grantee, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privileges
-    FROM information_schema.role_table_grants
-   WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated', 'service_role', 'PUBLIC')
-   GROUP BY table_name, grantee
-),
-policies AS (
-  SELECT c.relname AS table_name, p.polname AS name, p.polcmd::text AS command
-    FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname = 'public'
-),
-constraints AS (
-  SELECT c.relname AS table_name, con.conname AS name, con.contype::text AS kind
-    FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname = 'public'
-),
-sequences AS (
-  SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname = 'public' AND c.relkind = 'S'
-)
-SELECT json_build_object(
-  'tables',      (SELECT coalesce(json_agg(t ORDER BY t.name), '[]'::json) FROM tables t),
-  'grants',      (SELECT coalesce(json_agg(g ORDER BY g.table_name, g.grantee), '[]'::json) FROM grants g),
-  'policies',    (SELECT coalesce(json_agg(p ORDER BY p.table_name, p.name), '[]'::json) FROM policies p),
-  'constraints', (SELECT coalesce(json_agg(c ORDER BY c.table_name, c.name), '[]'::json) FROM constraints c),
-  'sequences',   (SELECT coalesce(json_agg(s ORDER BY s.name), '[]'::json) FROM sequences s),
-  'ledger',      (SELECT coalesce(json_agg(m ORDER BY m.name), '[]'::json)
-                    FROM (SELECT name FROM public.schema_migrations) m),
-  'counts',      (SELECT coalesce(json_object_agg(name, n), '{}'::json) FROM (
-                    SELECT c.relname AS name,
-                           (xpath('/row/c/text()',
-                                  query_to_xml(format('SELECT count(*) AS c FROM public.%I', c.relname),
-                                               false, true, '')))[1]::text::bigint AS n
-                      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                     WHERE n.nspname = 'public' AND c.relkind = 'r') s),
-  'digests',     (SELECT coalesce(json_object_agg(name, d), '{}'::json) FROM (
-                    SELECT c.relname AS name,
-                           (xpath('/row/d/text()',
-                                  query_to_xml(format('SELECT md5(coalesce(string_agg(t::text, ''|'' ORDER BY t::text), '''')) AS d FROM public.%I t', c.relname),
-                                               false, true, '')))[1]::text AS d
-                      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                     WHERE n.nspname = 'public' AND c.relkind = 'r') s)
-)::text AS catalog;
-`;
+import { CATALOG_SQL } from "./catalog-sql";
+
+export { CATALOG_SQL };
 
 export type Catalog = {
-  tables: { name: string; rls: boolean; rls_forced: boolean; owner: string }[];
-  grants: { table_name: string; grantee: string; privileges: string }[];
-  policies: { table_name: string; name: string; command: string }[];
-  constraints: { table_name: string; name: string; kind: string }[];
-  sequences: { name: string }[];
+  tables: { name: string; owner: string; rls: boolean; rls_forced: boolean }[];
+  columns: {
+    table_name: string; column_name: string; data_type: string; is_nullable: string;
+    column_default: string | null; is_identity: string; identity_generation: string | null;
+    is_generated: string; generation_expression: string | null;
+  }[];
+  constraints: { table_name: string; name: string; kind: string; definition: string; validated: boolean }[];
+  indexes: { table_name: string; name: string; definition: string }[];
+  grants: { schema_name: string; table_name: string; grantee: string; privileges: string }[];
+  sequence_grants: { sequence_name: string; grantee: string; privileges: string }[];
+  schema_grants: { schema_name: string; owner: string }[];
+  policies: {
+    table_name: string; name: string; command: string; roles: string;
+    using_expression: string; with_check_expression: string;
+  }[];
+  sequences: {
+    name: string; data_type: string; start_value: string; increment_by: string;
+    max_value: string; min_value: string; cache_size: string; cycle: boolean; last_value: string | null;
+  }[];
   ledger: { name: string }[];
   counts: Record<string, number>;
   digests: Record<string, string>;
@@ -109,29 +71,52 @@ export function compareCatalogs(source: Catalog, restored: Catalog): Difference[
   }
 
   const rls = (catalog: Catalog) =>
-    catalog.tables
-      .map((t) => `${t.name}:${t.rls ? "on" : "off"}:${t.rls_forced ? "forced" : "open"}:${t.owner}`)
-      .sort()
-      .join("|");
+    catalog.tables.map((t) => `${t.name}:${t.rls ? "on" : "off"}:${t.rls_forced ? "forced" : "open"}:${t.owner}`).sort().join("|");
   if (rls(source) !== rls(restored)) push("row level security", "RLS flags or table owners differ");
 
-  const grants = (catalog: Catalog) =>
-    catalog.grants
-      .map((g) => `${g.table_name}:${g.grantee}=${g.privileges}`)
+  const columns = (catalog: Catalog) =>
+    catalog.columns
+      .map((c) =>
+        `${c.table_name}.${c.column_name}:${c.data_type}:${c.is_nullable}:${c.column_default ?? "-"}:` +
+        `${c.is_identity}:${c.identity_generation ?? "-"}:${c.is_generated}:${c.generation_expression ?? "-"}`,
+      )
       .sort()
       .join("|");
-  if (grants(source) !== grants(restored)) push("grants", "client-role privileges differ after restore");
-
-  const policies = (catalog: Catalog) =>
-    catalog.policies.map((p) => `${p.table_name}.${p.name}:${p.command}`).sort().join("|");
-  if (policies(source) !== policies(restored)) push("policies", "row level security policies differ");
+  if (columns(source) !== columns(restored)) push("columns", "a column type, default, nullability or identity/generated property differs");
 
   const constraints = (catalog: Catalog) =>
-    catalog.constraints.map((c) => `${c.table_name}.${c.name}:${c.kind}`).sort().join("|");
-  if (constraints(source) !== constraints(restored)) push("constraints", "constraints differ");
+    catalog.constraints.map((c) => `${c.table_name}.${c.name}:${c.kind}:${c.definition}:${c.validated}`).sort().join("|");
+  if (constraints(source) !== constraints(restored)) push("constraints", "a constraint definition or validation state differs");
 
-  const sequences = (catalog: Catalog) => catalog.sequences.map((s) => s.name).sort().join("|");
-  if (sequences(source) !== sequences(restored)) push("sequences", "sequences differ");
+  const indexes = (catalog: Catalog) =>
+    catalog.indexes.map((i) => `${i.table_name}.${i.name}:${i.definition}`).sort().join("|");
+  if (indexes(source) !== indexes(restored)) push("indexes", "an index definition differs");
+
+  const grants = (catalog: Catalog) =>
+    catalog.grants.map((g) => `${g.table_name}:${g.grantee}=${g.privileges}`).sort().join("|");
+  if (grants(source) !== grants(restored)) push("grants", "table privileges differ after restore");
+
+  const sequenceGrants = (catalog: Catalog) =>
+    catalog.sequence_grants.map((g) => `${g.sequence_name}:${g.grantee}=${g.privileges}`).sort().join("|");
+  if (sequenceGrants(source) !== sequenceGrants(restored)) push("sequence grants", "sequence privileges differ");
+
+  const schemaGrants = (catalog: Catalog) =>
+    catalog.schema_grants.map((g) => `${g.schema_name}:${g.owner}`).sort().join("|");
+  if (schemaGrants(source) !== schemaGrants(restored)) push("schema grants", "the public schema owner differs");
+
+  const policies = (catalog: Catalog) =>
+    catalog.policies
+      .map((p) => `${p.table_name}.${p.name}:${p.command}:${p.roles}:${p.using_expression}:${p.with_check_expression}`)
+      .sort()
+      .join("|");
+  if (policies(source) !== policies(restored)) push("policies", "a policy's roles, command, USING or WITH CHECK differs");
+
+  const sequences = (catalog: Catalog) =>
+    catalog.sequences
+      .map((s) => `${s.name}:${s.data_type}:${s.start_value}:${s.increment_by}:${s.max_value}:${s.min_value}:${s.cache_size}:${s.cycle}:${s.last_value ?? "-"}`)
+      .sort()
+      .join("|");
+  if (sequences(source) !== sequences(restored)) push("sequences", "a sequence definition or its current value differs");
 
   const ledger = (catalog: Catalog) => catalog.ledger.map((m) => m.name).sort().join("|");
   if (ledger(source) !== ledger(restored)) push("migration ledger", "schema_migrations differs");
