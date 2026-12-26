@@ -119,3 +119,66 @@ test("grants and default privileges target the migration owner and keep the broa
   }
   assert.equal(statements.some((s) => /REVOKE/.test(s)), false, "nothing narrows access before migration 014");
 });
+
+/* ---- Milestone 2C-C: ledger and atomicity ---- */
+import { LEDGER_DDL, migrationCommand, parseLedger, parseReleaseCheck } from "./postgres17-rehearsal";
+import { MIGRATIONS } from "@/lib/db/schema";
+
+test("the ledger is created outside any migration transaction", () => {
+  assert.match(LEDGER_DDL, /CREATE TABLE IF NOT EXISTS public\.schema_migrations/);
+  assert.match(LEDGER_DDL, /name text PRIMARY KEY/);
+  assert.match(LEDGER_DDL, /applied_at timestamptz NOT NULL DEFAULT now\(\)/);
+  assert.equal(/-1/.test(LEDGER_DDL), false);
+});
+
+test("each migration command carries the SQL and its ledger insert under -1", () => {
+  const baseline = selectBaseline();
+  const applied: string[] = [];
+  for (const migration of baseline) {
+    const command = migrationCommand(migration, applied);
+    assert.ok(command.args.includes("-1"), "-1 is required for a single transaction");
+    assert.equal(command.args.at(-1), command.sql);
+    assert.ok(command.sql.includes(migration.sql.trimEnd().slice(0, 80)), "the imported SQL is in the batch");
+    assert.ok(command.sql.includes(`INSERT INTO public.schema_migrations (name) VALUES ('${migration.name.replace(/\.sql$/, "")}')`));
+    assert.equal((command.sql.match(/INSERT INTO public\.schema_migrations/g) ?? []).length, 1, "exactly one ledger row");
+    applied.push(migration.name.replace(/\.sql$/, ""));
+  }
+  assert.deepEqual(applied, [...BASELINE_MIGRATIONS]);
+});
+
+test("pending migrations and re-application are refused", () => {
+  const all = selectBaseline();
+  const pending = MIGRATIONS.find((m) => m.name.startsWith("010_message_delivery"))!;
+  assert.throws(() => migrationCommand(pending, []), /pending migration/);
+  assert.throws(() => migrationCommand(all[0], ["002_core"]), /twice/);
+  const late = MIGRATIONS.find((m) => m.name.startsWith("014_client_role_lockdown"))!;
+  assert.throws(() => migrationCommand(late, []), /pending migration/);
+});
+
+test("the ledger parser accepts exactly nine and rejects missing, extra and duplicates", () => {
+  assert.deepEqual(parseLedger(`${[...BASELINE_MIGRATIONS].join("\n")}\n\n`).length, 9);
+  assert.throws(() => assertLedger(parseLedger([...BASELINE_MIGRATIONS].slice(0, 8).join("\n"))), /nine baseline/);
+  assert.throws(() => assertLedger(parseLedger([...BASELINE_MIGRATIONS, "014_client_role_lockdown"].join("\n"))), /nine baseline/);
+  assert.throws(() => assertLedger(parseLedger([...BASELINE_MIGRATIONS, "002_core"].join("\n"))), /nine baseline/);
+});
+
+test("the release-check parser accepts nine recorded and exactly four pending", () => {
+  const output = [
+    "9 migrations recorded in schema_migrations",
+    "pending:",
+    "  010_message_delivery",
+    "  012_church_operations",
+    "  013_pastor_biography",
+    "  014_client_role_lockdown",
+    "",
+  ].join("\n");
+  const parsed = parseReleaseCheck(output);
+  assert.equal(parsed.recorded, 9);
+  assert.deepEqual(parsed.pending, [...PENDING_MIGRATIONS]);
+});
+
+test("malformed or unexpected release-check output is rejected", () => {
+  assert.throws(() => parseReleaseCheck("all good!"), /did not report/);
+  assert.throws(() => parseReleaseCheck("8 migrations recorded\npending:\n  010_message_delivery"), /expected 9/);
+  assert.throws(() => parseReleaseCheck("9 migrations recorded\npending:\n  010_message_delivery"), /exactly/);
+});

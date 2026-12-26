@@ -282,6 +282,51 @@ export function privilegeStatements(owner: string): string[] {
   return statements;
 }
 
+/** Same table the real migration runner creates, and outside any migration transaction. */
+export const LEDGER_DDL =
+  "CREATE TABLE IF NOT EXISTS public.schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())";
+
+function sqlLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/**
+ * One psql command per migration: the complete batch, the ledger row, and `-1` so both
+ * commit together or neither does. Never split: a migration that half-applies and records
+ * itself is exactly the failure this rehearsal exists to catch.
+ */
+export function migrationCommand(migration: MigrationStep, applied: string[]): { args: string[]; sql: string } {
+  const name = migration.name.replace(/\.sql$/, "");
+  if ((PENDING_MIGRATIONS as readonly string[]).includes(name)) refuse(`refusing to apply pending migration ${name}`);
+  if (!(BASELINE_MIGRATIONS as readonly string[]).includes(name)) refuse(`refusing to apply ${name}: not in the baseline`);
+  if (applied.includes(name)) refuse(`refusing to apply ${name} twice`);
+  const sql = `${migration.sql.trimEnd()}\n;\nINSERT INTO public.schema_migrations (name) VALUES (${sqlLiteral(name)});`;
+  return { sql, args: ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-1", "-c", sql] };
+}
+
+export function parseLedger(stdout: string): string[] {
+  return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+/**
+ * Reads the real release-check output. Anything unparseable is a failure: a rehearsal that
+ * cannot read its own evidence has not produced evidence.
+ */
+export function parseReleaseCheck(output: string): { recorded: number; pending: string[] } {
+  const recordedMatch = output.match(/schema_migrations[^\n]*?(\d+)\s+(?:migrations?\s+)?(?:recorded|applied)/i)
+    ?? output.match(/(\d+)\s+migrations?\s+(?:recorded|applied)/i);
+  if (!recordedMatch) refuse("the release check did not report a recorded-migration count");
+  const recorded = Number(recordedMatch[1]);
+  const pendingBlock = output.match(/pending[^\n]*\n([\s\S]*?)(?:\n\s*\n|$)/i);
+  const candidates = (pendingBlock ? pendingBlock[1] : "")
+    .split("\n")
+    .flatMap((line) => line.match(/\b(0\d\d_[a-z_]+)\b/g) ?? []);
+  const pending = [...new Set(candidates)].filter((name) => (PENDING_MIGRATIONS as readonly string[]).includes(name));
+  if (recorded !== 9) refuse(`the release check reported ${recorded} recorded migrations, expected 9`);
+  assertReleaseCheck(pending);
+  return { recorded, pending };
+}
+
 export function tempWorkDir(id: string): string {
   const dir = join(tmpdir(), `oeci-rehearsal-${id}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -388,9 +433,14 @@ export async function main(): Promise<RehearsalReport> {
         const granted = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
         if (granted.code !== 0) throw new Error(`privilege setup failed: ${granted.stderr.trim().slice(0, 200)}`);
       }
+      const ledger = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", LEDGER_DDL], sourceEnv);
+      if (ledger.code !== 0) throw new Error(`creating schema_migrations failed: ${ledger.stderr.trim().slice(0, 200)}`);
+      const applied: string[] = [];
       for (const migration of baseline) {
-        const applied = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-1", "-c", migration.sql], sourceEnv);
-        if (applied.code !== 0) throw new Error(`${migration.name} failed: ${applied.stderr.trim().slice(0, 300)}`);
+        const command = migrationCommand(migration, applied);
+        const result = await run("psql", command.args, sourceEnv);
+        if (result.code !== 0) throw new Error(`${migration.name} failed and was rolled back: ${result.stderr.trim().slice(0, 300)}`);
+        applied.push(migration.name.replace(/\.sql$/, ""));
       }
     });
 
@@ -399,6 +449,16 @@ export async function main(): Promise<RehearsalReport> {
       if (child.code !== 0) throw new Error(`db:release-check exited ${child.code}: ${child.stderr.trim().slice(0, 300)}`);
       return child.stdout;
     });
+
+    const ledgerRows = await stage("ledger", async () => {
+      const read = await run("psql", ["-X", "-q", "-A", "-t", "-c", "SELECT name FROM public.schema_migrations ORDER BY applied_at"], sourceEnv);
+      if (read.code !== 0) throw new Error(`reading schema_migrations failed: ${read.stderr.trim().slice(0, 200)}`);
+      const names = parseLedger(read.stdout);
+      assertLedger(names);
+      return names;
+    });
+
+    const releaseCheck = parseReleaseCheck(release);
 
     const roundTrip = await stage("round trip", async () =>
       await runRoundTrip({
@@ -419,7 +479,7 @@ export async function main(): Promise<RehearsalReport> {
     return {
       runId: id, databases: names, serverVersion,
       pgDumpVersion: dumpVersion.stdout.trim(), pgRestoreVersion: restoreVersion.stdout.trim(),
-      tlsVerified: true, ledger: [...BASELINE_MIGRATIONS], pending: [...PENDING_MIGRATIONS],
+      tlsVerified: true, ledger: ledgerRows, pending: releaseCheck.pending,
       releaseCheckOutput: release,
       archiveBytes: roundTrip.archive.bytes,
       ciphertextBytes: roundTrip.archive.ciphertextBytes,

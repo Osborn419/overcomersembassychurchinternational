@@ -196,6 +196,25 @@ and migration 014 is not applied.
 
 **Tests:** 12 harness tests pass (7 previous + 5 new). Not a PostgreSQL 17 run.
 
+### 2C-C — real migration ledger, atomic per migration
+
+`LEDGER_DDL` creates `public.schema_migrations` (name text PRIMARY KEY, applied_at
+timestamptz NOT NULL DEFAULT now()) outside any migration transaction, matching the real
+runner. `migrationCommand()` builds one psql command per migration containing the complete
+imported SQL batch plus its ledger `INSERT`, executed with `-1` (single transaction), so the
+schema change and the ledger row commit together or not at all. It refuses pending
+migrations (010/012/013/014), anything outside the baseline, and any second application.
+Each failure stops the sequence and reports the migration name.
+
+After the nine, the harness reads `SELECT name FROM public.schema_migrations` from the
+synthetic source and passes those real rows to `assertLedger()`; the report carries what
+the database returned, not the constant. `parseReleaseCheck()` reads the actual
+`npm run db:release-check` output, requires a recorded count of 9, extracts the pending
+list and calls `assertReleaseCheck()` with it; unparseable output is a failure.
+
+**Tests:** 18 harness tests pass. They prove command construction and parsing, **not** a
+real PostgreSQL transaction rollback — that needs a server.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
