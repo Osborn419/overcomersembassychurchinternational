@@ -23,14 +23,15 @@ export type Catalog = {
   indexes: { table_name: string; name: string; definition: string }[];
   grants: { schema_name: string; table_name: string; grantee: string; privileges: string }[];
   sequence_grants: { sequence_name: string; grantee: string; privileges: string }[];
-  schema_grants: { schema_name: string; owner: string }[];
+  schema_grants: { schema_name: string; owner: string; privileges: string }[];
   policies: {
     table_name: string; name: string; command: string; roles: string;
     using_expression: string; with_check_expression: string;
   }[];
   sequences: {
     name: string; data_type: string; start_value: string; increment_by: string;
-    max_value: string; min_value: string; cache_size: string; cycle: boolean; last_value: string | null;
+    max_value: string; min_value: string; cache_size: string; cycle: boolean;
+    last_value: string | null; is_called: string | null;
   }[];
   ledger: { name: string }[];
   counts: Record<string, number>;
@@ -101,7 +102,7 @@ export function compareCatalogs(source: Catalog, restored: Catalog): Difference[
   if (sequenceGrants(source) !== sequenceGrants(restored)) push("sequence grants", "sequence privileges differ");
 
   const schemaGrants = (catalog: Catalog) =>
-    catalog.schema_grants.map((g) => `${g.schema_name}:${g.owner}`).sort().join("|");
+    catalog.schema_grants.map((g) => `${g.schema_name}:${g.owner}:${g.privileges}`).sort().join("|");
   if (schemaGrants(source) !== schemaGrants(restored)) push("schema grants", "the public schema owner differs");
 
   const policies = (catalog: Catalog) =>
@@ -113,7 +114,7 @@ export function compareCatalogs(source: Catalog, restored: Catalog): Difference[
 
   const sequences = (catalog: Catalog) =>
     catalog.sequences
-      .map((s) => `${s.name}:${s.data_type}:${s.start_value}:${s.increment_by}:${s.max_value}:${s.min_value}:${s.cache_size}:${s.cycle}:${s.last_value ?? "-"}`)
+      .map((s) => `${s.name}:${s.data_type}:${s.start_value}:${s.increment_by}:${s.max_value}:${s.min_value}:${s.cache_size}:${s.cycle}:${s.last_value ?? "-"}:${s.is_called ?? "-"}`)
       .sort()
       .join("|");
   if (sequences(source) !== sequences(restored)) push("sequences", "a sequence definition or its current value differs");

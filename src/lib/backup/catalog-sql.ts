@@ -29,22 +29,29 @@ indexes AS (
     FROM pg_indexes WHERE schemaname = 'public'
 ),
 grants AS (
+  /* '!' marks a privilege granted WITH GRANT OPTION. A backup that restores the
+     privilege but loses the ability to re-grant it is not a faithful restore. */
   SELECT table_schema AS schema_name, table_name, grantee,
-         string_agg(privilege_type, ',' ORDER BY privilege_type) AS privileges
+         string_agg(privilege_type || CASE WHEN is_grantable = 'YES' THEN '!' ELSE '' END, ',' ORDER BY privilege_type) AS privileges
     FROM information_schema.role_table_grants WHERE table_schema = 'public'
    GROUP BY table_schema, table_name, grantee
 ),
 schema_grants AS (
-  SELECT n.nspname AS schema_name, pg_get_userbyid(n.nspowner) AS owner
+  SELECT n.nspname AS schema_name, pg_get_userbyid(n.nspowner) AS owner,
+         coalesce((SELECT string_agg(
+                     coalesce(r.rolname, 'PUBLIC') || '=' || a.privilege_type ||
+                     CASE WHEN a.is_grantable THEN '!' ELSE '' END, ',' ORDER BY coalesce(r.rolname, 'PUBLIC'), a.privilege_type)
+                     FROM aclexplode(n.nspacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee), '') AS privileges
     FROM pg_namespace n WHERE n.nspname = 'public'
 ),
 sequence_grants AS (
-  SELECT c.relname AS sequence_name, a.grantee::regrole::text AS grantee,
-         string_agg(a.privilege_type, ',' ORDER BY a.privilege_type) AS privileges
+  SELECT c.relname AS sequence_name, coalesce(r.rolname, 'PUBLIC') AS grantee,
+         string_agg(a.privilege_type || CASE WHEN a.is_grantable THEN '!' ELSE '' END, ',' ORDER BY a.privilege_type) AS privileges
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     CROSS JOIN LATERAL aclexplode(c.relacl) a
+    LEFT JOIN pg_roles r ON r.oid = a.grantee
    WHERE n.nspname = 'public' AND c.relkind = 'S'
-   GROUP BY c.relname, a.grantee
+   GROUP BY c.relname, coalesce(r.rolname, 'PUBLIC')
 ),
 policies AS (
   SELECT c.relname AS table_name, p.polname AS name, p.polcmd::text AS command,
@@ -61,7 +68,10 @@ sequences AS (
          s.seqmax AS max_value, s.seqmin AS min_value, s.seqcache AS cache_size,
          s.seqcycle AS cycle,
          (SELECT ps.last_value FROM pg_sequences ps
-           WHERE ps.schemaname = 'public' AND ps.sequencename = c.relname) AS last_value
+           WHERE ps.schemaname = 'public' AND ps.sequencename = c.relname) AS last_value,
+         /* pg_sequences exposes last_value but not is_called; read the sequence itself. */
+         (xpath('/row/c/text()',
+                query_to_xml(format('SELECT is_called AS c FROM public.%I', c.relname), false, true, '')))[1]::text AS is_called
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
    WHERE n.nspname = 'public' AND c.relkind = 'S'

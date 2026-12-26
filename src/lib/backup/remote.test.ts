@@ -31,12 +31,12 @@ function catalog(overrides: Partial<Catalog> = {}): Catalog {
       { schema_name: "public", table_name: "profiles", grantee: "authenticated", privileges: "SELECT" },
     ],
     sequence_grants: [{ sequence_name: "contact_sequence", grantee: "anon", privileges: "USAGE" }],
-    schema_grants: [{ schema_name: "public", owner: "postgres" }],
+    schema_grants: [{ schema_name: "public", owner: "postgres", privileges: "postgres=UC/postgres,anon=U/postgres" }],
     policies: [
       { table_name: "profiles", name: "own_profile", command: "r", roles: "authenticated", using_expression: "(auth_uid() = id)", with_check_expression: "" },
     ],
     sequences: [
-      { name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "42" },
+      { name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "42", is_called: "true" },
     ],
     ledger: [{ name: "014_client_role_lockdown" }],
     counts: { profiles: 3, contact_messages: 13 },
@@ -104,9 +104,9 @@ test("every extended category detects a meaningful difference", () => {
     ["indexes", { indexes: [{ table_name: "profiles", name: "profiles_pkey", definition: "CREATE INDEX profiles_pkey ON public.profiles USING btree (id)" }] }],
     ["grants", { grants: [{ schema_name: "public", table_name: "profiles", grantee: "anon", privileges: "SELECT,UPDATE" }] }],
     ["sequence grants", { sequence_grants: [] }],
-    ["schema grants", { schema_grants: [{ schema_name: "public", owner: "anon" }] }],
+    ["schema grants", { schema_grants: [{ schema_name: "public", owner: "anon", privileges: "anon=UC/anon" }] }],
     ["policies", { policies: [{ table_name: "profiles", name: "own_profile", command: "r", roles: "authenticated", using_expression: "(true)", with_check_expression: "" }] }],
-    ["sequences", { sequences: [{ name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "43" }] }],
+    ["sequences", { sequences: [{ name: "contact_sequence", data_type: "bigint", start_value: "1", increment_by: "1", max_value: "9223372036854775807", min_value: "1", cache_size: "1", cycle: false, last_value: "43", is_called: "true" }] }],
     ["migration ledger", { ledger: [{ name: "013_pastor_biography" }] }],
   ];
 
@@ -114,6 +114,30 @@ test("every extended category detects a meaningful difference", () => {
     const differences = compareCatalogs(catalog(), catalog(overrides));
     assert.ok(differences.some((d) => d.area === area), `${area} must be detected`);
   }
+});
+
+test("is_called is compared even when last_value is identical", () => {
+  const same = catalog();
+  const uncalled = catalog({
+    sequences: [{ ...same.sequences[0], is_called: "false" }],
+  });
+  const differences = compareCatalogs(same, uncalled);
+  assert.ok(differences.some((d) => d.area === "sequences"), "a nextval that has not been called yet is a real difference");
+  assert.equal(differences.length, 1, "and it is the only difference");
+});
+
+test("a grant option, a schema privilege and a PUBLIC grant are each compared", () => {
+  const grantOption = catalog({
+    grants: [{ schema_name: "public", table_name: "profiles", grantee: "anon", privileges: "SELECT!" },
+             { schema_name: "public", table_name: "profiles", grantee: "authenticated", privileges: "SELECT" }],
+  });
+  assert.ok(compareCatalogs(catalog(), grantOption).some((d) => d.area === "grants"), "WITH GRANT OPTION is visible");
+
+  const schemaPrivilege = catalog({ schema_grants: [{ schema_name: "public", owner: "postgres", privileges: "postgres=UC/postgres" }] });
+  assert.ok(compareCatalogs(catalog(), schemaPrivilege).some((d) => d.area === "schema grants"), "a USAGE/CREATE change is visible");
+
+  const publicGrant = catalog({ sequence_grants: [{ sequence_name: "contact_sequence", grantee: "PUBLIC", privileges: "USAGE" }] });
+  assert.ok(compareCatalogs(catalog(), publicGrant).some((d) => d.area === "sequence grants"), "a PUBLIC sequence grant is visible");
 });
 
 test("a WITH CHECK change is caught even when USING is identical", () => {
