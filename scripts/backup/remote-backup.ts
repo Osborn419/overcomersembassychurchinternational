@@ -34,7 +34,7 @@ import {
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
-import { collectCatalog, runCommand, sha256OfFile } from "../../src/lib/backup/engine";
+import { collectCatalog, runCommand, runRoundTrip, sha256OfFile } from "../../src/lib/backup/engine";
 import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "../../src/lib/backup/restore-prep";
 import {
   CATALOG_SQL,
@@ -124,101 +124,39 @@ async function main() {
     return;
   }
 
-  /* --------------------------------------------------------------------- dump */
-  const dumpStart = Date.now();
-  const dump = spawn("pg_dump", ["-Fc", "-Z1", "--no-owner", "--schema=public", "--lock-wait-timeout=30000", sourceUrl], {
-    env: { ...process.env, ...prodEnv },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let dumpError = "";
-  dump.stderr.on("data", (chunk) => (dumpError += chunk));
-  const dumpExit = new Promise<number>((resolve, reject) => {
-    dump.on("error", reject);
-    dump.on("close", (code) => resolve(code ?? 1));
-  });
-
-  /* pg_dump stdout goes straight into the encrypting stream: no plaintext file. */
-  await encryptArchive(dump.stdout, createWriteStream(ARCHIVE, { mode: 0o600 }), passphrase);
-  const dumpCode = await dumpExit;
-  if (dumpCode !== 0) fail(`pg_dump failed (exit ${dumpCode}): ${dumpError.trim().slice(0, 400)}`);
-
-  const dumpSeconds = (Date.now() - dumpStart) / 1000;
-  const bytes = statSync(ARCHIVE).size;
-  const sha256 = await sha256OfFile(ARCHIVE);
-  log(`dump + encrypt-then-MAC: ${bytes} bytes in ${dumpSeconds}s, sha256 ${sha256}`);
-
-  /* ------------------------------------------------------- authenticate first */
-  let verified;
-  try {
-    verified = await authenticateArchive(ARCHIVE, passphrase);
-    log("the archive authenticated: HMAC-SHA256 over the header and ciphertext matches");
-  } catch (error) {
-    fail(`the archive did not authenticate, so nothing was restored: ${error instanceof Error ? error.message : String(error)}`);
-  }
-
-  /* ------------------------------------------------------------------ restore */
-  const restoreStart = Date.now();
+  /* --------------------------------------------------------------------- dump *
+   * The dump, encryption, authentication, restore and comparison run through the
+   * shared engine, so production and the PostgreSQL 17 rehearsal exercise one
+   * implementation. Everything production-specific — identity, TLS, ledger, private
+   * destination, publication and read-back — stays in this file and has already run. */
   const created = await run("createdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", RESTORE_DB], localEnvironment());
   if (created.code !== 0) fail(`createdb failed: ${created.stderr.trim().slice(0, 300)}`);
 
-  /* The dump carries its own `public` schema; the container already has one. Dropping
-     it is safe here because the URL is the throwaway loopback database, and never the
-     production URL. */
-  const resetSchema = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
-    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"], localEnvironment());
-  if (resetSchema.code !== 0) fail(`the throwaway public schema could not be prepared: ${resetSchema.stderr.trim().slice(0, 300)}`);
-
-  const prepared = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], localEnvironment());
-  if (prepared.code !== 0) fail(`the restore database could not be prepared with the Supabase roles: ${prepared.stderr.trim().slice(0, 300)}`);
-  assertLocalRestoreUrl(restoreUrl);
-  const roles = await run("psql", [restoreUrl, "-X", "-q", "-A", "-t", "-F", "|", "-v", "ON_ERROR_STOP=1", "-c", ROLE_ATTRIBUTES_SQL], localEnvironment());
-  if (roles.code !== 0) fail(`the restore roles could not be read back: ${roles.stderr.trim().slice(0, 300)}`);
-  const roleRows = roles.stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, noPassword] =
-        line.split("|");
-      const yes = (value: string) => value === "t";
-      return { rolname, rolsuper: yes(rolsuper), rolcanlogin: yes(rolcanlogin), rolinherit: yes(rolinherit),
-        rolcreatedb: yes(rolcreatedb), rolcreaterole: yes(rolcreaterole), rolreplication: yes(rolreplication),
-        rolbypassrls: yes(rolbypassrls), no_password: yes(noPassword) };
+  let roundTrip;
+  try {
+    roundTrip = await runRoundTrip({
+      sourceUrl,
+      sourceEnv: prodEnv,
+      restoreUrl,
+      localEnv: localEnvironment(),
+      database: RESTORE_DB,
+      workDir: WORK,
+      passphrase,
     });
-  const present = assertRolesPresent(roleRows);
-  if (!present.ok) fail(`the restore database is missing required roles: ${present.missing.join(", ")}`);
-  const attributes = assertRoleAttributes(roleRows);
-  if (!attributes.ok) fail(`the restore roles do not match production attributes: ${attributes.problems.join("; ")}`);
+  } catch (error) {
+    await cleanUp();
+    fail(`the backup round trip failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
-  const restore = spawn("pg_restore", ["-d", RESTORE_DB, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error"], {
-    env: { ...process.env, ...localEnvironment() },
-    stdio: ["pipe", "ignore", "pipe"],
-  });
-  let restoreError = "";
-  restore.stderr.on("data", (chunk) => (restoreError += chunk));
-  const restoreExit = new Promise<number>((resolve, reject) => {
-    restore.on("error", reject);
-    restore.on("close", (code) => resolve(code ?? 1));
-  });
-
-  const { stream } = await openVerifiedArchive(ARCHIVE, passphrase);
-  stream.on("error", (error) => fail(`the decryption stream failed: ${error.message}`));
-  stream.pipe(restore.stdin);
-  const restoreCode = await restoreExit;
-  if (restoreCode !== 0) fail(`pg_restore failed (exit ${restoreCode}): ${restoreError.trim().slice(0, 400)}`);
-  const restoreSeconds = (Date.now() - restoreStart) / 1000;
-
-  /* ----------------------------------------------------------------- compare */
-  const compareStart = Date.now();
-  const [sourceCatalog, restoredCatalog] = [await catalog(sourceUrl, "source"), await catalog(restoreUrl, "restored")];
-  const differences = compareCatalogs(sourceCatalog, restoredCatalog);
-  const compareSeconds = (Date.now() - compareStart) / 1000;
+  const { archive, dumpSeconds, restoreSeconds, compareSeconds, differences } = roundTrip;
+  const bytes = archive.bytes;
+  const sha256 = archive.sha256;
 
   const decided = decideVerdict({
     differences,
     archiveBytes: bytes,
     cipher: "aes-256-cbc + hmac-sha256 (encrypt-then-MAC)",
-    restoredTableCount: restoredCatalog.tables.length,
+    restoredTableCount: roundTrip.catalog.tables,
   });
 
   const cpu = process.cpuUsage(cpuStart);
@@ -248,7 +186,7 @@ async function main() {
   writeFileSync(join(WORK, "manifest.json"), JSON.stringify(manifest, null, 2));
   console.log(report);
 
-  if (decided.verdict === "verified") await publish(manifest, sha256, repo.repo, verified.ciphertextBytes);
+  if (decided.verdict === "verified") await publish(manifest, sha256, repo.repo, bytes);
   else log("::error title=Verification failed::nothing was published; the archive stays on the runner, which is destroyed with this job.");
 
   await cleanUp();

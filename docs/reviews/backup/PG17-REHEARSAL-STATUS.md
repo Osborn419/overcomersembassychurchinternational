@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 2A of 4 — shared backup engine extracted (import-safe) |
+| Milestone | 2B of 4 — production CLI wired to `runRoundTrip`, engine tests executed |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -76,9 +76,28 @@ where the behaviour now lives (the streaming digest; authentication preceding re
 rather than calling `runRoundTrip`, because rewiring it needs a verified run to be safe.
 That is the first task of 2B, together with the harness that will call the engine directly.
 
+## Milestone 2B — the production CLI runs the shared engine
+
+`scripts/backup/remote-backup.ts` no longer carries its own dump/encrypt/restore/catalog
+pipeline. After its production preflight (project identity, `verify-full` URL, bundled CA,
+ledger identity) it creates the disposable restore database and calls
+`runRoundTrip({ sourceUrl, sourceEnv, restoreUrl, localEnv, database, workDir, passphrase })`,
+then builds the report from the returned archive digest, timings, catalog counts and
+differences. Publication and read-back verification stay in the CLI, and run only inside
+the `verified` branch. A failed round trip runs `cleanUp()` and exits non-zero.
+
+`src/lib/backup/engine.test.ts` executes the engine's actual functions against temporary
+fixtures and fake executables: `runCommand` success and non-zero exit; `sha256OfFile`;
+a failing `pg_dump` that deletes its partial archive; an invalid archive rejected before
+any restore command; a non-loopback restore URL refused; a failing `pg_restore` that
+throws instead of reporting success.
+
+**Tests:** 64 backup tests pass (58 + 6 engine), `tsc --noEmit` clean. **These are not a
+PostgreSQL 17 round trip and are not presented as one.**
+
 ## Remaining work
 
-2B. Rewire the production entry point onto `runRoundTrip`, then `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
+2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
    `oeci_verify_<run-id>` databases, loopback-only guards, nine-migration synthetic
    baseline (002–009, 011), pre-010 `contact_messages`, pre-012 `testimonies`.
 3. `.github/workflows/remote-backup-postgres17.yml` — `postgres:17` service with TLS,

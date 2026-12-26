@@ -96,16 +96,17 @@ test("the script requires a private destination and refuses without one", () => 
 
 test("the script authenticates before restoring and publishes after verifying", () => {
   const script = backupScript();
-  const auth = script.indexOf("openVerifiedArchive");
-  const engineAuth = script.indexOf("authenticateArchive");
+  const engineAuth = readFileSync(join(process.cwd(), "src", "lib", "backup", "engine.ts"), "utf8").indexOf("authenticateArchive");
   const restore = script.indexOf("pg_restore");
   const publish = script.indexOf("await publish");
   const verdict = script.indexOf('verdict === "verified"');
 
-  assert.ok((auth > 0 || engineAuth > 0) && restore > Math.max(auth, engineAuth), "authentication precedes the restore");
+  assert.ok(engineAuth > 0, "the engine authenticates before it restores");
+  assert.match(readFileSync(join(process.cwd(), "src", "lib", "backup", "engine.ts"), "utf8"), /await authenticateArchive[\s\S]*?pg_restore/, "authentication precedes pg_restore in the engine");
   assert.ok(verdict > 0 && publish > verdict, "publishing happens only inside the verified branch");
   const engine = readFileSync(join(process.cwd(), "src", "lib", "backup", "engine.ts"), "utf8");
   assert.match(engine, /createHash\("sha256"\)/, "the digest lives in the shared engine");
+  assert.match(script, /runRoundTrip\(/, "the production CLI runs the shared engine");
   assert.match(readFileSync(join(process.cwd(), "src", "lib", "backup", "engine.ts"), "utf8"), /createReadStream\(path\)/, "the checksum streams the file instead of reading it whole");
   assert.doesNotMatch(script, /readFileSync\(ARCHIVE\)/, "the archive is never read into memory");
 });
