@@ -496,14 +496,12 @@ export async function main(): Promise<RehearsalReport> {
   const connection = assertRehearsalConnection(process.env.OECI_REHEARSAL_ADMIN_URL, process.env.OECI_REHEARSAL_CA_PEM);
   const id = runId(process.env.OECI_REHEARSAL_RUN_ID ?? randomUUID());
   const names = databaseNames(id);
-  const workDir = tempWorkDir(id);
+  /* Ownership is decided before anything is created; every created resource is recorded
+     the moment it exists, so a failure at any later step still cleans it up. */
   const resources = new RunResources();
-  resources.directoryCreated(workDir);
-  const caPath = join(workDir, "ca.pem");
-  writeFileSync(caPath, connection.caPem, { mode: 0o600 });
-  const env = rehearsalEnvironment(connection, caPath, connection.database);
   const passphrase = randomBytes(32).toString("base64");
   const created: string[] = [];
+  let env: Record<string, string> = {};
 
   const stage = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     try {
@@ -515,7 +513,14 @@ export async function main(): Promise<RehearsalReport> {
     }
   };
 
+  let primary: unknown;
   try {
+    const workDir = tempWorkDir(id);
+    resources.directoryCreated(workDir);
+    const caPath = join(workDir, "ca.pem");
+    writeFileSync(caPath, connection.caPem, { mode: 0o600 });
+    env = rehearsalEnvironment(connection, caPath, connection.database);
+
     const version = await run("psql", ["-X", "-q", "-A", "-t", "-c", "SHOW server_version"], env);
     if (version.code !== 0) throw new Error(`the rehearsal cluster is unreachable: ${version.stderr.trim().slice(0, 200)}`);
     const serverVersion = version.stdout.trim();
@@ -556,7 +561,7 @@ export async function main(): Promise<RehearsalReport> {
     });
 
     const baseline = selectBaseline();
-    const sourceEnv = rehearsalEnvironment(connection, caPath, names.source);
+    const sourceEnv = rehearsalEnvironment(connection, join(String(resources.tempDir), "ca.pem"), names.source);
     await stage("baseline", async () => {
       for (const statement of privilegeStatements(connection.user)) {
         const granted = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
@@ -564,15 +569,40 @@ export async function main(): Promise<RehearsalReport> {
       }
       const ledger = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", LEDGER_DDL], sourceEnv);
       if (ledger.code !== 0) throw new Error(`creating schema_migrations failed: ${ledger.stderr.trim().slice(0, 200)}`);
+
+      /* The nine migrations come first: contact_messages and testimonies do not exist
+         before them, so no fixture could be inserted earlier. */
+      const applied: string[] = [];
+      for (const migration of baseline) {
+        const command = migrationCommand(migration, applied);
+        const result = await run("psql", command.args, sourceEnv);
+        if (result.code !== 0) throw new Error(`${migration.name} failed and was rolled back: ${result.stderr.trim().slice(0, 300)}`);
+        applied.push(migration.name.replace(/\.sql$/, ""));
+      }
+    });
+
+    const ledgerRows = await stage("ledger", async () => {
+      const read = await run("psql", ["-X", "-q", "-A", "-t", "-c", "SELECT name FROM public.schema_migrations ORDER BY applied_at"], sourceEnv);
+      if (read.code !== 0) throw new Error(`reading schema_migrations failed: ${read.stderr.trim().slice(0, 200)}`);
+      const names = parseLedger(read.stdout);
+      assertLedger(names);
+      return names;
+    });
+
+    await stage("fixtures", async () => {
       for (const statement of fixtureStatements()) {
         const inserted = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
         if (inserted.code !== 0) throw new Error(`fixture insert failed: ${inserted.stderr.trim().slice(0, 200)}`);
       }
 
       const tables = await run("psql", ["-X", "-q", "-A", "-t", "-c",
-        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('contact_messages','testimonies')"], sourceEnv);
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('contact_messages','testimonies') ORDER BY table_name"], sourceEnv);
+      if (tables.code !== 0) throw new Error(`reading the table list failed: ${tables.stderr.trim().slice(0, 200)}`);
+      assertTablesPresent(parseLedger(tables.stdout));
+
       const columnRows = await run("psql", ["-X", "-q", "-A", "-t", "-F", "|", "-c",
         "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('contact_messages','testimonies')"], sourceEnv);
+      if (columnRows.code !== 0) throw new Error(`reading the column list failed: ${columnRows.stderr.trim().slice(0, 200)}`);
       const byTable: Record<string, string[]> = {};
       for (const line of parseLedger(columnRows.stdout)) {
         const [table, column] = line.split("|");
@@ -585,29 +615,12 @@ export async function main(): Promise<RehearsalReport> {
         if (row.code !== 0) throw new Error(`reading the ${label} fixture failed: ${row.stderr.trim().slice(0, 200)}`);
         assertFixtureRows(row.stdout, id, label);
       }
-      void tables;
-
-      const applied: string[] = [];
-      for (const migration of baseline) {
-        const command = migrationCommand(migration, applied);
-        const result = await run("psql", command.args, sourceEnv);
-        if (result.code !== 0) throw new Error(`${migration.name} failed and was rolled back: ${result.stderr.trim().slice(0, 300)}`);
-        applied.push(migration.name.replace(/\.sql$/, ""));
-      }
     });
 
     const release = await stage("release check", async () => {
       const child = await run("npm", ["run", "db:release-check"], releaseCheckEnvironment(connection, names.source), undefined, false);
       if (child.code !== 0) throw new Error(`db:release-check exited ${child.code}: ${child.stderr.trim().slice(0, 300)}`);
       return child.stdout;
-    });
-
-    const ledgerRows = await stage("ledger", async () => {
-      const read = await run("psql", ["-X", "-q", "-A", "-t", "-c", "SELECT name FROM public.schema_migrations ORDER BY applied_at"], sourceEnv);
-      if (read.code !== 0) throw new Error(`reading schema_migrations failed: ${read.stderr.trim().slice(0, 200)}`);
-      const names = parseLedger(read.stdout);
-      assertLedger(names);
-      return names;
     });
 
     const releaseCheck = parseReleaseCheck(release);
@@ -638,22 +651,29 @@ export async function main(): Promise<RehearsalReport> {
       differences: roundTrip.differences.length,
       seconds: (Date.now() - started) / 1000,
     };
+  } catch (error) {
+    primary = error;
+    throw error;
   } finally {
     /* Databases first, roles only once both are confirmed gone, then this run's directory.
        A cleanup failure is a rehearsal failure, never a warning. */
     const cleanup = await cleanupResources(
       resources,
       async (name) => {
-        const dropped = await run("psql", ["-X", "-q", "-c", `DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`], env);
-        return dropped.code === 0;
+        const dropped = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`], env);
+        if (dropped.code !== 0) return false;
+        const absent = await run("psql", ["-X", "-q", "-A", "-t", "-c", `SELECT 1 FROM pg_database WHERE datname = '${name}'`], env);
+        return absent.code === 0 && absent.stdout.trim() === "";
       },
       async (name) => {
-        const dropped = await run("psql", ["-X", "-q", "-c", `DROP ROLE IF EXISTS ${quoteIdentifier(name)}`], env);
-        return dropped.code === 0;
+        const dropped = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `DROP ROLE IF EXISTS ${quoteIdentifier(name)}`], env);
+        if (dropped.code !== 0) return false;
+        const absent = await run("psql", ["-X", "-q", "-A", "-t", "-c", `SELECT 1 FROM pg_roles WHERE rolname = '${name}'`], env);
+        return absent.code === 0 && absent.stdout.trim() === "";
       },
       (path) => { rmSync(path, { recursive: true, force: true }); return !existsSync(path); },
     );
-    if (cleanup.errors.length) throw cleanupFailure(cleanup);
+    if (cleanup.errors.length) throw cleanupFailure(cleanup, primary);
   }
 }
 

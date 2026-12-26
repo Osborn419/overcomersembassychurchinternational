@@ -299,3 +299,26 @@ test("an existing temporary directory is refused instead of reused", () => {
   assert.ok(existsSyncForTest(first));
   assert.throws(() => tempWorkDir(first.split("oeci-rehearsal-")[1]), /already exists/);
 });
+
+/* ---- Milestone 2C-D+H.1: execution order ---- */
+test("the harness orders migrations, ledger, fixtures, release check, round trip, cleanup", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./postgres17-rehearsal.ts", import.meta.url), "utf8");
+  const at = (needle: string) => {
+    const index = source.indexOf(needle);
+    assert.ok(index > 0, `${needle} must exist`);
+    return index;
+  };
+  const baseline = at('stage("baseline"');
+  const ledger = at('stage("ledger"');
+  const fixtures = at('stage("fixtures"');
+  const release = at('stage("release check"');
+  const roundTrip = at('stage("round trip"');
+  const cleanup = at("await cleanupResources(");
+  assert.ok(baseline < ledger && ledger < fixtures && fixtures < release && release < roundTrip && roundTrip < cleanup,
+    "the orchestration order is migrations, ledger, fixtures, release check, round trip, cleanup");
+  const fixtureInsert = source.indexOf("fixtureStatements()", source.indexOf("stage(\"fixtures\""));
+  const migrationLoop = source.indexOf("for (const migration of baseline)");
+  assert.ok(migrationLoop < fixtureInsert, "no fixture insert may precede the nine migrations");
+  assert.equal(source.includes("void tables"), false, "the table query result is used, not discarded");
+});

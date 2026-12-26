@@ -257,6 +257,28 @@ one that cleanup would later delete.
 **Tests:** 29 harness tests pass. They prove the rules and ordering, not real PostgreSQL
 cleanup behaviour, which needs a server.
 
+### 2C-D+H.1 — execution order corrected
+
+The harness inserted the `contact_messages` and `testimonies` fixtures **before** applying
+the nine migrations, but both tables are created by those migrations, so a fresh synthetic
+database could never have accepted the inserts. The order is now: preflight → exclusive temp
+directory → databases → roles (each tracked as soon as its CREATE succeeds) → grants and
+default privileges → `schema_migrations` → the nine migrations, each atomic → **read and
+verify the real ledger** → fixture inserts → fixture row verification → table-existence
+check → absent-column check → `db:release-check` → `runRoundTrip` → cleanup.
+
+The table query's exit code is checked and its parsed output is passed to
+`assertTablesPresent()`; the previous `void tables` discard is gone. The directory, CA and
+environment setup moved inside the protected lifecycle, with ownership recorded immediately
+after creation. `main()` now captures the primary error, always runs cleanup, rethrows the
+original failure unchanged when cleanup succeeds, and raises `cleanupFailure(cleanup,
+primary)` — an `AggregateError` keeping both — when it does not. Drops use
+`ON_ERROR_STOP=1` and are confirmed absent by a follow-up query.
+
+**Tests:** 30 harness tests pass, including an order test. **Caveat:** that order test
+inspects the orchestration source rather than executing it against a server, so it proves
+sequence, not PostgreSQL behaviour.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /
