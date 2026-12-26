@@ -12,11 +12,13 @@
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663
 - **Public-schema ACL variants: PASSED** (ownership-tracked role cleanup; the variant unit
   tests also run in CI now).
-  https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51949493072
+  https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51950541351
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51933363975
 - **Role cleanup is ownership-tracked:** each variant run creates a uniquely named
   `oeci_variant_<run-id>` role, refuses to proceed if that name already exists, records
-  ownership only after its own `CREATE ROLE` returned 0 (a role appearing between the
+  ownership of each database only after that database's own `CREATE DATABASE` returned 0
+  (both generated names are first checked against `pg_database` and the run fails closed if
+  either exists), ownership of the role only after its own `CREATE ROLE` returned 0 (a role appearing between the
   existence check and the create therefore makes the create fail and is never dropped), and
   drops it only when both
   temporary databases are confirmed gone. A surviving database keeps the role, and any
