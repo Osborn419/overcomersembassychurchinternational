@@ -82,6 +82,28 @@ test("both keys are cleared on success and on failure", async () => {
   await assert.rejects(() => encryptArchive(failingInput(2), collecting().sink, PASSPHRASE), /pg_dump exited unexpectedly/);
 });
 
+test("a failing ciphertext source reaches the consumer and is never a silent success", async () => {
+  const { sink, chunks } = collecting();
+  await encryptArchive(Readable.from([Buffer.alloc(512, 4)]), sink, PASSPHRASE);
+  const dir = mkdtempSync(join(tmpdir(), "oeci-stream-"));
+  const path = join(dir, "ok.enc");
+  writeFileSync(path, Buffer.concat(chunks));
+
+  const { authenticateArchive, openAuthenticatedArchive } = await import("@/lib/backup/archive");
+  const authenticated = await authenticateArchive(path, PASSPHRASE);
+  const source = openAuthenticatedArchive(path, authenticated);
+
+  /* Truncate the file underneath the open stream, then read to the end: the consumer
+     must see an error rather than a shorter, apparently valid payload. */
+  writeFileSync(path, Buffer.concat(chunks).subarray(0, 40));
+  await assert.rejects(async () => {
+    for await (const _chunk of source) {
+      void _chunk;
+    }
+  });
+  assert.ok(authenticated.encKey.equals(Buffer.alloc(32)), "the decryption key is cleared on the failure path");
+});
+
 test("zeroize clears a key buffer and tolerates nothing", () => {
   const key = Buffer.alloc(32, 7);
   zeroize(key);

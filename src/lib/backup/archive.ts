@@ -204,7 +204,19 @@ export function openAuthenticatedArchive(path: string, authenticated: Awaited<Re
     start: HEADER_BYTES,
     end: HEADER_BYTES + authenticated.ciphertextBytes - 1,
   });
-  return ciphertext.pipe(createDecipheriv("aes-256-cbc", authenticated.encKey, authenticated.iv));
+  const decipher = createDecipheriv("aes-256-cbc", authenticated.encKey, authenticated.iv);
+
+  /* `pipe()` does not forward source errors: a failed read would leave the consumer
+     waiting forever and a restore could look successful. The error is re-emitted on the
+     decipher so the consumer sees it, and the key dies with the stream. */
+  const forward = (error: Error) => {
+    zeroize(authenticated.encKey);
+    decipher.destroy(error);
+  };
+  ciphertext.on("error", forward);
+  decipher.on("error", () => zeroize(authenticated.encKey));
+  ciphertext.pipe(decipher);
+  return decipher;
 }
 
 /** The one call the backup script uses: authenticate, then hand back a readable. */
