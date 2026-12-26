@@ -15,6 +15,86 @@ anon` successfully read `profiles` (3 rows), `sessions` (13), `owner_recovery_co
 That is the Supabase **Data API** (PostgREST) surface. It is reachable by anyone who
 holds the project's `anon` key, from anywhere on the internet, with no session.
 
+
+## 1a. Verified inventory (supabase and vercel connectors, 2026-12-27)
+
+Read-only. No SQL was executed, no setting changed, no key value is reproduced here.
+
+| API | Does this application use it? | Evidence |
+|---|---|---|
+| REST / PostgREST (`/rest/v1`) | **No** | no client library, no call, no `NEXT_PUBLIC_SUPABASE_*` or key variable in `src/`, `public/`, `config/`, `.env.example` or any client bundle; CSP `connect-src 'self'` forbids the browser |
+| GraphQL (`pg_graphql`, `/graphql`) | **No** | no GraphQL client, no endpoint, no schema query anywhere in the repository |
+| Auth / GoTrue (`/auth/v1`) | **No** | the app's sessions are its own cookies and `sessions` table; GoTrue is configured with `site_url: http://localhost:3000`, no SMTP host, no OAuth provider and an empty redirect allow-list, so nothing depends on it |
+| Storage (`/storage/v1`) | **No** | media bytes are stored in `media_assets.bytes` (`bytea`) and served by the app; the CSP `media-src` host is a permissive leftover, not a dependency |
+| Edge Functions | **None exist** | `list_edge_functions` returned an empty list |
+| Vercel cron jobs | **None defined** | cron is enabled with `definitions: []` |
+| Vercel webhooks | **None** | `list_webhooks` returned `[]` |
+| Vercel environment variables (names only) | `DATABASE_URL`, `DB_SSL_CA`, `IP_HASH_SALT`, `PG_POOL_MAX`, `NEXT_PUBLIC_SITE_URL`, `OECI_PUBLIC_PHOTOGRAPHS`, `OECI_PREVIEW_PHOTOGRAPHS`, `DB_DRIVER` | **no** `SUPABASE_*`, `ANON_KEY`, `SERVICE_ROLE_KEY` or publishable/secret key variable exists in any environment |
+| External consumers of the Data API | **None found** | no webhook, no cron, no Edge Function, no repository code, no environment variable points at `/rest/v1` |
+
+Consequence: disabling the Data API breaks nothing this platform owns, and nothing
+found elsewhere indicates a consumer. Two facts still stop me short of "no legitimate
+consumer exists anywhere": a consumer outside this account (a form tool, a spreadsheet
+add-on, a script on someone's laptop) would leave no trace here, and **the dashboard
+logs are the only place that question can be answered**. The API gateway retention on
+this project is plan-dependent and may already have rolled over; if it has, the correct
+record is **"historical access unknown"**, not "no access".
+
+**Auth audit logging is off on this project** (`audit_log_disable_postgres: true`), so
+`auth.audit_log_entries` is not a usable evidence source. PostgREST request logs, the
+API gateway log and `pg_stat_statements` remain.
+
+## 1b. Key strategy — correction to the earlier recommendation
+
+The first version of this document recommended rotating the JWT signing secret. That was
+too blunt, and it is withdrawn. What the project actually has:
+
+| Key | Type | Who may see it | What it can do |
+|---|---|---|---|
+| `anon` | legacy JWT | anyone; it is designed to be public | whatever the `anon` role is granted — which today is every table |
+| `service_role` | legacy JWT | nobody outside the server | everything; it bypasses RLS by design |
+| `sb_publishable_…` | publishable | anyone; it replaces `anon` | the same RLS-governed access, and it is a rotatable handle rather than a signed token |
+| `sb_secret_…` | secret | nobody outside the server | everything; replaces `service_role` |
+
+Both new-format keys already exist on this project (`type: publishable` and
+`type: secret`), next to the two legacy ones. That changes the correct sequence:
+
+1. **Do not rotate the JWT secret first.** Rotation invalidates both legacy keys, every
+   JWT GoTrue has ever issued and any consumer you have not found — a single lever with
+   an unbounded blast radius.
+2. **Coexistence.** Publishable and secret keys already coexist with the legacy pair, so
+   a consumer can move without a flag day. Nothing in this repository needs either.
+3. **Confirm consumers.** The table above is the evidence: none in code, none in Vercel,
+   none in Edge Functions, none in webhooks, none in cron. Ask the church office about
+   any spreadsheet, form builder or automation before retiring anything.
+4. **Retire the legacy keys** in the dashboard (Project Settings → API → JWT Keys →
+   disable the legacy `anon` and `service_role` keys). This is reversible until you
+   rotate; it removes the key that is worth stealing without invalidating GoTrue users.
+5. **Rotate the JWT secret last**, only after the legacy keys have been disabled without
+   incident for a while and a verified backup exists. Rotation is permanent.
+6. **Never store the secret key anywhere.** If one has been pasted into a chat, a
+   screenshot or a repository, recreate it and delete the old one — the secret key is
+   not protected by RLS.
+
+The permanent fix remains `014`: even the publishable key is harmless once no table is
+granted to `anon` or `authenticated` and RLS is on everywhere.
+
+## 1c. Exact dashboard steps for the Data API
+
+1. *Project Settings → API → Data API settings*: record the current state first
+   (screenshot the toggle and the exposed-schema list into the incident record).
+2. Turn **Enable Data API** off. If the toggle is absent, set *Exposed schemas* to an
+   empty schema instead (see Option B).
+3. Verify from outside, with the **old** key and no session:
+   `curl -o /dev/null -s -w '%{http_code}' "https://<project>.supabase.co/rest/v1/profiles?select=id&limit=1" -H "apikey: <old anon key>"`.
+   Expected: `401`/`404`. A `200` means the API is still serving; stop and re-check.
+4. Verify the site: `/`, `/login`, `/admin`, `/portal`, the contact form and the prayer
+   form all use the app's own connection and must be unaffected. Media must still play.
+5. Take the after-snapshot: `npm run security:exposure -- --out exposure-after.json`.
+6. **Recovery:** turn the toggle back on (or restore `public` to the exposed list). The
+   grants are untouched by this step, so the exposure returns with it — which is exactly
+   why `014` is still required.
+
 ## 2. Does the application need the Data API? No — established, not assumed
 
 | Check | Result |
@@ -79,7 +159,7 @@ CREATE SCHEMA IF NOT EXISTS api_empty;
   exposure.
 - **Recovery:** set the exposed schemas back to `public`, or drop `api_empty`.
 
-### Option C — rotate the anon and service_role keys, and the JWT secret
+### Option C — retire the legacy keys (SUPERSEDED — see section 1b; do not rotate the JWT secret first)
 
 Dashboard → *Project Settings → API → JWT Settings → Generate new secret* (this
 regenerates both keys).

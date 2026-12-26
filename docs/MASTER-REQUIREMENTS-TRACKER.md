@@ -433,6 +433,38 @@ requirement is only marked done when the code, a route and a test exist.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
 
+## 12c. Remote backup, and the corrected key strategy
+
+**Remote backup (no load on the owner's PC).** `.github/workflows/production-backup.yml`
+is manual-dispatch only and sits behind the protected `production-backup` environment.
+It dumps through the verified Session Pooler on 5432 with `verify-full`, pipes the dump
+straight into AES-256 (`openssl enc -pbkdf2 -iter 600000`), checksums the ciphertext,
+restores into a throwaway PostgreSQL 17 service container, and compares tables, row
+counts, row digests, grants, policies, RLS, constraints, sequences and the migration
+ledger before publishing. Nothing touches the owner's computer; the archive is never
+a CI artifact (artifacts expire). `src/lib/backup/remote.ts` holds the catalog query,
+the comparison and the report; `scripts/backup/remote-backup.ts` is the runner CLI;
+`src/lib/backup/remote.test.ts` (6 tests) proves a lost table, a changed count, changed
+content and a restore that widens grants are all caught, that a small or unencrypted
+archive fails, and that no connection string reaches the report. Setup for three storage
+adapters — private GitHub release (default, no new account), S3-compatible bucket, SFTP
+— is in `docs/runbooks/remote-backup.md`. **Blocked on the owner choosing one and adding
+the environment secrets.**
+
+**Corrected key strategy.** The project already holds both new-format keys
+(`publishable` and `secret`) beside the legacy `anon`/`service_role` JWTs, so the earlier
+"rotate the JWT secret" advice is withdrawn: retire the legacy keys first (reversible),
+rotate the signing secret last (permanent). Section 1b of
+`docs/security/incident-containment.md` explains the difference between a publishable
+key (public by design, RLS-governed, rotatable handle) and a secret key (bypasses RLS,
+never leaves the server).
+
+**Verified inventory (read-only, connectors):** no Edge Functions exist, no Vercel cron
+jobs are defined, no Vercel webhooks exist, and no `SUPABASE_*`/anon/service-role
+variable exists in any Vercel environment. Auth/GoTrue is configured for localhost with
+no SMTP and no providers, and `audit_log_disable_postgres: true` means auth audit rows
+are not a usable evidence source.
+
 ## 12b. The Data API exposure: containment and the admin check
 
 The production audit found all 37 public relations readable and writable by the
