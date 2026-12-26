@@ -66,8 +66,10 @@ jobs:
             -subj "/CN=127.0.0.1" \
             -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" \
             -keyout "$certs/server.key" -out "$certs/server.crt"
-          chmod 600 "$certs/server.key"
-          chmod 644 "$certs/server.crt"
+          # The container's postgres user must be able to read them.
+          sudo chown -R 999:999 "$certs"
+          sudo chmod 600 "$certs/server.key"
+          sudo chmod 644 "$certs/server.crt"
           # PEM on one line so it can travel through the environment.
           { echo "OECI_REHEARSAL_CA_PEM<<__CA__"; cat "$certs/server.crt"; echo "__CA__"; } >> "$GITHUB_ENV"
           echo "PG17_CERTS=$certs" >> "$GITHUB_ENV"
@@ -87,7 +89,10 @@ jobs:
             if docker exec pg17-rehearsal pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
             sleep 2
           done
-          docker exec pg17-rehearsal pg_isready -h 127.0.0.1 -U postgres
+          if ! docker exec pg17-rehearsal pg_isready -h 127.0.0.1 -U postgres; then
+            docker logs pg17-rehearsal || true
+            exit 1
+          fi
           docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW server_version"
           docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW ssl"
 
