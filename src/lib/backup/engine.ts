@@ -136,11 +136,29 @@ export async function dumpAndEncrypt(options: DumpOptions): Promise<{ bytes: num
  * Comments out only the public schema's own definition entry. The ACL, owner and comment
  * entries are separate and stay in the list, so an explicit revoke still restores.
  */
+function quoteIdent(name: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_$]{0,62}$/.test(name)) throw new Error(`refusing to quote an unexpected role name: ${name}`);
+  return `"${name}"`;
+}
+
 export function filterToc(toc: string): string {
   return toc
     .split("\n")
     .map((line) => (/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\b/.test(line) ? `;${line}` : line))
     .join("\n");
+}
+
+/**
+ * The owner of the public schema, taken from the archive's own TOC line
+ * (`id; oid oid SCHEMA - public owner`). pg_dump carries the owner inside the schema entry,
+ * which is the entry the restore has to skip, so it is re-applied from this value.
+ */
+export function publicSchemaOwnerFromToc(toc: string): string | null {
+  for (const line of toc.split("\n")) {
+    const match = line.match(/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\s+(\S+)\s*$/);
+    if (match) return match[1];
+  }
+  return null;
 }
 
 export type RestoreOptions = {
@@ -214,8 +232,9 @@ END $$;`;
      entry is skipped; its owner, comment and ACL entries stay in the list and are applied.
      The TOC is read from the decrypted stream — the file on disk is ciphertext. */
   const tocPath = `${options.archivePath}.toc`;
+  const originalToc = await listArchiveToc(options);
   try {
-    writeFileSync(tocPath, filterToc(await listArchiveToc(options)), { mode: 0o600 });
+    writeFileSync(tocPath, filterToc(originalToc), { mode: 0o600 });
   } catch (error) {
     if (existsSync(tocPath)) unlinkSync(tocPath);
     throw error;
@@ -248,6 +267,16 @@ END $$;`;
 
   const code = await restoreExit;
   if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
+
+  /* The skipped schema entry also carried the owner; re-apply exactly what the archive says. */
+  const archiveOwner = publicSchemaOwnerFromToc(originalToc);
+  if (archiveOwner && archiveOwner !== "pg_database_owner") {
+    const owned = await runCommand("psql", [
+      options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+      `ALTER SCHEMA public OWNER TO ${quoteIdent(archiveOwner)}`,
+    ], options.localEnv);
+    if (owned.code !== 0) throw new Error(`the public schema owner could not be restored: ${owned.stderr.trim().slice(0, 200)}`);
+  }
 
   return { seconds: (Date.now() - started) / 1000, rolesValidated: true, ciphertextBytes: authenticated.ciphertextBytes };
   } finally {

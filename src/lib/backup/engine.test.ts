@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authenticateAndRestore, dumpAndEncrypt, filterToc, runCommand, sha256OfFile } from "@/lib/backup/engine";
+import { authenticateAndRestore, dumpAndEncrypt, filterToc, publicSchemaOwnerFromToc, runCommand, sha256OfFile } from "@/lib/backup/engine";
 
 const dir = () => mkdtempSync(join(tmpdir(), "oeci-engine-"));
 
@@ -149,4 +149,11 @@ test("the TOC filter skips only the public schema definition", () => {
   assert.ok(filtered[1].startsWith("6;"), "the ACL entry is kept");
   assert.ok(filtered[2].startsWith("7;"), "the comment entry is kept");
   assert.ok(filtered[3].startsWith("8;"), "unrelated entries are untouched");
+});
+
+test("the public schema owner is read from the archive TOC", () => {
+  
+  const toc = "1; 1262 1 SCHEMA - public oeci_variant_owner\n2; 0 0 ACL - SCHEMA public postgres\n";
+  assert.equal(publicSchemaOwnerFromToc(toc), "oeci_variant_owner");
+  assert.equal(publicSchemaOwnerFromToc("2; 0 0 ACL - SCHEMA public postgres"), null);
 });
