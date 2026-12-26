@@ -74,15 +74,17 @@ async function listArchiveToc(options: RestoreOptions): Promise<string> {
     lister.on("close", (code) => resolve(code ?? 1));
   });
   const { stream } = await openVerifiedArchive(options.archivePath, options.passphrase);
-  try {
-    await pipeline(stream, lister.stdin);
-  } catch (error) {
-    lister.kill("SIGTERM");
-    await exit.catch(() => 1);
-    throw new Error(`decrypting the archive for its table of contents failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
+
+  /* pg_restore -l stops reading once it has the table of contents, which closes the pipe
+     early. EPIPE is therefore normal here, and success is decided by its exit status. */
+  let streamError: unknown;
+  const piped = pipeline(stream, lister.stdin).catch((error) => { streamError = error; });
   const code = await exit;
-  if (code !== 0) throw new Error(`listing the archive TOC failed: ${stderr.trim().slice(0, 300)}`);
+  await piped;
+  if (code !== 0) {
+    throw new Error(`listing the archive TOC failed: ${stderr.trim().slice(0, 300) || String(streamError ?? "")}`);
+  }
+  if (!stdout.trim()) throw new Error("listing the archive TOC produced nothing");
   return stdout;
 }
 
