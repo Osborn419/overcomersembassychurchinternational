@@ -120,7 +120,9 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   const started = Date.now();
   const reset = await runCommand("psql", [
     options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
-    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+    /* Drop only: the archive carries its own CREATE SCHEMA public, so recreating it here
+       collides with the restore. */
+    "DROP SCHEMA IF EXISTS public CASCADE;",
   ], options.localEnv);
   if (reset.code !== 0) throw new Error(`the throwaway public schema could not be prepared: ${reset.stderr.trim().slice(0, 300)}`);
 
