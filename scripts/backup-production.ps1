@@ -309,12 +309,56 @@ function Invoke-PsqlTarget {
     }
 }
 
+function Invoke-Local {
+    <#
+      Runs a client tool against a loopback cluster without TLS and without the
+      production password.
+
+      This matters on the owner's machine: if PGSSLMODE is set to verify-full in
+      their profile (as the production instructions suggest), a plain createdb or
+      psql against 127.0.0.1 would try a TLS handshake with a server that has no
+      certificate and fail. The environment is restored afterwards, whatever happens.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)][string]$What
+    )
+    $saved = @{
+        PGSSLMODE     = $env:PGSSLMODE
+        PGSSLROOTCERT = $env:PGSSLROOTCERT
+        PGPASSWORD    = $env:PGPASSWORD
+    }
+    try {
+        $env:PGSSLMODE = 'disable'
+        Remove-Item Env:PGSSLROOTCERT -ErrorAction SilentlyContinue
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        $null = & $FilePath @Arguments
+        $code = $LASTEXITCODE
+    }
+    finally {
+        foreach ($name in @('PGSSLMODE', 'PGSSLROOTCERT', 'PGPASSWORD')) {
+            $value = $saved[$name]
+            if ([string]::IsNullOrEmpty($value)) { Remove-Item ('Env:' + $name) -ErrorAction SilentlyContinue }
+            else { Set-Item ('Env:' + $name) $value }
+        }
+    }
+    if ($code -ne 0) { Stop-Run -Code 5 -Message ($What + ' failed (exit ' + $code + ').') }
+    return $code
+}
+
 $IsWindowsHost = $true
 if ($null -ne (Get-Variable -Name IsWindows -ErrorAction SilentlyContinue)) {
     $IsWindowsHost = [bool]$IsWindows
 }
 
 # -------------------------------------------------------------- configuration
+# libpq reads a set of variables from the user's profile. They are cleared here so a
+# stray PGOPTIONS, service file or TLS setting cannot change what this run does; each
+# call then sets exactly what it needs.
+foreach ($name in @('PGOPTIONS', 'PGSERVICEFILE', 'PGSERVICE', 'PGREQUIRESSL', 'PGGSSENCMODE')) {
+    Remove-Item ('Env:' + $name) -ErrorAction SilentlyContinue
+}
 if ([string]::IsNullOrEmpty($ProjectRef)) { $ProjectRef = $env:OECI_PROJECT_REF }
 if ([string]::IsNullOrEmpty($ProjectRef)) { $ProjectRef = 'afgjvlxvcxezjbodyumo' }
 
@@ -393,6 +437,8 @@ $result = [pscustomobject]@{
     comparison       = $null
     cleanup          = $null
     destination      = $null
+    tools            = $null
+    previousArchive  = $null
     independentStorage = $false
     passphraseOnCommandLine = $true
     checks           = New-Object System.Collections.ArrayList
@@ -459,6 +505,17 @@ $result.destination = [pscustomobject]@{
 }
 $result.independentStorage = (-not $onSystemDrive)
 
+# Previous archives are never touched. Their age is recorded because a backup nobody
+# has replaced in a week is usually a job that stopped running.
+$existingArchives = @(Get-ChildItem -LiteralPath $Destination -Filter '*.7z' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+if ($existingArchives.Count -gt 0) {
+    $newest = $existingArchives[0]
+    $ageDays = [Math]::Round(((Get-Date) - $newest.LastWriteTime).TotalDays, 1)
+    $result.previousArchive = [pscustomobject]@{ name = $newest.Name; writtenAt = $newest.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss'); ageDays = $ageDays; count = $existingArchives.Count }
+    Write-Step ('previous archive: ' + $newest.Name + ' (' + $ageDays + ' day(s) old; ' + $existingArchives.Count + ' kept)')
+    if ($ageDays -gt 7) { Write-Note 'The newest archive is more than a week old. Nothing is deleted here; just be aware of how much would be lost.' }
+}
+
 if ($onSystemDrive) {
     Write-Note 'The destination is on the system drive. The archive is real, but it is not an independent copy.'
     Write-Note 'Copy the .7z and its .sha256 to separate storage (external disk, or a cloud folder) before calling this a resilient backup.'
@@ -517,8 +574,17 @@ $InitDb     = Resolve-Tool -Path (Join-Path $PgBin ('initdb' + $exeSuffix)) -Wha
 $CreateDb   = Resolve-Tool -Path (Join-Path $PgBin ('createdb' + $exeSuffix)) -What 'createdb'
 $SevenZip   = Resolve-Tool -Path $SevenZip -What '7-Zip'
 
-Write-Step ('pg_dump:  ' + (& $PgDump --version))
-Write-Step ('7-Zip:    ' + ((& $SevenZip i | Select-Object -First 1) -join ' '))
+# The versions belong in the report: a restore that worked with one client and not
+# another is a question the operator should be able to answer later.
+$pgDumpVersion = ((& $PgDump --version) | Out-String).Trim()
+$pgRestoreVersion = ((& $PgRestorePath --version) | Out-String).Trim()
+$psqlVersion = ((& $Psql --version) | Out-String).Trim()
+$sevenZipVersion = (((& $SevenZip i | Select-Object -First 1) -join ' ') | Out-String).Trim()
+$result.tools = [pscustomobject]@{
+    pgDump = $pgDumpVersion; pgRestore = $pgRestoreVersion; psql = $psqlVersion; sevenZip = $sevenZipVersion
+}
+Write-Step ('pg_dump:  ' + $pgDumpVersion)
+Write-Step ('7-Zip:    ' + $sevenZipVersion)
 
 # ---------------------------------------------------------------- the targets
 $source = $null
@@ -646,6 +712,17 @@ else {
     if ($fields[2] -ne 'true') { Stop-Run -Code 2 -Message 'The connection is not using TLS on the server side. Refusing to continue.' }
     if ($fields[4] -ne 'true') { Stop-Run -Code 2 -Message 'public.schema_migrations is missing: this is not the OECI database. Refusing to continue.' }
     Add-Check -Name 'TLS connection established with verify-full' -Ok $true -Detail ('server reports ssl=' + $fields[2] + ', ' + $fields[3])
+    $result.project | Add-Member -NotePropertyName serverVersion -NotePropertyValue $fields[3] -Force
+
+    # pg_dump may be older than the server, but it must not be older than the server's
+    # major version: that is the point at which its output stops being reliable.
+    $serverMajor = [int](($fields[3] -split ' ')[1] -split '\.')[0]
+    $dumpMajor = 0
+    if ($pgDumpVersion -match '\((?:PostgreSQL|Ubuntu)[^)]*\)\s*(\d+)') { $dumpMajor = [int]$Matches[1] }
+    if ($dumpMajor -eq 0 -and $pgDumpVersion -match 'pg_dump \(PostgreSQL\) (\d+)') { $dumpMajor = [int]$Matches[1] }
+    $majorOk = ($dumpMajor -eq 0) -or ($dumpMajor -ge $serverMajor)
+    Add-Check -Name 'pg_dump is at least the server major version' -Ok $majorOk -Detail ('pg_dump ' + $dumpMajor + ', server ' + $serverMajor)
+    if (-not $majorOk) { Write-Note 'An older pg_dump can refuse or mis-read a newer server. Install the matching client before relying on this archive.' }
 
     $ledger = @(Invoke-PsqlTarget -Target $sourceTarget -Query 'SELECT name FROM public.schema_migrations ORDER BY name' -NoRowCheck)
     if ($ledger.Count -eq 0) { Stop-Run -Code 2 -Message 'The migration ledger is empty. That is not the OECI production database.' }
@@ -659,6 +736,9 @@ else {
         $freeBytes = $driveInfo.AvailableFreeSpace
         $freeOk = ($freeBytes -gt (3 * $dbBytes))
         Write-Step ('database ' + [Math]::Round($dbBytes / 1MB, 2) + ' MB, free on the destination ' + [Math]::Round($freeBytes / 1MB, 1) + ' MB')
+        if ($null -ne $result.destination) {
+            $result.destination | Add-Member -NotePropertyName freeBytes -NotePropertyValue $freeBytes -Force
+        }
     }
     catch {
         Write-Note 'Free space could not be read from the destination drive; check it yourself before a large dump.'
@@ -701,7 +781,7 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
         Write-Step 'pg_dump writes into 7-Zip through .NET streams; no plaintext dump file exists.'
 
         $dumpArgs = @(
-            '-Fc', '-Z0', '--no-owner', '--schema=public',
+            '-Fc', '-Z0', '--no-owner', '--schema=public', '--lock-wait-timeout=30000',
             '-h', $sourceTarget.Host, '-p', ($sourceTarget.Port.ToString()),
             '-U', $sourceTarget.User, '-d', $sourceTarget.Database
         ) -join ' '
@@ -721,6 +801,8 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             $pDump.StartInfo.EnvironmentVariables['PGSSLMODE'] = 'disable'
         }
         $pDump.StartInfo.EnvironmentVariables['PGCONNECT_TIMEOUT'] = '20'
+        $pDump.StartInfo.EnvironmentVariables['PGOPTIONS'] = ''
+        $pDump.StartInfo.EnvironmentVariables['PGSERVICEFILE'] = ''
 
         $pZip = New-Object System.Diagnostics.Process
         $pZip.StartInfo.FileName = $SevenZip
@@ -1168,6 +1250,18 @@ if ($null -ne $result.archive) {
     [void]$reportLines.Add('- SHA-256: ' + $result.archive.sha256)
 }
 [void]$reportLines.Add('- Independent storage: ' + $(if ($result.independentStorage) { 'yes' } else { '**no - the archive is on one disk. Copy it to separate storage before treating it as a resilient backup.**' }))
+if ($null -ne $result.destination -and $null -ne (Get-Prop -Object $result.destination -Name 'freeBytes')) {
+    [void]$reportLines.Add('- Free space at the destination: ' + [Math]::Round($result.destination.freeBytes / 1MB, 1) + ' MB')
+}
+if ($null -ne $result.previousArchive) {
+    [void]$reportLines.Add('- Previous archive kept: ' + $result.previousArchive.name + ' (' + $result.previousArchive.ageDays + ' day(s) old, ' + $result.previousArchive.count + ' in this folder)')
+}
+if ($null -ne $result.tools) {
+    [void]$reportLines.Add('- Client tools: ' + $result.tools.pgDump + '; ' + $result.tools.sevenZip)
+}
+if ($null -ne $result.project -and $null -ne (Get-Prop -Object $result.project -Name 'serverVersion')) {
+    [void]$reportLines.Add('- Server: ' + $result.project.serverVersion)
+}
 [void]$reportLines.Add('')
 [void]$reportLines.Add('## Checks')
 [void]$reportLines.Add('')
