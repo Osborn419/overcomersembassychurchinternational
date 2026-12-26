@@ -197,7 +197,7 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
   } finally {
     const cleanup = await cleanupVariantResources(
       { databases: names, role: ownedRole ? roleName : null },
-      (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql], admin),
+      (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c", sql], admin),
     );
     rmSync(work, { recursive: true, force: true });
     if (cleanup.errors.length) {
