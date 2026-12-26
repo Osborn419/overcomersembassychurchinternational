@@ -162,23 +162,42 @@ test("the ledger parser accepts exactly nine and rejects missing, extra and dupl
   assert.throws(() => assertLedger(parseLedger([...BASELINE_MIGRATIONS, "002_core"].join("\n"))), /nine baseline/);
 });
 
-test("the release-check parser accepts nine recorded and exactly four pending", () => {
-  const output = [
-    "9 migrations recorded in schema_migrations",
-    "pending:",
-    "  010_message_delivery",
-    "  012_church_operations",
-    "  013_pastor_biography",
-    "  014_client_role_lockdown",
-    "",
-  ].join("\n");
-  const parsed = parseReleaseCheck(output);
+const REAL_OUTPUT = [
+  "OECI release check",
+  "ledger:   9 migration(s) recorded",
+  "pending:  010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown",
+  "",
+].join("\n");
+
+test("the release-check parser accepts the real db:release-check output", () => {
+  const parsed = parseReleaseCheck(REAL_OUTPUT);
   assert.equal(parsed.recorded, 9);
-  assert.deepEqual(parsed.pending, [...PENDING_MIGRATIONS]);
+  assert.deepEqual(parsed.pending, [...PENDING_MIGRATIONS], "inline comma-separated names are parsed in order");
 });
 
-test("malformed or unexpected release-check output is rejected", () => {
-  assert.throws(() => parseReleaseCheck("all good!"), /did not report/);
-  assert.throws(() => parseReleaseCheck("8 migrations recorded\npending:\n  010_message_delivery"), /expected 9/);
-  assert.throws(() => parseReleaseCheck("9 migrations recorded\npending:\n  010_message_delivery"), /exactly/);
+test("an eight or ten recorded count is refused", () => {
+  assert.throws(() => parseReleaseCheck(REAL_OUTPUT.replace("9 migration(s)", "8 migration(s)")), /expected 9/);
+  assert.throws(() => parseReleaseCheck(REAL_OUTPUT.replace("9 migration(s)", "10 migration(s)")), /expected 9/);
+});
+
+test("missing ledger or pending lines are refused", () => {
+  assert.throws(() => parseReleaseCheck("pending:  010_message_delivery"), /ledger line/);
+  assert.throws(() => parseReleaseCheck("ledger:   9 migration(s) recorded"), /pending line/);
+  assert.throws(() => parseReleaseCheck("ledger:   9 migration(s) recorded\npending:   none"), /no pending/);
+});
+
+test("unexpected, duplicate and malformed pending names are refused", () => {
+  assert.throws(
+    () => parseReleaseCheck(REAL_OUTPUT.replace("014_client_role_lockdown", "014_client_role_lockdown, 015_example")),
+    /exactly/,
+    "an unexpected migration is not filtered away",
+  );
+  assert.throws(
+    () => parseReleaseCheck(REAL_OUTPUT.replace("012_church_operations", "012_church_operations, 012_church_operations")),
+    /duplicate/,
+  );
+  assert.throws(
+    () => parseReleaseCheck(REAL_OUTPUT.replace("012_church_operations", "not a migration")),
+    /malformed|exactly/,
+  );
 });

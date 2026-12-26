@@ -215,6 +215,23 @@ list and calls `assertReleaseCheck()` with it; unparseable output is a failure.
 **Tests:** 18 harness tests pass. They prove command construction and parsing, **not** a
 real PostgreSQL transaction rollback — that needs a server.
 
+### 2C-C.1 — parser matches the real release-check output
+
+`scripts/db-release-check.ts` prints `ledger:   9 migration(s) recorded` and an inline
+`pending:  010_message_delivery, 012_church_operations, 013_pastor_biography,
+014_client_role_lockdown`. The parser was built for a different format and, worse, filtered
+parsed names against the expected list — an unexpected migration would have disappeared.
+
+`parseReleaseCheck()` now reads the real `ledger:` line and requires exactly 9, reads the
+inline `pending:` line and splits it on commas, and **keeps every name** so an unexpected
+one reaches `assertReleaseCheck()` and fails. It refuses a missing ledger line, a missing or
+`none` pending line, malformed names (anything outside `NNN_name`), and duplicates. The full
+output is still carried in the report.
+
+**Tests:** 20 harness tests pass, including the exact real output format, 8 and 10 recorded,
+missing ledger, missing pending, `none`, an unexpected `015_example`, a duplicate, and a
+malformed name. `tsc --noEmit` clean, 65 engine tests still pass.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /

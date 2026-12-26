@@ -313,16 +313,23 @@ export function parseLedger(stdout: string): string[] {
  * cannot read its own evidence has not produced evidence.
  */
 export function parseReleaseCheck(output: string): { recorded: number; pending: string[] } {
-  const recordedMatch = output.match(/schema_migrations[^\n]*?(\d+)\s+(?:migrations?\s+)?(?:recorded|applied)/i)
-    ?? output.match(/(\d+)\s+migrations?\s+(?:recorded|applied)/i);
-  if (!recordedMatch) refuse("the release check did not report a recorded-migration count");
-  const recorded = Number(recordedMatch[1]);
-  const pendingBlock = output.match(/pending[^\n]*\n([\s\S]*?)(?:\n\s*\n|$)/i);
-  const candidates = (pendingBlock ? pendingBlock[1] : "")
-    .split("\n")
-    .flatMap((line) => line.match(/\b(0\d\d_[a-z_]+)\b/g) ?? []);
-  const pending = [...new Set(candidates)].filter((name) => (PENDING_MIGRATIONS as readonly string[]).includes(name));
+  const ledgerMatch = output.match(/ledger:\s*(\d+)\s+migration\(s\)\s+recorded/i);
+  if (!ledgerMatch) refuse("the release check did not report a ledger line");
+  const recorded = Number(ledgerMatch[1]);
   if (recorded !== 9) refuse(`the release check reported ${recorded} recorded migrations, expected 9`);
+
+  const pendingMatch = output.match(/^\s*pending:\s*(.*)$/im);
+  if (!pendingMatch) refuse("the release check did not report a pending line");
+  const raw = pendingMatch[1].trim();
+  if (!raw || /^none\.?$/i.test(raw)) refuse("the release check reported no pending migrations, expected four");
+
+  /* Every name is kept, including unexpected ones: filtering would let a surprise migration pass. */
+  const pending = raw.split(",").map((name) => name.trim()).filter(Boolean);
+  const malformed = pending.filter((name) => !/^\d{3}_[a-z0-9_]+$/.test(name.replace(/\.sql$/, "")));
+  if (malformed.length) refuse(`the release check reported a malformed migration name: ${malformed.join(", ")}`);
+  const duplicates = pending.filter((name, index) => pending.indexOf(name) !== index);
+  if (duplicates.length) refuse(`the release check reported a duplicate pending migration: ${duplicates.join(", ")}`);
+
   assertReleaseCheck(pending);
   return { recorded, pending };
 }
