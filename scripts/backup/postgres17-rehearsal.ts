@@ -16,6 +16,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -334,9 +335,126 @@ export function parseReleaseCheck(output: string): { recorded: number; pending: 
   return { recorded, pending };
 }
 
+export const CONTACT_MESSAGE_ID = "11111111-1111-4111-8111-111111111111";
+export const TESTIMONY_ID = "22222222-2222-4222-8222-222222222222";
+
+/** Only columns that exist at the nine-migration baseline; 010 and 012 columns omitted. */
+export function fixtureStatements(): string[] {
+  return [
+    `INSERT INTO public.contact_messages (id, full_name, email, subject, message) VALUES ` +
+      `('${CONTACT_MESSAGE_ID}', 'Synthetic Rehearsal Sender', 'rehearsal@example.invalid', ` +
+      `'Synthetic rehearsal enquiry', 'Synthetic message body created by the backup rehearsal.')`,
+    `INSERT INTO public.testimonies (id, member_name, title, body, consent_given, is_published) VALUES ` +
+      `('${TESTIMONY_ID}', 'Synthetic Rehearsal Member', 'Synthetic rehearsal testimony', ` +
+      `'Synthetic testimony body used to exercise the pre-012 shape.', true, false)`,
+  ];
+}
+
+export const TABLE_COLUMNS: Record<string, string[]> = {
+  contact_messages: ["reference", "category", "assigned_to"],
+  testimonies: ["author_name", "status"],
+};
+
+/** A missing table must never look like a passing shape assertion. */
+export function assertTablesPresent(tables: string[]): void {
+  for (const table of Object.keys(TABLE_COLUMNS)) {
+    if (!tables.includes(table)) refuse(`the synthetic database has no ${table} table, so its shape cannot be asserted`);
+  }
+}
+
+export function assertAbsentColumns(actual: Record<string, string[]>, expected: Record<string, string[]> = TABLE_COLUMNS): void {
+  assertTablesPresent(Object.keys(actual));
+  const problems: string[] = [];
+  for (const [table, forbidden] of Object.entries(expected)) {
+    for (const column of forbidden) {
+      if (actual[table]?.includes(column)) problems.push(`${table}.${column} exists but must not before the later migration`);
+    }
+  }
+  if (problems.length) refuse(problems.join("; "));
+}
+
+export function assertFixtureRows(output: string, id: string, label: string): void {
+  const rows = parseLedger(output);
+  if (rows.length === 0) refuse(`the ${label} fixture is missing`);
+  if (rows.length > 1) refuse(`the ${label} fixture appears ${rows.length} times`);
+  if (rows[0] !== id) refuse(`the ${label} fixture has id ${rows[0]}, expected ${id}`);
+}
+
+/**
+ * Ownership ledger for one run. Nothing enters it until the resource actually exists, and
+ * only what is in it may ever be removed.
+ */
+export class RunResources {
+  readonly databases: string[] = [];
+  readonly roles: string[] = [];
+  tempDir: string | null = null;
+
+  databaseCreated(name: string) { this.databases.push(name); }
+  roleCreated(name: string) { this.roles.push(name); }
+  directoryCreated(path: string) { this.tempDir = path; }
+}
+
+export type CleanupResult = { droppedDatabases: string[]; droppedRoles: string[]; errors: Error[] };
+
+/**
+ * Order matters: databases first, and roles only once both databases are confirmed gone,
+ * because a role can still own objects in a database that failed to drop.
+ */
+export async function cleanupResources(
+  resources: RunResources,
+  dropDatabase: (name: string) => Promise<boolean>,
+  dropRole: (name: string) => Promise<boolean>,
+  removeDirectory: (path: string) => boolean,
+): Promise<CleanupResult> {
+  const result: CleanupResult = { droppedDatabases: [], droppedRoles: [], errors: [] };
+
+  for (const name of [...resources.databases].reverse()) {
+    try {
+      if (await dropDatabase(name)) result.droppedDatabases.push(name);
+      else result.errors.push(new Error(`the database ${name} could not be dropped`));
+    } catch (error) {
+      result.errors.push(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  const allDatabasesGone = result.droppedDatabases.length === resources.databases.length;
+  if (allDatabasesGone) {
+    for (const name of [...resources.roles].reverse()) {
+      try {
+        if (await dropRole(name)) result.droppedRoles.push(name);
+        else result.errors.push(new Error(`the role ${name} could not be dropped`));
+      } catch (error) {
+        result.errors.push(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+  } else if (resources.roles.length) {
+    result.errors.push(new Error("roles owned by this run were left in place because a database could not be dropped"));
+  }
+
+  if (resources.tempDir) {
+    try {
+      if (!removeDirectory(resources.tempDir)) result.errors.push(new Error(`the temporary directory ${resources.tempDir} could not be removed`));
+    } catch (error) {
+      result.errors.push(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  return result;
+}
+
+export function cleanupFailure(result: CleanupResult, primary?: unknown): Error {
+  const failures = [...result.errors];
+  if (primary) failures.unshift(primary instanceof Error ? primary : new Error(String(primary)));
+  if (failures.length === 1) return failures[0];
+  return new AggregateError(failures, `the rehearsal failed and ${result.errors.length} cleanup step(s) also failed`);
+}
+
+/** Exclusive creation: an existing directory is refused rather than reused and later deleted. */
 export function tempWorkDir(id: string): string {
   const dir = join(tmpdir(), `oeci-rehearsal-${id}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existsSync(dir)) refuse(`the temporary directory ${dir} already exists; refusing to reuse it`);
+  mkdirSync(dir, { mode: 0o700 });
+  if (!statSync(dir).isDirectory()) refuse(`the temporary workspace ${dir} was not created`);
   return dir;
 }
 
@@ -379,6 +497,8 @@ export async function main(): Promise<RehearsalReport> {
   const id = runId(process.env.OECI_REHEARSAL_RUN_ID ?? randomUUID());
   const names = databaseNames(id);
   const workDir = tempWorkDir(id);
+  const resources = new RunResources();
+  resources.directoryCreated(workDir);
   const caPath = join(workDir, "ca.pem");
   writeFileSync(caPath, connection.caPem, { mode: 0o600 });
   const env = rehearsalEnvironment(connection, caPath, connection.database);
@@ -413,6 +533,7 @@ export async function main(): Promise<RehearsalReport> {
       const create = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE ${quoteIdentifier(name)}`], env);
       if (create.code !== 0) throw new Error(`creating ${name} failed: ${create.stderr.trim().slice(0, 200)}`);
       created.push(name);
+      resources.databaseCreated(name);
     }
 
     const roles = await stage("roles", async () => {
@@ -429,6 +550,7 @@ export async function main(): Promise<RehearsalReport> {
       for (const name of plan.create) {
         const made = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", createRoleSql(name)], env);
         if (made.code !== 0) throw new Error(`creating role ${name} failed: ${made.stderr.trim().slice(0, 200)}`);
+        resources.roleCreated(name);
       }
       return plan;
     });
@@ -442,6 +564,29 @@ export async function main(): Promise<RehearsalReport> {
       }
       const ledger = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", LEDGER_DDL], sourceEnv);
       if (ledger.code !== 0) throw new Error(`creating schema_migrations failed: ${ledger.stderr.trim().slice(0, 200)}`);
+      for (const statement of fixtureStatements()) {
+        const inserted = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
+        if (inserted.code !== 0) throw new Error(`fixture insert failed: ${inserted.stderr.trim().slice(0, 200)}`);
+      }
+
+      const tables = await run("psql", ["-X", "-q", "-A", "-t", "-c",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('contact_messages','testimonies')"], sourceEnv);
+      const columnRows = await run("psql", ["-X", "-q", "-A", "-t", "-F", "|", "-c",
+        "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('contact_messages','testimonies')"], sourceEnv);
+      const byTable: Record<string, string[]> = {};
+      for (const line of parseLedger(columnRows.stdout)) {
+        const [table, column] = line.split("|");
+        (byTable[table] ??= []).push(column);
+      }
+      assertAbsentColumns(byTable);
+
+      for (const [id, label] of [[CONTACT_MESSAGE_ID, "contact_messages"], [TESTIMONY_ID, "testimonies"]] as const) {
+        const row = await run("psql", ["-X", "-q", "-A", "-t", "-c", `SELECT id FROM public.${label} WHERE id = '${id}'`], sourceEnv);
+        if (row.code !== 0) throw new Error(`reading the ${label} fixture failed: ${row.stderr.trim().slice(0, 200)}`);
+        assertFixtureRows(row.stdout, id, label);
+      }
+      void tables;
+
       const applied: string[] = [];
       for (const migration of baseline) {
         const command = migrationCommand(migration, applied);
@@ -494,13 +639,21 @@ export async function main(): Promise<RehearsalReport> {
       seconds: (Date.now() - started) / 1000,
     };
   } finally {
-    /* Only the databases this run created, newest first, and only after clients are gone. */
-    for (const name of created.reverse()) {
-      if (!created.includes(name)) continue;
-      const drop = await run("psql", ["-X", "-q", "-c", `DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`], env).catch(() => ({ code: 1 }));
-      if (drop.code !== 0) console.error(`warning: ${name} could not be dropped`);
-    }
-    if (existsSync(workDir)) rmSync(workDir, { recursive: true, force: true });
+    /* Databases first, roles only once both are confirmed gone, then this run's directory.
+       A cleanup failure is a rehearsal failure, never a warning. */
+    const cleanup = await cleanupResources(
+      resources,
+      async (name) => {
+        const dropped = await run("psql", ["-X", "-q", "-c", `DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`], env);
+        return dropped.code === 0;
+      },
+      async (name) => {
+        const dropped = await run("psql", ["-X", "-q", "-c", `DROP ROLE IF EXISTS ${quoteIdentifier(name)}`], env);
+        return dropped.code === 0;
+      },
+      (path) => { rmSync(path, { recursive: true, force: true }); return !existsSync(path); },
+    );
+    if (cleanup.errors.length) throw cleanupFailure(cleanup);
   }
 }
 

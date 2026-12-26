@@ -232,6 +232,31 @@ output is still carried in the report.
 missing ledger, missing pending, `none`, an unexpected `015_example`, a duplicate, and a
 malformed name. `tsc --noEmit` clean, 65 engine tests still pass.
 
+### 2C-D+H — fixtures, shape assertions, fail-closed cleanup
+
+**Fixtures.** `fixtureStatements()` inserts one `contact_messages` row using only baseline
+columns (`id, full_name, email, subject, message` — deliberately not `reference`, `category`
+or `assigned_to`) from `Synthetic Rehearsal Sender <rehearsal@example.invalid>`, and one
+`testimonies` row (`id, member_name, title, body, consent_given, is_published`, with
+`is_published = false` and no `author_name` or `status`). Both use fixed UUIDs.
+
+**Live assertions.** The harness queries `information_schema.columns` in the synthetic source,
+requires both tables to exist (a missing table is never treated as an absent column), and
+refuses if `contact_messages` has `reference`/`category`/`assigned_to` or `testimonies` has
+`author_name`/`status`. It then reads each fixture back and requires exactly one row with the
+expected id.
+
+**Cleanup.** `RunResources` records a database or role only after its `CREATE` succeeds, and
+`cleanupResources()` drops databases first, then roles only when both databases are confirmed
+gone, then this run's directory. A failed drop is an error, not a warning; a failure keeps the
+roles in place rather than orphaning them. `cleanupFailure()` raises an `AggregateError` that
+preserves the original failure plus every cleanup error, so no success report can be printed
+after a cleanup failure. `tempWorkDir()` now refuses an existing directory instead of reusing
+one that cleanup would later delete.
+
+**Tests:** 29 harness tests pass. They prove the rules and ordering, not real PostgreSQL
+cleanup behaviour, which needs a server.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /

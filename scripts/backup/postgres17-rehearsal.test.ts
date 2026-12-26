@@ -1,5 +1,6 @@
 /** Guards only. This does not execute a rehearsal and is not PostgreSQL 17 evidence. */
 import { test } from "node:test";
+import { existsSync as existsSyncForTest } from "node:fs";
 import assert from "node:assert/strict";
 import {
   BASELINE_MIGRATIONS, PENDING_MIGRATIONS, assertLedger, assertRehearsalConnection,
@@ -200,4 +201,101 @@ test("unexpected, duplicate and malformed pending names are refused", () => {
     () => parseReleaseCheck(REAL_OUTPUT.replace("012_church_operations", "not a migration")),
     /malformed|exactly/,
   );
+});
+
+/* ---- Milestone 2C D+H: fixtures and cleanup ownership ---- */
+import {
+  CONTACT_MESSAGE_ID, RunResources, TABLE_COLUMNS, TESTIMONY_ID, assertAbsentColumns,
+  assertFixtureRows, assertTablesPresent, cleanupFailure, cleanupResources, fixtureStatements, tempWorkDir,
+} from "./postgres17-rehearsal";
+
+test("the contact_messages fixture uses only baseline columns", () => {
+  const sql = fixtureStatements()[0];
+  assert.match(sql, /INSERT INTO public\.contact_messages \(id, full_name, email, subject, message\)/);
+  for (const forbidden of ["reference", "category", "assigned_to"]) assert.equal(sql.includes(forbidden), false);
+  assert.match(sql, /@example\.invalid/);
+  assert.ok(sql.includes(CONTACT_MESSAGE_ID));
+});
+
+test("the testimonies fixture uses only baseline columns and stays unpublished", () => {
+  const sql = fixtureStatements()[1];
+  assert.match(sql, /INSERT INTO public\.testimonies \(id, member_name, title, body, consent_given, is_published\)/);
+  for (const forbidden of ["author_name", "status"]) assert.equal(sql.includes(forbidden), false);
+  assert.match(sql, /false\)$/, "seeded unpublished");
+  assert.ok(sql.includes(TESTIMONY_ID));
+});
+
+test("pre-010 and pre-012 columns are asserted absent, and a missing table is not a pass", () => {
+  assert.doesNotThrow(() => assertAbsentColumns({ contact_messages: ["id", "email", "status"], testimonies: ["id", "body", "is_published"] }));
+  assert.throws(() => assertAbsentColumns({ contact_messages: ["id", "reference"], testimonies: [] }), /contact_messages\.reference/);
+  assert.throws(() => assertAbsentColumns({ contact_messages: [], testimonies: ["author_name"] }), /testimonies\.author_name/);
+  assert.throws(() => assertAbsentColumns({ contact_messages: [] }), /no testimonies table/);
+  assert.throws(() => assertTablesPresent([]), /no contact_messages table/);
+  assert.deepEqual(Object.keys(TABLE_COLUMNS), ["contact_messages", "testimonies"]);
+});
+
+test("fixture row verification detects missing and duplicate rows", () => {
+  assert.doesNotThrow(() => assertFixtureRows(`${CONTACT_MESSAGE_ID}\n`, CONTACT_MESSAGE_ID, "contact_messages"));
+  assert.throws(() => assertFixtureRows("", CONTACT_MESSAGE_ID, "contact_messages"), /missing/);
+  assert.throws(() => assertFixtureRows(`${CONTACT_MESSAGE_ID}\n${CONTACT_MESSAGE_ID}\n`, CONTACT_MESSAGE_ID, "contact_messages"), /2 times/);
+});
+
+test("cleanup drops only this run's resources, databases before roles", async () => {
+  const resources = new RunResources();
+  resources.databaseCreated("oeci_src_abc");
+  resources.databaseCreated("oeci_verify_abc");
+  resources.roleCreated("service_role");
+  resources.directoryCreated("/tmp/oeci-rehearsal-abc");
+  const order: string[] = [];
+
+  const result = await cleanupResources(resources,
+    async (name) => { order.push(`db:${name}`); return true; },
+    async (name) => { order.push(`role:${name}`); return true; },
+    () => { order.push("dir"); return true; });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.droppedDatabases, ["oeci_verify_abc", "oeci_src_abc"]);
+  assert.deepEqual(result.droppedRoles, ["service_role"]);
+  assert.deepEqual(order, ["db:oeci_verify_abc", "db:oeci_src_abc", "role:service_role", "dir"]);
+});
+
+test("a failed database drop fails cleanup and skips role deletion", async () => {
+  const resources = new RunResources();
+  resources.databaseCreated("oeci_src_abc");
+  resources.roleCreated("service_role");
+  const result = await cleanupResources(resources,
+    async () => false,
+    async () => { throw new Error("should not be called"); },
+    () => true);
+  assert.ok(result.errors.length >= 1);
+  assert.deepEqual(result.droppedRoles, []);
+  assert.match(result.errors.map((e) => e.message).join(" "), /could not be dropped/);
+  assert.match(result.errors.map((e) => e.message).join(" "), /left in place/);
+});
+
+test("a reused pre-existing role is never owned by the run", () => {
+  const plan = planRoles([{ rolname: "anon", rolsuper: false, rolcanlogin: false, rolinherit: false,
+    rolcreatedb: false, rolcreaterole: false, rolreplication: false, rolbypassrls: false, has_password: false }]);
+  const resources = new RunResources();
+  for (const name of ownedRoles(plan)) resources.roleCreated(name);
+  assert.equal(resources.roles.includes("anon"), false);
+  assert.deepEqual(resources.roles, ["authenticated", "service_role"]);
+});
+
+test("cleanup failures can never be reported as success and preserve the primary error", async () => {
+  const resources = new RunResources();
+  resources.databaseCreated("oeci_src_abc");
+  const result = await cleanupResources(resources, async () => false, async () => true, () => true);
+  const primary = new Error("migration 005 failed");
+  const combined = cleanupFailure(result, primary);
+  assert.ok(combined instanceof AggregateError);
+  assert.match(combined.message, /cleanup step/);
+  assert.ok((combined as AggregateError).errors.some((e) => String(e).includes("migration 005 failed")));
+  assert.match(String(cleanupFailure(result)), /could not be dropped/);
+});
+
+test("an existing temporary directory is refused instead of reused", () => {
+  const first = tempWorkDir(`t${Date.now() % 100000}`);
+  assert.ok(existsSyncForTest(first));
+  assert.throws(() => tempWorkDir(first.split("oeci-rehearsal-")[1]), /already exists/);
 });
