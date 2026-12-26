@@ -1,7 +1,7 @@
 /** Guards for the ACL variant harness. The real behaviour is exercised in the workflow. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { VARIANTS, parseSchemaState, SCHEMA_STATE_SQL } from "./postgres17-acl-variants";
+import { VARIANTS, assertSameSchemaOid, parseSchemaState, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL } from "./postgres17-acl-variants";
 
 test("the variant set covers the required public-schema properties", () => {
   const names = VARIANTS.map((v) => v.name);
@@ -25,4 +25,11 @@ test("schema state is read from the catalog, including the default ACL", () => {
   const state = parseSchemaState("pg_database_owner|rehearsal schema comment|PUBLIC=USAGE,anon=USAGE\n");
   assert.deepEqual(state, { owner: "pg_database_owner", comment: "rehearsal schema comment", acl: "PUBLIC=USAGE,anon=USAGE" });
   assert.throws(() => parseSchemaState("\n"), /could not be read/);
+});
+
+test("the destination schema identity is checked by OID", () => {
+  assert.match(SCHEMA_IDENTITY_SQL, /SELECT oid FROM pg_namespace WHERE nspname = 'public'/);
+  assert.equal(assertSameSchemaOid("16386\n", "16386", "standard"), "16386");
+  assert.throws(() => assertSameSchemaOid("16386", "16400", "standard"), /was replaced/);
+  assert.throws(() => assertSameSchemaOid("", "16400", "standard"), /could not be read/);
 });

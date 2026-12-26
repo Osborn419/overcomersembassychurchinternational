@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
 | Milestone | 4 green — PostgreSQL 17 TLS rehearsal passed on a real server |
-| State | **Incomplete.** No PostgreSQL 17 run has been executed. |
+| State | **Rehearsal and ACL variants passed on a real PostgreSQL 17 server.** Integration evidence below. |
 
 ## Status
 
@@ -12,6 +12,9 @@
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663
 - **Public-schema ACL variants: PASSED.**
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51933363975
+- **Destination schema identity: asserted by `pg_namespace.oid`**, so a restored database that
+  fails to keep the destination's own `public` schema object is caught even when owner,
+  comment and ACL happen to match.
 - **Full repository suite: RUN — 612 tests, 612 pass, 0 fail**
   (`node --test --test-concurrency=1 "src/**/*.test.ts"`).
 

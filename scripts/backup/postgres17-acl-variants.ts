@@ -25,6 +25,17 @@ export const SCHEMA_STATE_SQL =
   "FROM aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a), '') " +
   "FROM pg_namespace n WHERE n.nspname = 'public'";
 
+/** The OID proves the schema object itself survived, whatever its attributes became. */
+export const SCHEMA_IDENTITY_SQL = "SELECT oid FROM pg_namespace WHERE nspname = 'public'";
+
+export function assertSameSchemaOid(before: string, after: string, label: string): string {
+  const a = before.trim();
+  const b = after.trim();
+  if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) throw new Error(`${label}: the public schema OID could not be read`);
+  if (a !== b) throw new Error(`${label}: the destination public schema was replaced (oid ${a} became ${b})`);
+  return a;
+}
+
 export function parseSchemaState(stdout: string): SchemaState {
   const line = stdout.trim().split("\n").filter(Boolean).pop() ?? "";
   /* The ACL itself is '|'-separated, so everything after the comment is ACL text. */
@@ -52,6 +63,12 @@ export const VARIANTS: Variant[] = [
   },
 ];
 
+async function psql(database: string, env: Record<string, string>, sql: string): Promise<string> {
+  const result = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${database}`, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-F", "|", "-c", sql], env);
+  if (result.code !== 0) throw new Error(`psql failed for ${database}: ${result.stderr.trim().slice(0, 200)}`);
+  return result.stdout;
+}
+
 export async function runVariant(variant: Variant): Promise<{ name: string; source: SchemaState; restored: SchemaState }> {
   const connection = assertRehearsalConnection(process.env.OECI_REHEARSAL_ADMIN_URL, process.env.OECI_REHEARSAL_CA_PEM);
   const id = runId(`${variant.name}${randomUUID()}`);
@@ -75,8 +92,9 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     const sourceEnv = rehearsalEnvironment(connection, caPath, source);
     const targetEnv = rehearsalEnvironment(connection, caPath, target);
 
-    /* The destination's public schema must survive the restore untouched. */
-    const before = parseSchemaState((await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${target}`, "-X", "-q", "-A", "-t", "-F", "|", "-c", SCHEMA_STATE_SQL], targetEnv)).stdout);
+    /* The destination's public schema must survive the restore as the same object. */
+    const oidBefore = (await psql(target, targetEnv, SCHEMA_IDENTITY_SQL)).trim();
+    const before = parseSchemaState(await psql(target, targetEnv, SCHEMA_STATE_SQL));
 
     const statements = ["CREATE TABLE public.variant_probe (id int PRIMARY KEY)", ...variant.setup];
     for (const statement of statements) {
@@ -88,8 +106,7 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     await dumpAndEncrypt({ sourceUrl: `postgresql://postgres@127.0.0.1:5432/${source}`, env: sourceEnv, archivePath, passphrase });
     await authenticateAndRestore({ archivePath, passphrase, restoreUrl: `postgresql://postgres@127.0.0.1:5432/${target}`, localEnv: targetEnv, database: target });
 
-    const readState = async (db: string, env: Record<string, string>) =>
-      parseSchemaState((await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${db}`, "-X", "-q", "-A", "-t", "-F", "|", "-c", SCHEMA_STATE_SQL], env)).stdout);
+    const readState = async (db: string, env: Record<string, string>) => parseSchemaState(await psql(db, env, SCHEMA_STATE_SQL));
 
     const sourceState = await readState(source, sourceEnv);
     const restoredState = await readState(target, targetEnv);
@@ -97,16 +114,24 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     if (restoredState.comment !== sourceState.comment) throw new Error(`${variant.name}: comment "${restoredState.comment}", expected "${sourceState.comment}"`);
     if (restoredState.acl !== sourceState.acl) throw new Error(`${variant.name}: ACL differs\n source ${sourceState.acl}\n restored ${restoredState.acl}`);
 
-    const after = before;
-    if (after.owner !== before.owner) throw new Error(`${variant.name}: the destination public schema was replaced`);
+    const oidAfter = (await psql(target, targetEnv, SCHEMA_IDENTITY_SQL)).trim();
+    assertSameSchemaOid(oidBefore, oidAfter, variant.name);
+    /* The schema object is the same; its attributes legitimately follow the source. */
+    void before;
 
     return { name: variant.name, source: sourceState, restored: restoredState };
   } finally {
+    const cleanupErrors: string[] = [];
     for (const name of names) {
-      await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`], admin);
+      const dropped = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`], admin);
+      if (dropped.code !== 0) cleanupErrors.push(`dropping ${name} failed: ${dropped.stderr.trim().slice(0, 120)}`);
+      const absent = await runCommand("psql", ["-X", "-q", "-A", "-t", "-c", `SELECT 1 FROM pg_database WHERE datname = '${name}'`], admin);
+      if (absent.code !== 0 || absent.stdout.trim() !== "") cleanupErrors.push(`${name} still exists after the drop`);
     }
-    await runCommand("psql", ["-X", "-q", "-c", "DROP ROLE IF EXISTS oeci_variant_owner"], admin);
+    const role = await runCommand("psql", ["-X", "-q", "-c", "DROP ROLE IF EXISTS oeci_variant_owner"], admin);
+    if (role.code !== 0) cleanupErrors.push(`dropping the variant role failed: ${role.stderr.trim().slice(0, 120)}`);
     rmSync(work, { recursive: true, force: true });
+    if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join("; ")}`);
   }
 }
 
