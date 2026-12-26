@@ -47,11 +47,70 @@ export function parseSchemaState(stdout: string): SchemaState {
 
 export type Variant = { name: string; setup: string[] };
 
+/** The owner role exists only for this run and carries a per-run name. */
+export function variantRoleName(id: string): string {
+  const name = `oeci_variant_${id}`;
+  if (!/^oeci_variant_[a-z0-9]{1,16}$/.test(name) || name.length > 63) throw new Error(`unsafe variant role name: ${name}`);
+  return name;
+}
+
+export type CleanupPlan = { databases: string[]; role: string | null };
+export type CleanupReport = { droppedDatabases: string[]; droppedRole: string | null; errors: Error[] };
+
+/**
+ * Databases first. The role is dropped only when this run created it *and* both databases
+ * are confirmed gone; a surviving database keeps the role, because it may still own objects.
+ */
+export async function cleanupVariantResources(
+  plan: CleanupPlan,
+  exec: (sql: string) => Promise<{ code: number; stdout: string; stderr: string }>,
+): Promise<CleanupReport> {
+  const report: CleanupReport = { droppedDatabases: [], droppedRole: null, errors: [] };
+
+  for (const name of plan.databases) {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) {
+      report.errors.push(new Error(`refusing to drop a suspicious database name: ${name}`));
+      continue;
+    }
+    const dropped = await exec(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    if (dropped.code !== 0) {
+      report.errors.push(new Error(`dropping ${name} failed: ${dropped.stderr.trim().slice(0, 120)}`));
+      continue;
+    }
+    const absent = await exec(`SELECT 1 FROM pg_database WHERE datname = '${name}'`);
+    if (absent.code !== 0) report.errors.push(new Error(`could not confirm ${name} was dropped`));
+    else if (absent.stdout.trim() !== "") report.errors.push(new Error(`${name} still exists after the drop`));
+    else report.droppedDatabases.push(name);
+  }
+
+  const allGone = report.droppedDatabases.length === plan.databases.length;
+  if (!allGone) {
+    if (plan.role) report.errors.push(new Error(`role ${plan.role} was kept because a database could not be dropped`));
+    return report;
+  }
+  if (!plan.role) return report;
+
+  if (!/^oeci_variant_[a-z0-9]{1,16}$/.test(plan.role)) {
+    report.errors.push(new Error(`refusing to drop a role this run does not own: ${plan.role}`));
+    return report;
+  }
+  const droppedRole = await exec(`DROP ROLE IF EXISTS "${plan.role}"`);
+  if (droppedRole.code !== 0) {
+    report.errors.push(new Error(`dropping the role failed: ${droppedRole.stderr.trim().slice(0, 120)}`));
+    return report;
+  }
+  const gone = await exec(`SELECT 1 FROM pg_roles WHERE rolname = '${plan.role}'`);
+  if (gone.code !== 0) report.errors.push(new Error(`could not confirm the role ${plan.role} was dropped`));
+  else if (gone.stdout.trim() !== "") report.errors.push(new Error(`the role ${plan.role} still exists`));
+  else report.droppedRole = plan.role;
+  return report;
+}
+
 /** Each variant is a real change to the source's public schema. */
 export const VARIANTS: Variant[] = [
   { name: "standard", setup: [] },
   { name: "public-usage-revoked", setup: ["REVOKE USAGE ON SCHEMA public FROM PUBLIC"] },
-  { name: "non-default-owner", setup: ["CREATE ROLE oeci_variant_owner NOLOGIN", "ALTER SCHEMA public OWNER TO oeci_variant_owner"] },
+  { name: "non-default-owner", setup: ["CREATE ROLE {{role}} NOLOGIN", "ALTER SCHEMA public OWNER TO {{role}}"] },
   { name: "schema-comment", setup: ["COMMENT ON SCHEMA public IS 'rehearsal schema comment'"] },
   {
     name: "explicit-grants",
@@ -79,8 +138,11 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
   const source = `oeci_acl_src_${id}`;
   const target = `oeci_acl_dst_${id}`;
   const names = [source, target];
+  const roleName = variantRoleName(id);
   const passphrase = randomBytes(32).toString("base64");
+  let ownedRole = false;
 
+  let primary: unknown;
   try {
     for (const name of names) {
       const created = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE "${name}"`], admin);
@@ -96,7 +158,16 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     const oidBefore = (await psql(target, targetEnv, SCHEMA_IDENTITY_SQL)).trim();
     const before = parseSchemaState(await psql(target, targetEnv, SCHEMA_STATE_SQL));
 
-    const statements = ["CREATE TABLE public.variant_probe (id int PRIMARY KEY)", ...variant.setup];
+    /* Never alter a pre-existing role: if the per-run name is taken, this run owns nothing. */
+    const existingRole = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${source}`, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", `SELECT 1 FROM pg_roles WHERE rolname = '${roleName}'`], sourceEnv);
+    if (existingRole.code !== 0) throw new Error(`checking for the variant role failed: ${existingRole.stderr.trim().slice(0, 200)}`);
+    if (existingRole.stdout.trim() !== "") throw new Error(`the role ${roleName} already exists; refusing to adopt it`);
+
+    const statements = [
+      "CREATE TABLE public.variant_probe (id int PRIMARY KEY)",
+      ...variant.setup.map((statement) => statement.replace(/\{\{role\}\}/g, roleName)),
+    ];
+    ownedRole = variant.setup.some((s) => s.includes("{{role}}"));
     for (const statement of statements) {
       const applied = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${source}`, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
       if (applied.code !== 0) throw new Error(`source setup (${statement}) failed: ${applied.stderr.trim().slice(0, 200)}`);
@@ -120,18 +191,20 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     void before;
 
     return { name: variant.name, source: sourceState, restored: restoredState };
+  } catch (error) {
+    primary = error;
+    throw error;
   } finally {
-    const cleanupErrors: string[] = [];
-    for (const name of names) {
-      const dropped = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`], admin);
-      if (dropped.code !== 0) cleanupErrors.push(`dropping ${name} failed: ${dropped.stderr.trim().slice(0, 120)}`);
-      const absent = await runCommand("psql", ["-X", "-q", "-A", "-t", "-c", `SELECT 1 FROM pg_database WHERE datname = '${name}'`], admin);
-      if (absent.code !== 0 || absent.stdout.trim() !== "") cleanupErrors.push(`${name} still exists after the drop`);
-    }
-    const role = await runCommand("psql", ["-X", "-q", "-c", "DROP ROLE IF EXISTS oeci_variant_owner"], admin);
-    if (role.code !== 0) cleanupErrors.push(`dropping the variant role failed: ${role.stderr.trim().slice(0, 120)}`);
+    const cleanup = await cleanupVariantResources(
+      { databases: names, role: ownedRole ? roleName : null },
+      (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql], admin),
+    );
     rmSync(work, { recursive: true, force: true });
-    if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join("; ")}`);
+    if (cleanup.errors.length) {
+      /* The original failure must survive the cleanup failure. */
+      const all = [primary, ...cleanup.errors].filter(Boolean) as Error[];
+      throw new AggregateError(all, `cleanup failed for ${variant.name}`);
+    }
   }
 }
 

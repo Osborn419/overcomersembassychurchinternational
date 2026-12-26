@@ -12,6 +12,11 @@
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663
 - **Public-schema ACL variants: PASSED.**
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51933363975
+- **Role cleanup is ownership-tracked:** each variant run creates a uniquely named
+  `oeci_variant_<run-id>` role, refuses to proceed if that name already exists, records
+  ownership only after its own `CREATE ROLE` succeeded, and drops it only when both
+  temporary databases are confirmed gone. A surviving database keeps the role, and any
+  cleanup failure is reported alongside the original failure in an `AggregateError`.
 - **Destination schema identity: asserted by `pg_namespace.oid`**, so a restored database that
   fails to keep the destination's own `public` schema object is caught even when owner,
   comment and ACL happen to match.

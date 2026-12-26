@@ -1,7 +1,7 @@
 /** Guards for the ACL variant harness. The real behaviour is exercised in the workflow. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { VARIANTS, assertSameSchemaOid, parseSchemaState, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL } from "./postgres17-acl-variants";
+import { VARIANTS, assertSameSchemaOid, cleanupVariantResources, parseSchemaState, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL, variantRoleName } from "./postgres17-acl-variants";
 
 test("the variant set covers the required public-schema properties", () => {
   const names = VARIANTS.map((v) => v.name);
@@ -17,7 +17,7 @@ test("the revoked variant really revokes USAGE from PUBLIC", () => {
 
 test("the owner variant changes the owner to a non-default role", () => {
   const owner = VARIANTS.find((v) => v.name === "non-default-owner")!;
-  assert.ok(owner.setup.some((s) => /ALTER SCHEMA public OWNER TO oeci_variant_owner/.test(s)));
+  assert.ok(owner.setup.some((s) => /ALTER SCHEMA public OWNER TO \{\{role\}\}/.test(s)));
 });
 
 test("schema state is read from the catalog, including the default ACL", () => {
@@ -32,4 +32,62 @@ test("the destination schema identity is checked by OID", () => {
   assert.equal(assertSameSchemaOid("16386\n", "16386", "standard"), "16386");
   assert.throws(() => assertSameSchemaOid("16386", "16400", "standard"), /was replaced/);
   assert.throws(() => assertSameSchemaOid("", "16400", "standard"), /could not be read/);
+});
+
+test("the variant role name is per-run and validated", () => {
+  const role = variantRoleName("abc123");
+  assert.equal(role, "oeci_variant_abc123");
+  assert.throws(() => variantRoleName("Bad-Id"), /unsafe/);
+  assert.throws(() => variantRoleName("x".repeat(20)), /unsafe/);
+});
+
+test("a role this run did not create is never dropped", async () => {
+  const executed: string[] = [];
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a"], role: null }, async (sql) => {
+    executed.push(sql);
+    return sql.startsWith("SELECT 1 FROM pg_database") ? { code: 0, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.droppedDatabases, ["oeci_acl_src_a"]);
+  assert.equal(executed.some((sql) => /DROP ROLE/.test(sql)), false, "no role is touched");
+});
+
+test("an owned role is dropped only after both databases are gone", async () => {
+  const executed: string[] = [];
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a", "oeci_acl_dst_a"], role: "oeci_variant_abc123" }, async (sql) => {
+    executed.push(sql);
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.droppedRole, "oeci_variant_abc123");
+  const roleIndex = executed.findIndex((sql) => /DROP ROLE/.test(sql));
+  const lastDbIndex = executed.map((sql) => /DROP DATABASE/.test(sql)).lastIndexOf(true);
+  assert.ok(roleIndex > lastDbIndex, "databases are dropped first");
+  assert.ok(executed.some((sql) => /FROM pg_roles WHERE rolname/.test(sql)), "the role's absence is confirmed");
+});
+
+test("a surviving database keeps the role and fails the cleanup", async () => {
+  const executed: string[] = [];
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a"], role: "oeci_variant_abc123" }, async (sql) => {
+    executed.push(sql);
+    if (sql.startsWith("DROP DATABASE")) return { code: 1, stdout: "", stderr: "is being accessed by other users" };
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.ok(report.errors.some((e) => /could not be dropped/.test(e.message)));
+  assert.equal(report.droppedRole, null);
+  assert.equal(executed.some((sql) => /DROP ROLE/.test(sql)), false, "the role is kept");
+});
+
+test("a failed role drop is reported, not ignored", async () => {
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a"], role: "oeci_variant_abc123" }, async (sql) => {
+    if (sql.startsWith("DROP ROLE")) return { code: 1, stdout: "", stderr: "cannot be dropped" };
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.equal(report.droppedRole, null);
+  assert.ok(report.errors.some((e) => /dropping the role failed/.test(e.message)));
+});
+
+test("a role outside this run's naming scheme is refused", async () => {
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a"], role: "postgres" }, async () => ({ code: 0, stdout: "", stderr: "" }));
+  assert.ok(report.errors.some((e) => /does not own/.test(e.message)));
 });
