@@ -299,8 +299,37 @@ the timeout is 30 minutes, and the container and certificate are removed in
 `pull_request` with path filters covering the harness, the backup library, the schema,
 the migration runner, `env.ts` and the release-check script.
 
-**No workflow run has completed, so there is no run URL and no PostgreSQL 17 result to
-report.** Until one does, the rehearsal remains unexecuted.
+### Workflow runs so far
+
+The workflow does run, and it has already reached PostgreSQL 17 with real TLS. Runs are on
+PR #22's branch; the latest failed run is
+https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51928142098
+
+Defects the runs found, all fixed:
+
+1. the certificate was unreadable by the container's postgres user, so the server refused
+   to start (chowned to uid 999, key 0600);
+2. the harness tests ran under Node 20, which has no `--experimental-strip-types`
+   (node-version 22, and the loader flags the repository already uses);
+3. a rehearsal failure produced no annotation because it went to stderr;
+4. `pg_restore` failed with "schema public already exists" — the engine recreated the schema
+   the archive creates itself, so the reset now only drops;
+5. the catalog reader assumed one clean line of JSON, which psql did not produce;
+6. `--no-owner` rewrote ownership, which the comparison correctly rejected, so dump and
+   restore now preserve it.
+
+**Current state: still failing.** After a successful dump, authentication, restore and
+catalog collection, the comparison reports exactly one difference:
+
+    source    public:pg_database_owner:PUBLIC=USAGE,anon=CREATE,anon=USAGE,...
+    restored  public:pg_database_owner:anon=CREATE,anon=USAGE,...
+
+The source `public` schema carries a `PUBLIC=USAGE` ACL entry that the restored database
+does not. This is a real fidelity question about schema ACLs rather than a test artefact,
+and it is the next thing to investigate — the comparison was deliberately left strict.
+
+So: the workflow exists and executes PostgreSQL 17 with verified TLS, but **no run has
+passed**. The rehearsal is not complete.
 
 ## Remaining work
 
