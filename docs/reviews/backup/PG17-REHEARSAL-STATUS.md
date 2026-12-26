@@ -10,7 +10,8 @@
 
 - **Standard PostgreSQL 17 rehearsal: PASSED.**
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663
-- **Public-schema ACL variants: PASSED.**
+- **Public-schema ACL variants: PASSED** (ownership-tracked role cleanup).
+  https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51937101346
   https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51933363975
 - **Role cleanup is ownership-tracked:** each variant run creates a uniquely named
   `oeci_variant_<run-id>` role, refuses to proceed if that name already exists, records
