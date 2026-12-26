@@ -203,7 +203,7 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     if (cleanup.errors.length) {
       /* The original failure must survive the cleanup failure. */
       const all = [primary, ...cleanup.errors].filter(Boolean) as Error[];
-      throw new AggregateError(all, `cleanup failed for ${variant.name}`);
+      throw new AggregateError(all, `cleanup failed for ${variant.name}: ${cleanup.errors.map((e) => e.message).join("; ")}`);
     }
   }
 }
