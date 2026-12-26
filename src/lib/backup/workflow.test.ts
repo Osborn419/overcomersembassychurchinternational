@@ -64,6 +64,28 @@ test("only the implemented adapter is used", () => {
   assert.doesNotMatch(yaml, /storage: s3|storage: sftp/);
 });
 
+test("write permission is scoped to the backup job, and the token cannot reach the application", () => {
+  const yaml = backup();
+  const workflowLevel = yaml.slice(yaml.indexOf("permissions:"), yaml.indexOf("jobs:"));
+  assert.match(workflowLevel, /contents: read/, "the workflow itself is read-only");
+  assert.doesNotMatch(workflowLevel, /contents: write/);
+
+  const backupJob = yaml.slice(yaml.indexOf("  backup:"), yaml.indexOf("steps:", yaml.indexOf("  backup:")));
+  assert.match(backupJob, /permissions:\s*\n\s+contents: write/, "the backup job may create releases");
+
+  const guardJob = yaml.slice(yaml.indexOf("  guard:"), yaml.indexOf("  backup:"));
+  assert.doesNotMatch(guardJob, /contents: write/, "the guard stays read-only");
+
+  assert.match(yaml, /repository: Osborn419\/overcomersembassychurchinternational/);
+  assert.match(yaml, /secrets\.OECI_READ_TOKEN/, "the application checkout uses a read-only token");
+  assert.doesNotMatch(yaml, /gh api repos\/Osborn419/);
+
+  const evidenceYaml = evidence();
+  const evidencePermissions = evidenceYaml.slice(evidenceYaml.indexOf("permissions:"), evidenceYaml.indexOf("jobs:"));
+  assert.match(evidencePermissions, /contents: read/);
+  assert.doesNotMatch(evidencePermissions, /write/);
+});
+
 test("the script requires a private destination and refuses without one", () => {
   const script = backupScript();
   assert.match(script, /isPrivateRepository/);

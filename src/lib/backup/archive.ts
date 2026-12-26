@@ -53,12 +53,20 @@ export type ArchiveKeys = { encKey: Buffer; macKey: Buffer };
  * separate: a weakness in one derived key says nothing about the other, and the same
  * bytes are never used for both encryption and authentication.
  */
+/** Overwrites a key buffer. Exported so the cleanup path can be tested directly. */
+export function zeroize(buffer: Buffer | undefined | null): void {
+  if (buffer && buffer.length > 0) buffer.fill(0);
+}
+
 export function deriveKeys(passphrase: string, salt: Buffer): ArchiveKeys {
   const master = scryptSync(passphrase, salt, 32, SCRYPT);
-  const encKey = Buffer.from(hkdfSync("sha256", master, salt, "oeci-backup/enc/v1", 32));
-  const macKey = Buffer.from(hkdfSync("sha256", master, salt, "oeci-backup/mac/v1", 32));
-  master.fill(0);
-  return { encKey, macKey };
+  try {
+    const encKey = Buffer.from(hkdfSync("sha256", master, salt, "oeci-backup/enc/v1", 32));
+    const macKey = Buffer.from(hkdfSync("sha256", master, salt, "oeci-backup/mac/v1", 32));
+    return { encKey, macKey };
+  } finally {
+    zeroize(master);
+  }
 }
 
 export type ArchiveHeader = { salt: Buffer; iv: Buffer; ciphertextBytes: number; tag: Buffer };
@@ -111,8 +119,10 @@ export async function authenticateArchive(path: string, passphrase: string) {
   });
 
   const computed = hmac.digest();
+  macKey.fill(0);
   if (computed.length !== header.tag.length || !timingSafeEqual(computed, header.tag)) {
-    encKey.fill(0);
+    /* Failed authentication never reaches decryption, and the key dies here. */
+    zeroize(encKey);
     throw new ArchiveAuthError("the archive failed authentication: wrong passphrase, or the file has been modified");
   }
   return { ...header, encKey };
@@ -143,8 +153,12 @@ export async function encryptArchive(input: Readable, output: Writable, passphra
 
   await new Promise<void>((resolve, reject) => {
     let failure: Error | null = null;
+    /* An error must reject immediately: waiting for an "end" that a broken stream will
+       never emit is how a backup job hangs instead of failing. */
     const stop = (error: Error) => {
-      failure ??= error;
+      if (failure) return;
+      failure = error;
+      reject(error);
     };
     input.on("error", stop);
     cipher.on("error", stop);
@@ -153,7 +167,7 @@ export async function encryptArchive(input: Readable, output: Writable, passphra
 
     input.pipe(cipher).pipe(passThrough).pipe(output, { end: false });
 
-    passThrough.on("end", () => (failure ? reject(failure) : resolve()));
+    passThrough.on("end", () => (failure ? undefined : resolve()));
   });
 
   output.end(hmac.digest());
@@ -176,6 +190,11 @@ export function openAuthenticatedArchive(path: string, authenticated: Awaited<Re
 export async function openVerifiedArchive(path: string, passphrase: string) {
   const authenticated = await authenticateArchive(path, passphrase);
   const stream = openAuthenticatedArchive(path, authenticated);
+  /* The key lives exactly as long as the plaintext stream does. */
+  const release = () => zeroize(authenticated.encKey);
+  stream.once("end", release);
+  stream.once("error", release);
+  stream.once("close", release);
   return {
     stream: stream as Readable,
     info: {

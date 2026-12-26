@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { authenticateArchive, encryptArchive, openVerifiedArchive } from "../../src/lib/backup/archive";
 import {
-  assertLedgerIncludes,
+  assertLedgerState,
   assertOeciProject,
   assertProductionUrl,
   isPrivateRepository,
@@ -138,9 +138,9 @@ async function main() {
   if (ssl !== "true") refuse(`the connection reports ssl=${ssl}; refusing to dump over an unencrypted link.`);
   const ledgerRows = await run("psql", [sourceUrl, "-X", "-q", "-A", "-t", "-c", "select name from public.schema_migrations order by name"], prodEnv);
   if (ledgerRows.code !== 0) fail(`the migration ledger could not be read: ${ledgerRows.stderr.trim().slice(0, 300)}`);
-  const ledger = assertLedgerIncludes(ledgerRows.stdout.split("\n").map((line) => line.trim()).filter(Boolean), []);
-  if (!ledger.ok) refuse(`this is not the expected OECI schema history (missing: ${ledger.missing.join(", ") || "none"}; unexpected: ${ledger.unexpected.join(", ") || "none"})`);
-  log(`preflight ok: project ${identity.projectRef}, server ${serverVersion}, TLS verified against the bundled CA, ledger recognised, ${redactDatabaseUrl(sourceUrl)}`);
+  const ledger = assertLedgerState(ledgerRows.stdout.split("\n").map((line) => line.trim()).filter(Boolean));
+  if (!ledger.ok) refuse(`this is not a recognised OECI schema history: ${ledger.reason}`);
+  log(`preflight ok: project ${identity.projectRef}, server ${serverVersion}, TLS verified against the bundled CA, ledger ${ledger.state}, ${redactDatabaseUrl(sourceUrl)}`);
 
   if (mode !== "full") {
     log("verify-only mode: connection, TLS and certificate verified; nothing was dumped, and no destination was written to.");
@@ -183,6 +183,13 @@ async function main() {
   const restoreStart = Date.now();
   const created = await run("createdb", ["-h", "127.0.0.1", "-p", "5432", "-U", "postgres", RESTORE_DB], localEnvironment());
   if (created.code !== 0) fail(`createdb failed: ${created.stderr.trim().slice(0, 300)}`);
+
+  /* The dump carries its own `public` schema; the container already has one. Dropping
+     it is safe here because the URL is the throwaway loopback database, and never the
+     production URL. */
+  const resetSchema = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"], localEnvironment());
+  if (resetSchema.code !== 0) fail(`the throwaway public schema could not be prepared: ${resetSchema.stderr.trim().slice(0, 300)}`);
 
   const prepared = await run("psql", [restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], localEnvironment());
   if (prepared.code !== 0) fail(`the restore database could not be prepared with the Supabase roles: ${prepared.stderr.trim().slice(0, 300)}`);

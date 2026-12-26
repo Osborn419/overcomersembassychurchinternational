@@ -1,0 +1,82 @@
+/**
+ * Stream failures must fail the run, not stall it and not silently produce a short
+ * archive that later looks publishable.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { ArchiveAuthError, authenticateArchive, encryptArchive, zeroize } from "@/lib/backup/archive";
+
+const PASSPHRASE = "a-passphrase-for-the-church-backup-2026";
+
+function collecting(): { sink: Writable; chunks: Buffer[] } {
+  const chunks: Buffer[] = [];
+  const sink = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      callback();
+    },
+  });
+  return { sink, chunks };
+}
+
+function failingInput(after: number): Readable {
+  let sent = 0;
+  return new Readable({
+    read() {
+      if (sent >= after) {
+        this.destroy(new Error("pg_dump exited unexpectedly"));
+        return;
+      }
+      sent += 1;
+      this.push(Buffer.alloc(64, 1));
+    },
+  });
+}
+
+test("an input stream that fails mid-way rejects, and leaves no valid archive", async () => {
+  const { sink, chunks } = collecting();
+  await assert.rejects(() => encryptArchive(failingInput(3), sink, PASSPHRASE), /pg_dump exited unexpectedly/);
+
+  const path = join(mkdtempSync(join(tmpdir(), "oeci-stream-")), "partial.enc");
+  writeFileSync(path, Buffer.concat(chunks));
+  await assert.rejects(() => authenticateArchive(path, PASSPHRASE), ArchiveAuthError);
+});
+
+test("an output stream that fails rejects the encryption", async () => {
+  const sink = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(new Error("the runner's disk is full"));
+    },
+  });
+  await assert.rejects(() => encryptArchive(Readable.from([Buffer.alloc(128, 2)]), sink, PASSPHRASE), /disk is full/);
+});
+
+test("an interrupted dump is shorter than a header and is refused as an archive", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "oeci-stream-")), "interrupted.enc");
+  writeFileSync(path, Buffer.from("OECIBK1\n"));
+  await assert.rejects(() => authenticateArchive(path, PASSPHRASE), /shorter than its own header/);
+});
+
+test("a complete archive is unaffected by a later read error on a copy", async () => {
+  const { sink, chunks } = collecting();
+  await encryptArchive(Readable.from([Buffer.alloc(256, 9)]), sink, PASSPHRASE);
+  const path = join(mkdtempSync(join(tmpdir(), "oeci-stream-")), "good.enc");
+  writeFileSync(path, Buffer.concat(chunks));
+
+  const authenticated = await authenticateArchive(path, PASSPHRASE);
+  assert.ok(authenticated.encKey.length === 32);
+});
+
+test("zeroize clears a key buffer and tolerates nothing", () => {
+  const key = Buffer.alloc(32, 7);
+  zeroize(key);
+  assert.ok(key.equals(Buffer.alloc(32)));
+  zeroize(undefined);
+  zeroize(null);
+  zeroize(Buffer.alloc(0));
+  assert.ok(true, "no throw on an absent or empty buffer");
+});

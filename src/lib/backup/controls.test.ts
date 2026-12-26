@@ -14,7 +14,7 @@ import {
   parseAllowList,
   workflowPinsCommit,
 } from "@/lib/backup/ops-repository";
-import { assertOeciProject, assertLedgerIncludes, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
+import { assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
 import { PREPARE_ROLES_SQL, REQUIRED_ROLES, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
 
@@ -63,15 +63,41 @@ test("the backup refuses another Supabase project", () => {
   assert.equal(assertOeciProject(URL_OK.replace("verify-full", "require")).ok, false, "unverified TLS");
 });
 
-test("the migration ledger is part of the identity", () => {
-  const ledger = ["001_extensions", "002_core", "009_media_upload_sessions", "011_programme_confirmation"];
-  assert.equal(assertLedgerIncludes(ledger, ["002_core"]).ok, true);
-  const missing = assertLedgerIncludes(["001_extensions"], ["002_core", "011_programme_confirmation"]);
-  assert.equal(missing.ok, false);
-  if (!missing.ok) assert.deepEqual(missing.missing, ["002_core", "011_programme_confirmation"]);
-  const unexpected = assertLedgerIncludes([...ledger, "015_unknown"], ["002_core"]);
-  assert.equal(unexpected.ok, false, "a migration nobody reviewed is not this database");
-  if (!unexpected.ok) assert.deepEqual(unexpected.unexpected, ["015_unknown"]);
+test("only the two recognised ledger states are accepted", () => {
+  const before = ["002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation"];
+  assert.equal(before.length, 9);
+  assert.deepEqual(assertLedgerState(before), { ok: true, state: "9 migrations" });
+
+  const after = [...before, "010_message_delivery", "012_church_operations", "013_pastor_biography", "014_client_role_lockdown"];
+  assert.equal(after.length, 13);
+  assert.deepEqual(assertLedgerState(after), { ok: true, state: "13 migrations" });
+
+  assert.equal(assertLedgerState([...before].sort()).ok, true, "order does not matter");
+});
+
+test("an empty, partial, unexpected or unknown-ledger database is refused", () => {
+  assert.equal(assertLedgerState([]).ok, false);
+
+  const partial = assertLedgerState(["002_core", "003_engagement", "004_addenda"]);
+  assert.equal(partial.ok, false, "an incomplete ledger is not recognised");
+  if (!partial.ok) assert.match(partial.reason, /not a recognised state/);
+
+  const halfRelease = assertLedgerState([
+    "002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery",
+    "008_event_media", "009_media_upload_sessions", "011_programme_confirmation", "014_client_role_lockdown",
+  ]);
+  assert.equal(halfRelease.ok, false, "a partially applied release is refused");
+
+  const foreign = assertLedgerState([
+    "001_extensions", "002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy",
+    "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation",
+  ]);
+  assert.equal(foreign.ok, false, "001_extensions is not one of this application's migrations");
+  if (!foreign.ok) assert.match(foreign.reason, /001_extensions/);
+
+  const unexpected = assertLedgerState([...["002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation"], "015_unknown"]);
+  assert.equal(unexpected.ok, false);
+  if (!unexpected.ok) assert.match(unexpected.reason, /015_unknown/);
 });
 
 test("the restore is prepared with the Supabase roles before anything is restored", async (t) => {

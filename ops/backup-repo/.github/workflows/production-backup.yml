@@ -51,6 +51,11 @@ jobs:
     needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The releases this job creates live in this repository, and `github.token` is
+    # scoped to it. Write access is granted here, not at workflow level, and the guard
+    # job stays read-only.
+    permissions:
+      contents: write
     environment:
       name: production-backup
       url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}

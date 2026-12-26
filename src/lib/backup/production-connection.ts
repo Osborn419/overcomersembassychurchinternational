@@ -119,15 +119,16 @@ export function assertOeciProject(rawUrl: string, expectedRef: string = OECI_PRO
   return { ok: true, projectRef: expectedRef };
 }
 
-/** The ledger is identity too: the wrong schema history is the wrong database. */
-export function assertLedgerIncludes(
-  names: string[],
-  expected: string[],
-): { ok: true } | { ok: false; missing: string[]; unexpected: string[] } {
-  const applied = new Set(names);
-  const missing = expected.filter((name) => !applied.has(name));
-  const known = new Set([...expected, ...[
-    "001_extensions",
+/**
+ * The ledger is identity too: the wrong schema history is the wrong database.
+ *
+ * Only two states are recognised — the nine migrations production has today, and the
+ * thirteen it will have after the pending release. Anything else, including a partially
+ * applied release, is refused unless a state is deliberately added here and reviewed.
+ */
+export const KNOWN_LEDGER_STATES: string[][] = [
+  /* Production today: 002-009 plus 011. */
+  [
     "002_core",
     "003_engagement",
     "004_addenda",
@@ -137,7 +138,49 @@ export function assertLedgerIncludes(
     "008_event_media",
     "009_media_upload_sessions",
     "011_programme_confirmation",
-  ]]);
-  const unexpected = names.filter((name) => !known.has(name));
-  return missing.length === 0 && unexpected.length === 0 ? { ok: true } : { ok: false, missing, unexpected };
+  ],
+  /* After the pending release: the same nine plus 010, 012, 013 and 014. */
+  [
+    "002_core",
+    "003_engagement",
+    "004_addenda",
+    "005_content_integrity",
+    "006_prayer_privacy",
+    "007_owner_recovery",
+    "008_event_media",
+    "009_media_upload_sessions",
+    "010_message_delivery",
+    "011_programme_confirmation",
+    "012_church_operations",
+    "013_pastor_biography",
+    "014_client_role_lockdown",
+  ],
+];
+
+export type LedgerCheck = { ok: true; state: string } | { ok: false; reason: string };
+
+export function assertLedgerState(names: string[]): LedgerCheck {
+  const applied = [...names].map((name) => name.trim()).filter(Boolean).sort();
+  if (applied.length === 0) return { ok: false, reason: "the migration ledger is empty; this is not the OECI database" };
+
+  for (const state of KNOWN_LEDGER_STATES) {
+    const expected = [...state].sort();
+    if (applied.length !== expected.length) continue;
+    if (applied.every((name, index) => name === expected[index])) {
+      return { ok: true, state: `${expected.length} migrations` };
+    }
+  }
+
+  const known = new Set(KNOWN_LEDGER_STATES.flat());
+  const unexpected = applied.filter((name) => !known.has(name));
+  const nearest = KNOWN_LEDGER_STATES
+    .map((state) => ({ state, missing: state.filter((name) => !applied.includes(name)) }))
+    .sort((a, b) => a.missing.length - b.missing.length)[0];
+
+  const parts = [
+    `${applied.length} migrations applied, which is not a recognised state`,
+    nearest.missing.length ? `missing from the nearest recognised state: ${nearest.missing.join(", ")}` : "",
+    unexpected.length ? `not part of this application: ${unexpected.join(", ")}` : "",
+  ].filter(Boolean);
+  return { ok: false, reason: parts.join("; ") };
 }
