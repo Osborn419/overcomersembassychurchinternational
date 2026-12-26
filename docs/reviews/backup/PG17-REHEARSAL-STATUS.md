@@ -161,6 +161,22 @@ wired into `main()` yet — the harness currently creates databases, applies the
 runs the release check and the round trip; role preparation, grants and seed data are
 still to be added. And it has never been executed against a PostgreSQL 17 server.
 
+### 2C increment — release-check TLS and child environment corrected
+
+`DATABASE_URL` for the release check is now built by `nodeDatabaseUrl()` with **no SSL
+query parameters**, because `databaseTlsConfig()` in `src/lib/env.ts` rejects them — the
+Node driver owns TLS. The CA travels in `DB_SSL_CA`, `DB_SSL_NO_VERIFY` is set to
+`false`, and libpq tools keep `PGSSLMODE=verify-full` with `PGSSLROOTCERT`.
+
+`releaseCheckEnvironment()` builds a deliberate child environment holding only
+`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `CI` and `npm_config_cache`, plus the synthetic
+settings. `POSTGRES_URL`, any inherited `DATABASE_URL` and unrelated production connection
+variables cannot reach the release check. `run()` gained an `inherit` flag for this.
+
+Still outstanding for 2C: role creation and reconciliation, schema/default privileges,
+the `schema_migrations` ledger with per-migration atomicity, and the pre-010/pre-012
+fixtures with their column assertions.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /

@@ -178,15 +178,35 @@ export function assertReleaseCheck(pending: string[]): void {
   }
 }
 
+/** The Node driver owns TLS through DB_SSL_CA; SSL query parameters are rejected by env.ts. */
+export function nodeDatabaseUrl(connection: RehearsalConnection, database: string): string {
+  return `postgresql://${connection.user}@${connection.host}:${connection.port}/${database}`;
+}
+
+/** A deliberate child environment: no inherited production database settings. */
+export function releaseCheckEnvironment(connection: RehearsalConnection, database: string): Record<string, string> {
+  const keep = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "CI", "npm_config_cache"];
+  const env: Record<string, string> = {};
+  for (const key of keep) if (process.env[key]) env[key] = process.env[key]!;
+  return {
+    ...env,
+    DB_DRIVER: "postgres",
+    DATABASE_URL: nodeDatabaseUrl(connection, database),
+    DB_SSL_CA: connection.caPem,
+    DB_SSL_NO_VERIFY: "false",
+    NODE_ENV: "test",
+  };
+}
+
 export function tempWorkDir(id: string): string {
   const dir = join(tmpdir(), `oeci-rehearsal-${id}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
-export async function run(command: string, args: string[], env: Record<string, string> = {}, input?: string) {
+export async function run(command: string, args: string[], env: Record<string, string> = {}, input?: string, inherit = true) {
   return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, { env: (inherit ? { ...process.env, ...env } : { ...env }) as NodeJS.ProcessEnv, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (c) => (stdout += c));
@@ -269,13 +289,7 @@ export async function main(): Promise<RehearsalReport> {
     });
 
     const release = await stage("release check", async () => {
-      const child = await run("npm", ["run", "db:release-check"], {
-        ...sourceEnv,
-        DB_DRIVER: "postgres",
-        DATABASE_URL: `postgresql://postgres@${connection.host}:${connection.port}/${names.source}?sslmode=verify-full`,
-        DB_SSL_CA: connection.caPem,
-        PGSSLROOTCERT: caPath,
-      });
+      const child = await run("npm", ["run", "db:release-check"], releaseCheckEnvironment(connection, names.source), undefined, false);
       if (child.code !== 0) throw new Error(`db:release-check exited ${child.code}: ${child.stderr.trim().slice(0, 300)}`);
       return child.stdout;
     });
