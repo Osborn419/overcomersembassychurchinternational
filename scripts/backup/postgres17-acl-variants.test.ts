@@ -22,7 +22,7 @@ test("the owner variant changes the owner to a non-default role", () => {
 
 test("schema state is read from the catalog, including the default ACL", () => {
   assert.match(SCHEMA_STATE_SQL, /acldefault\('n'/, "a NULL acl must expand to the real default");
-  const state = parseSchemaState("pg_database_owner|rehearsal schema comment|=U/postgres|anon=U/postgres\n");
-  assert.deepEqual(state, { owner: "pg_database_owner", comment: "rehearsal schema comment", acl: "=U/postgres|anon=U/postgres" });
+  const state = parseSchemaState("pg_database_owner|rehearsal schema comment|PUBLIC=USAGE,anon=USAGE\n");
+  assert.deepEqual(state, { owner: "pg_database_owner", comment: "rehearsal schema comment", acl: "PUBLIC=USAGE,anon=USAGE" });
   assert.throws(() => parseSchemaState("\n"), /could not be read/);
 });

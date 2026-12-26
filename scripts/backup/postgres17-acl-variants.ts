@@ -20,7 +20,9 @@ export type SchemaState = { owner: string; comment: string; acl: string };
 
 export const SCHEMA_STATE_SQL =
   "SELECT pg_get_userbyid(n.nspowner), coalesce(obj_description(n.oid, 'pg_namespace'), ''), " +
-  "coalesce(array_to_string(aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))), '|'), '') " +
+  "coalesce((SELECT string_agg(coalesce(pg_get_userbyid(a.grantee), 'PUBLIC') || '=' || a.privilege_type || " +
+  "CASE WHEN a.is_grantable THEN '!' ELSE '' END, ',' ORDER BY 1) " +
+  "FROM aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a), '') " +
   "FROM pg_namespace n WHERE n.nspname = 'public'";
 
 export function parseSchemaState(stdout: string): SchemaState {
