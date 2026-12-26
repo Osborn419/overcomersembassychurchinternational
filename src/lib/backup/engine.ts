@@ -73,7 +73,7 @@ export type DumpOptions = {
 export async function dumpAndEncrypt(options: DumpOptions): Promise<{ bytes: number; sha256: string; seconds: number }> {
   const started = Date.now();
   const dump = spawn(options.pgDump ?? "pg_dump", [
-    "-Fc", "-Z1", "--no-owner", "--schema=public", "--lock-wait-timeout=30000", options.sourceUrl,
+    "-Fc", "-Z1", "--schema=public", "--lock-wait-timeout=30000", options.sourceUrl,
   ], { env: { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
 
   let dumpError = "";
@@ -152,7 +152,7 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   if (!validated.ok) throw new Error(`the restore roles do not match production attributes: ${validated.problems.join("; ")}`);
 
   const restore = spawn(options.pgRestore ?? "pg_restore", [
-    "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--no-owner", "--exit-on-error",
+    "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--exit-on-error",
   ], { env: { ...process.env, ...options.localEnv }, stdio: ["pipe", "ignore", "pipe"] });
 
   let restoreError = "";
