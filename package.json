@@ -18,7 +18,13 @@
     "owner:create": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/create-owner.ts",
     "verify:retired-credential": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/verify-retired-credential.ts",
     "db:preflight": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/db-preflight.ts",
-    "proof:programmes": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/prove-programme-publishing.ts"
+    "proof:programmes": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/prove-programme-publishing.ts",
+    "seed:biography": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/seed-pastor-biography.ts",
+    "staging:rehearsal": "node scripts/staging/rehearsal.mjs",
+    "staging:report": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/staging/report.ts",
+    "db:release-check": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/db-release-check.ts",
+    "security:exposure": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/security/exposure-snapshot.ts",
+    "db:rehearsal:pg17": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/backup/postgres17-rehearsal.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

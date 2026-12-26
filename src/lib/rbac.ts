@@ -39,6 +39,14 @@ export type PermissionKey =
   | "admins.view"
   | "admins.manage"
   | "prayer.respond"
+  | "attendance.manage"
+  | "visitors.manage"
+  | "live.manage"
+  | "faq.manage"
+  | "biography.manage"
+  | "biography.approve"
+  | "testimonies.review"
+  | "finance.manage"
   | "finance.view"
   | "reports.view"
   | "activity.view"
@@ -83,7 +91,15 @@ export const PERMISSION_CATALOGUE: {
   { key: "admins.view", label: "View administrators", group: "Governance", description: "See administrator accounts and roles." },
   { key: "admins.manage", label: "Create & remove administrators", group: "Governance", description: "Assign roles and change permissions.", sensitive: true },
   { key: "prayer.respond", label: "Respond to prayer requests", group: "Pastoral", description: "Read and respond to private prayer requests.", sensitive: true },
-  { key: "finance.view", label: "View giving information", group: "Finance", description: "Giving channels and (future) finance reports.", sensitive: true },
+  { key: "attendance.manage", label: "Record attendance", group: "People", description: "Create services and programme registers, check members in, and correct a record with an audit entry.", sensitive: true },
+  { key: "visitors.manage", label: "Follow up visitors", group: "People", description: "The first-time guest register: contact details, consent, follow-up owner and outcome. Personal data — access is logged.", sensitive: true },
+  { key: "live.manage", label: "Manage the Live section", group: "Content", description: "Schedule streams, set the provider link and take the Live section on and off air. The page never claims a live state an administrator has not set.", sensitive: true },
+  { key: "faq.manage", label: "Edit the public FAQ", group: "Communication", description: "Write answers to frequently asked questions and publish them after review." },
+  { key: "biography.manage", label: "Draft the Head Pastor's biography", group: "Content", description: "Write and order biography sections, check each statement against the facts register, and restore an earlier revision. Drafting is not publishing.", sensitive: true },
+  { key: "biography.approve", label: "Approve and publish the biography", group: "Governance", description: "Approve the exact wording of the Head Pastor's biography and take it live. Held by the Super Admin alone, because the Head Pastor is the only person who can approve a biography of himself.", sensitive: true },
+  { key: "testimonies.review", label: "Review testimonies", group: "Pastoral", description: "Read submitted testimonies, confirm consent and approve, publish privately or decline. Personal data — access is logged.", sensitive: true },
+  { key: "finance.manage", label: "Record and reconcile giving", group: "Finance", description: "Enter giving received by hand, reconcile Mobile Money references, verify records and export the ledger for the treasurer.", sensitive: true },
+  { key: "finance.view", label: "View giving information", group: "Finance", description: "Giving channels, totals and settlement status. Amounts only — donor details need Record and reconcile giving.", sensitive: true },
   { key: "reports.view", label: "View reports", group: "Governance", description: "Membership, academy and engagement reports." },
   { key: "activity.view", label: "Review activity logs", group: "Governance", description: "Audit trail of administrative actions.", sensitive: true },
   { key: "settings.manage", label: "Manage system settings", group: "Governance", description: "Timezone, scoring rules, consent defaults.", sensitive: true },
@@ -105,7 +121,7 @@ export const ROLES: RoleDefinition[] = [
     key: "content_admin",
     label: "Content Administrator",
     description: "Writes and publishes website content, ministries and announcements.",
-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage"],
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage", "live.manage", "faq.manage", "biography.manage"],
     isSystem: true,
     sortOrder: 10,
   },
@@ -120,7 +136,7 @@ export const ROLES: RoleDefinition[] = [
      * the public site: publishing needs `events.approve`, which only the Super
      * Admin holds.
      */
-    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
+    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage", "live.manage"],
     isSystem: true,
     sortOrder: 20,
   },
@@ -137,7 +153,7 @@ export const ROLES: RoleDefinition[] = [
     label: "Events Administrator",
     description:
       "Prepares programmes, their media, registrations and event communications. Submits each programme to the Super Admin for confirmation.",
-    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage"],
+    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage", "attendance.manage"],
     isSystem: true,
     sortOrder: 40,
   },
@@ -145,15 +161,15 @@ export const ROLES: RoleDefinition[] = [
     key: "membership_admin",
     label: "Membership Administrator",
     description: "Onboards members, manages profiles and branch assignment.",
-    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view", "messages.manage"],
+    permissions: ["members.view", "members.manage", "announcements.manage", "reports.view", "messages.manage", "attendance.manage", "visitors.manage"],
     isSystem: true,
     sortOrder: 50,
   },
   {
     key: "finance_admin",
     label: "Finance Administrator",
-    description: "Maintains approved giving channels. No payment data is stored in the platform.",
-    permissions: ["finance.view", "reports.view"],
+    description: "Keeps the giving ledger: records money received, reconciles Mobile Money references and verifies records. No card or Mobile Money credentials are stored in the platform.",
+    permissions: ["finance.view", "finance.manage", "reports.view"],
     isSystem: true,
     sortOrder: 60,
   },
@@ -161,7 +177,7 @@ export const ROLES: RoleDefinition[] = [
     key: "pastoral_team",
     label: "Pastoral Team",
     description: "Responds to private prayer requests and follows up with visitors.",
-    permissions: ["prayer.respond", "members.view", "announcements.manage"],
+    permissions: ["prayer.respond", "members.view", "announcements.manage", "testimonies.review", "visitors.manage"],
     isSystem: true,
     sortOrder: 70,
   },

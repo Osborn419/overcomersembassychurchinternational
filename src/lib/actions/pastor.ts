@@ -1,0 +1,418 @@
+"use server";
+
+/**
+ * Biography workflow actions.
+ *
+ * Two permissions, split deliberately:
+ *
+ *   • `biography.manage` — write, edit, reorder, verify against the facts, and
+ *     restore an earlier revision. Held by the content and media administrators.
+ *   • `biography.approve` — approve the exact wording and publish or unpublish it.
+ *     Held by the Super Admin alone, because the Head Pastor is the only person who
+ *     can approve a biography of himself.
+ *
+ * The state machine is enforced here, not in the interface: a hand-crafted POST that
+ * jumps straight from `supplied` to `published` is refused.
+ */
+import { revalidatePath } from "next/cache";
+import { q, queryOne } from "@/lib/db";
+import { getActor } from "@/lib/auth/session";
+import { actionErrorMessage } from "@/lib/auth/guards";
+import { recordActivity } from "@/lib/audit";
+import { type PermissionKey, requirePermission } from "@/lib/rbac";
+import {
+  canApprove,
+  canPublishSection,
+  canVerify,
+  isBioKind,
+  isBioState,
+  publishBlockedReason,
+  sectionKeyFrom,
+  validateSectionInput,
+} from "@/lib/pastor/state";
+import { getSectionByKey, getRevision } from "@/lib/pastor/store";
+
+export interface PastorState {
+  ok: boolean;
+  message?: string;
+  fieldErrors?: Record<string, string>;
+}
+
+async function guard(permission: PermissionKey) {
+  const actor = await getActor();
+  return requirePermission(actor, permission);
+}
+
+const text = (formData: FormData, key: string) => String(formData.get(key) ?? "").trim();
+
+function revalidateBiography() {
+  revalidatePath("/admin/pastor");
+  revalidatePath("/about/pastor");
+  revalidatePath("/about");
+  revalidatePath("/sitemap.xml");
+}
+
+/**
+ * Save the wording. A change to approved or published text drops the section back to
+ * `supplied`, because approval applies to an exact revision — never to a heading that
+ * was edited afterwards.
+ */
+export async function saveBiographySection(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.manage");
+    const key = text(formData, "key");
+    const heading = text(formData, "heading");
+    const body = text(formData, "body");
+    const kind = text(formData, "kind");
+    const note = text(formData, "note") || null;
+    const factRefs = formData
+      .getAll("factRefs")
+      .map((value) => String(value).trim())
+      .filter(Boolean);
+
+    const fieldErrors = validateSectionInput({ heading, body, kind });
+    if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
+    if (!isBioKind(kind)) return { ok: false, message: "Unknown section kind." };
+
+    if (!key) {
+      const newKey = sectionKeyFrom(heading);
+      if (!newKey) return { ok: false, fieldErrors: { heading: "The heading needs letters or numbers." } };
+      const exists = await queryOne<{ id: string }>(
+        `SELECT id FROM pastor_biography_sections WHERE key = $1`,
+        [newKey],
+      );
+      if (exists) return { ok: false, message: "A section with that key already exists." };
+      const max = await queryOne<{ next: number }>(
+        `SELECT COALESCE(MAX(sort_order), 0) + 10 AS next FROM pastor_biography_sections`,
+      );
+      await q(
+        `INSERT INTO pastor_biography_sections (key, kind, heading, body, sort_order, state, fact_refs, updated_by)
+         VALUES ($1, $2, $3, $4, $5, 'supplied', $6, $7)`,
+        [newKey, kind, heading, body, max?.next ?? 100, factRefs, actor.id],
+      );
+      await recordActivity(actor, {
+        action: "biography.section_created",
+        entityType: "pastor_biography_section",
+        summary: `Biography section “${heading}” drafted`,
+      });
+      revalidateBiography();
+      return { ok: true, message: "Section drafted. It is not public until it is verified, approved and published." };
+    }
+
+    const section = await getSectionByKey(key);
+    if (!section) return { ok: false, message: "Section not found." };
+
+    const changed = section.heading !== heading || section.body !== body || section.kind !== kind;
+    // Snapshot what is being replaced, so an approved version can always be restored.
+    const nextRevision = section.revision + 1;
+    if (changed) {
+      await q(
+        `INSERT INTO pastor_biography_revisions (section_id, revision, heading, body, state, fact_refs, note, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (section_id, revision) DO NOTHING`,
+        [section.id, nextRevision, section.heading, section.body, section.state, section.factRefs, note, actor.id],
+      );
+    }
+
+    const state = changed && section.state !== "supplied" ? "supplied" : section.state;
+    await q(
+      `UPDATE pastor_biography_sections
+          SET heading = $2, body = $3, kind = $4, fact_refs = $5, state = $6, revision = $7,
+              approved_by = CASE WHEN $6 IN ('supplied','verified') THEN NULL ELSE approved_by END,
+              approved_at = CASE WHEN $6 IN ('supplied','verified') THEN NULL ELSE approved_at END,
+              published_at = CASE WHEN $6 = 'published' THEN published_at ELSE NULL END,
+              updated_by = $8, updated_at = now()
+        WHERE id = $1`,
+      [section.id, heading, body, kind, factRefs, state, changed ? nextRevision : section.revision, actor.id],
+    );
+
+    await recordActivity(actor, {
+      action: "biography.section_saved",
+      entityType: "pastor_biography_section",
+      entityId: section.id,
+      summary: changed
+        ? `Biography section “${heading}” edited; approval reset to ${state}`
+        : `Biography section “${heading}” saved without change`,
+    });
+    revalidateBiography();
+    return {
+      ok: true,
+      message: changed && section.state !== "supplied"
+        ? "Saved. Because the wording changed, it must be verified and approved again."
+        : "Saved.",
+    };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/**
+ * Move a section forward: verify (editor) or approve/publish (Super Admin only).
+ * Blocked facts stop publication, and the refusal names them.
+ */
+export async function advanceBiographySection(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const id = text(formData, "id");
+    const target = text(formData, "target");
+    const note = text(formData, "note") || null;
+    if (!isBioState(target)) return { ok: false, message: "Unknown target state." };
+
+    // Verification is editorial; approval and publication are the Head Pastor's call.
+    const actor = await guard(target === "verified" ? "biography.manage" : "biography.approve");
+
+    const section = await queryOne<{
+      id: string;
+      key: string;
+      heading: string;
+      state: string;
+      factRefs: string[];
+    }>(
+      `SELECT id, key, heading, state, fact_refs AS "factRefs" FROM pastor_biography_sections WHERE id = $1`,
+      [id],
+    );
+    if (!section) return { ok: false, message: "Section not found." };
+
+    const current = section.state as Exclude<typeof section.state, never>;
+    if (target === "verified" && !canVerify(current as never)) {
+      return { ok: false, message: "Only a freshly drafted section can be verified." };
+    }
+    if (target === "approved" && !canApprove(current as never)) {
+      return { ok: false, message: "Verify the wording before approving it." };
+    }
+    if (target === "published") {
+      if (!canPublishSection(current as never)) {
+        return { ok: false, message: "Approve the wording before publishing it." };
+      }
+      const blocked = await q<{ code: string }>(
+        `SELECT code FROM pastor_biography_facts WHERE blocked = true AND code = ANY($1::text[])`,
+        [section.factRefs],
+      );
+      const reason = publishBlockedReason(section.factRefs, blocked.map((row) => row.code));
+      if (reason) return { ok: false, message: reason };
+    }
+
+    await q(
+      `UPDATE pastor_biography_sections
+          SET state = $2,
+              approved_by = CASE WHEN $2 IN ('approved','published') THEN $5 ELSE approved_by END,
+              approved_at = CASE WHEN $2 IN ('approved','published') THEN COALESCE(approved_at, now()) ELSE approved_at END,
+              published_at = CASE WHEN $2 = 'published' THEN now() ELSE NULL END,
+              approval_note = COALESCE($3, approval_note),
+              updated_by = $5, updated_at = now()
+        WHERE id = $1`,
+      [id, target, note, section.heading, actor.id],
+    );
+
+    await recordActivity(actor, {
+      action: `biography.section_${target}`,
+      entityType: "pastor_biography_section",
+      entityId: id,
+      summary: `“${section.heading}” moved to ${target}`,
+    });
+    revalidateBiography();
+    return {
+      ok: true,
+      message:
+        target === "published"
+          ? "Published. The section is now live on /about/pastor."
+          : target === "approved"
+            ? "Approved. Publishing is a separate decision."
+            : "Verified.",
+    };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/** Unpublish keeps the approval: the wording was approved, it is simply not live. */
+export async function unpublishBiographySection(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.approve");
+    const id = text(formData, "id");
+    const section = await queryOne<{ heading: string }>(
+      `SELECT heading FROM pastor_biography_sections WHERE id = $1`,
+      [id],
+    );
+    if (!section) return { ok: false, message: "Section not found." };
+    await q(
+      `UPDATE pastor_biography_sections SET state = 'approved', published_at = NULL, updated_by = $2, updated_at = now()
+        WHERE id = $1 AND state = 'published'`,
+      [id, actor.id],
+    );
+    await recordActivity(actor, {
+      action: "biography.section_unpublished",
+      entityType: "pastor_biography_section",
+      entityId: id,
+      summary: `“${section.heading}” taken off the public page`,
+    });
+    revalidateBiography();
+    return { ok: true, message: "Unpublished. The approval is kept." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/** Reorder by swapping with the neighbour — no free-text ordering to get wrong. */
+export async function moveBiographySection(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.manage");
+    const id = text(formData, "id");
+    const direction = text(formData, "direction");
+    if (!["up", "down"].includes(direction)) return { ok: false, message: "Unknown direction." };
+
+    const rows = await q<{ id: string; sortOrder: number; heading: string }>(
+      `SELECT id, sort_order AS "sortOrder", heading FROM pastor_biography_sections ORDER BY sort_order ASC, heading ASC`,
+    );
+    const index = rows.findIndex((row) => row.id === id);
+    if (index === -1) return { ok: false, message: "Section not found." };
+    const swapWith = direction === "up" ? index - 1 : index + 1;
+    if (swapWith < 0 || swapWith >= rows.length) {
+      return { ok: false, message: direction === "up" ? "Already first." : "Already last." };
+    }
+    const a = rows[index];
+    const b = rows[swapWith];
+    await q(`UPDATE pastor_biography_sections SET sort_order = $2, updated_at = now() WHERE id = $1`, [a.id, b.sortOrder]);
+    await q(`UPDATE pastor_biography_sections SET sort_order = $2, updated_at = now() WHERE id = $1`, [b.id, a.sortOrder]);
+    await recordActivity(actor, {
+      action: "biography.section_reordered",
+      entityType: "pastor_biography_section",
+      entityId: a.id,
+      summary: `“${a.heading}” moved ${direction}`,
+    });
+    revalidateBiography();
+    return { ok: true, message: "Order updated." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/**
+ * Restore an earlier revision. The restored text arrives as a draft: it becomes
+ * public again only through verification and approval, so a restore cannot silently
+ * republish wording that was withdrawn.
+ */
+export async function restoreBiographyRevision(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.manage");
+    const revisionId = text(formData, "revisionId");
+    const revision = await getRevision(revisionId);
+    if (!revision) return { ok: false, message: "Revision not found." };
+
+    const section = await queryOne<{
+      id: string;
+      heading: string;
+      body: string;
+      state: string;
+      factRefs: string[];
+      revision: number;
+    }>(
+      `SELECT id, heading, body, state, fact_refs AS "factRefs", revision
+         FROM pastor_biography_sections WHERE id = $1`,
+      [revision.sectionId],
+    );
+    if (!section) return { ok: false, message: "Section not found." };
+
+    // Keep the current text in the history before overwriting it.
+    await q(
+      `INSERT INTO pastor_biography_revisions (section_id, revision, heading, body, state, fact_refs, note, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (section_id, revision) DO NOTHING`,
+      [
+        section.id,
+        section.revision + 1,
+        section.heading,
+        section.body,
+        section.state,
+        section.factRefs,
+        `Replaced by restore of revision ${revision.revision}`,
+        actor.id,
+      ],
+    );
+
+    await q(
+      `UPDATE pastor_biography_sections
+          SET heading = $2, body = $3, fact_refs = $4, state = 'supplied', revision = $5,
+              approved_by = NULL, approved_at = NULL, published_at = NULL, updated_by = $6, updated_at = now()
+        WHERE id = $1`,
+      [section.id, revision.heading, revision.body, revision.factRefs, section.revision + 1, actor.id],
+    );
+    await recordActivity(actor, {
+      action: "biography.revision_restored",
+      entityType: "pastor_biography_section",
+      entityId: section.id,
+      summary: `Revision ${revision.revision} restored as a draft; approval reset`,
+    });
+    revalidateBiography();
+    return { ok: true, message: `Revision ${revision.revision} restored as a draft. It needs verifying and approving again.` };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/**
+ * The facts register: mark a fact verified, or lift/apply a publication block.
+ * `publishable` records the Head Pastor's decision about a personal detail (whether
+ * his date of birth or school grades may appear at all).
+ */
+export async function updateBiographyFact(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.manage");
+    const code = text(formData, "code");
+    const action = text(formData, "field");
+    const publicNote = text(formData, "publicNote") || null;
+
+    const fact = await queryOne<{ code: string; label: string; blocked: boolean; publishable: boolean; state: string }>(
+      `SELECT code, label, blocked, publishable, state FROM pastor_biography_facts WHERE code = $1`,
+      [code],
+    );
+    if (!fact) return { ok: false, message: "Fact not found." };
+
+    if (action === "verify") {
+      await q(
+        `UPDATE pastor_biography_facts SET state = 'verified', updated_at = now() WHERE code = $1`,
+        [code],
+      );
+    } else if (action === "unblock") {
+      await q(`UPDATE pastor_biography_facts SET blocked = false, updated_at = now() WHERE code = $1`, [code]);
+    } else if (action === "block") {
+      await q(`UPDATE pastor_biography_facts SET blocked = true, updated_at = now() WHERE code = $1`, [code]);
+    } else if (action === "publishable") {
+      await q(
+        `UPDATE pastor_biography_facts SET publishable = NOT publishable, updated_at = now() WHERE code = $1`,
+        [code],
+      );
+    } else if (action === "note") {
+      await q(`UPDATE pastor_biography_facts SET public_note = $2, updated_at = now() WHERE code = $1`, [code, publicNote]);
+    } else {
+      return { ok: false, message: "Unknown fact action." };
+    }
+
+    await recordActivity(actor, {
+      action: `biography.fact_${action}`,
+      entityType: "pastor_biography_fact",
+      entityId: code,
+      summary: `Fact ${code} updated (${action})`,
+    });
+    revalidateBiography();
+    return { ok: true, message: "Fact updated." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}

@@ -1,18 +1,29 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { q } from "@/lib/db";
 import { readRows } from "@/lib/db/normalise";
 import { periodKey, periodLabel, recentPeriods, formatInTimezone } from "@/lib/academy/periods";
 import { Notice } from "@/components/ui";
 import { PrintButton } from "@/components/portal/print-button";
+import { can } from "@/lib/rbac";
+import { buildLeadershipReport, givingLabel, resolveRange } from "@/lib/reports";
 
 export const metadata = { title: "Reports" };
 export const dynamic = "force-dynamic";
 
-export default async function ReportsAdminPage() {
-  await requireAdmin("reports.view");
+export default async function ReportsAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ from?: string; to?: string }>;
+}) {
+  const actor = await requireAdmin("reports.view");
+  const range = resolveRange(await searchParams);
   const period = periodKey(new Date());
 
-  const [monthly, growth, quizStats, prayerStats] = await Promise.all([
+  const canSeeAttendance = can(actor, "attendance.manage");
+  const canSeeGiving = can(actor, "finance.view");
+
+  const [monthly, growth, quizStats, prayerStats, report] = await Promise.all([
     q<{ period: string; members: number; attempts: number; average: number }>(
       `SELECT period, COUNT(DISTINCT profile_id)::int AS members,
               COUNT(*)::int AS attempts,
@@ -43,10 +54,11 @@ export default async function ReportsAdminPage() {
       `SELECT COUNT(*) FILTER (WHERE status = 'open')::int AS open, COUNT(*)::int AS total
          FROM prayer_requests`,
     ),
+    buildLeadershipReport(range, { attendance: canSeeAttendance, giving: canSeeGiving }),
   ]);
 
   const prayer = prayerStats[0] ?? { open: 0, total: 0 };
-  const maxMonthly = Math.max(1, ...monthly.map((row) => row.attempts));
+  const exportHref = `/admin/reports/export?from=${range.from}&to=${range.to}`;
 
   return (
     <div className="space-y-6">
@@ -54,46 +66,92 @@ export default async function ReportsAdminPage() {
         <div>
           <h1 className="font-display text-2xl text-fg">Reports</h1>
           <p className="mt-1 text-[13px] text-muted">
-            Learning, membership and pastoral care at a glance · {periodLabel(period)}
+            Leadership figures for {range.label} · learning period {periodLabel(period)}
           </p>
         </div>
-        <div className="no-print">
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <Link href={exportHref} className="btn btn-ghost btn-sm">
+            Export CSV
+          </Link>
           <PrintButton label="Print report" />
         </div>
       </header>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <form method="get" className="card flex flex-wrap items-end gap-3 p-4">
+        <label className="text-[11.5px] font-medium text-muted">
+          From
+          <input type="date" name="from" defaultValue={range.from} className="field-input mt-1 h-9 text-[12px]" />
+        </label>
+        <label className="text-[11.5px] font-medium text-muted">
+          To
+          <input type="date" name="to" defaultValue={range.to} className="field-input mt-1 h-9 text-[12px]" />
+        </label>
+        <button type="submit" className="btn btn-primary btn-sm">
+          Apply range
+        </button>
+        <p className="text-[11px] text-muted">
+          Every figure below is computed from the records inside this range, not from a snapshot.
+        </p>
+      </form>
+
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
-          { label: "Active learners (30d)", value: String(monthly[0]?.members ?? 0) },
-          { label: "Attempts this month", value: String(monthly[0]?.attempts ?? 0) },
-          { label: "Average score", value: `${monthly[0]?.average ?? 0}%` },
-          { label: "Open prayer requests", value: String(prayer.open) },
-        ].map((stat) => (
-          <div key={stat.label} className="card p-4">
-            <p className="text-[10.5px] uppercase tracking-[0.14em] text-muted">{stat.label}</p>
-            <p className="mt-1 font-display text-2xl text-fg">{stat.value}</p>
+          { label: "New members", value: String(report.membership.joined), hint: `${report.membership.active} active in total` },
+          { label: "Marked attempts", value: String(report.academy.attempts), hint: `${report.academy.average ?? 0}% average` },
+          { label: "Programme registrations", value: String(report.programmes.registrations), hint: `${report.programmes.published} programmes published` },
+          { label: "Messages received", value: String(report.communication.received), hint: `${report.communication.handled} handled` },
+        ].map((item) => (
+          <div key={item.label} className="card p-5">
+            <p className="font-display text-3xl text-fg">{item.value}</p>
+            <p className="mt-1 text-[13px] font-medium text-muted">{item.label}</p>
+            <p className="mt-0.5 text-[11px] text-muted">{item.hint}</p>
           </div>
         ))}
-      </div>
+      </section>
 
-      <section className="card p-5">
-        <h2 className="text-[13px] font-semibold text-fg">Assessment activity · last 6 months</h2>
-        <div className="mt-4 space-y-2.5">
-          {monthly.length === 0 && <p className="text-[12px] text-muted">No data yet.</p>}
-          {monthly.map((row) => (
-            <div key={row.period} className="flex items-center gap-3">
-              <span className="w-24 shrink-0 text-[11px] text-muted">{periodLabel(row.period)}</span>
-              <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-subtle">
-                <div
-                  className="h-full rounded-full bg-gold-deep"
-                  style={{ width: `${Math.max(4, (row.attempts / maxMonthly) * 100)}%` }}
-                />
+      <section className="card overflow-hidden">
+        <div className="border-b border-rule px-5 py-4">
+          <h2 className="text-[13px] font-semibold text-fg">Church operations — {range.label}</h2>
+          <p className="mt-0.5 text-[11.5px] text-muted">
+            Aggregated from the registers. No visitor or donor name appears in this report or its CSV.
+          </p>
+        </div>
+        <div className="grid gap-6 p-5 sm:grid-cols-2 lg:grid-cols-4">
+          {report.attendance ? (
+            <>
+              <div>
+                <p className="font-display text-2xl text-fg">{report.attendance.present + report.attendance.late}</p>
+                <p className="text-[13px] text-muted">Present or late</p>
+                <p className="text-[11px] text-muted">{report.attendance.sessions} registers</p>
               </div>
-              <span className="w-28 shrink-0 text-right text-[11px] text-muted">
-                {row.attempts} · {row.members} members
-              </span>
+              <div>
+                <p className="font-display text-2xl text-fg">{report.attendance.guests}</p>
+                <p className="text-[13px] text-muted">Guests recorded</p>
+              </div>
+            </>
+          ) : (
+            <p className="text-[12px] text-muted sm:col-span-2">
+              Attendance figures need the attendance permission.
+            </p>
+          )}
+          {report.visitors ? (
+            <div>
+              <p className="font-display text-2xl text-fg">{report.visitors.firstVisits}</p>
+              <p className="text-[13px] text-muted">First-time visitors</p>
+              <p className="text-[11px] text-muted">
+                {report.visitors.awaitingContact} awaiting contact · {report.visitors.converted} now members
+              </p>
             </div>
-          ))}
+          ) : null}
+          {report.giving ? (
+            <div>
+              <p className="font-display text-2xl text-fg">{givingLabel(report.giving.total)}</p>
+              <p className="text-[13px] text-muted">Giving recorded</p>
+              <p className="text-[11px] text-muted">{givingLabel(report.giving.verified)} verified · {report.giving.entries} entries</p>
+            </div>
+          ) : (
+            <p className="text-[12px] text-muted">Giving figures need the finance permission.</p>
+          )}
         </div>
       </section>
 
@@ -155,9 +213,37 @@ export default async function ReportsAdminPage() {
         </section>
       </div>
 
+      {monthly.length > 0 && (
+        <section className="card overflow-hidden">
+          <div className="border-b border-rule px-5 py-4">
+            <h2 className="text-[13px] font-semibold text-fg">Assessments by period</h2>
+          </div>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Learners</th>
+                <th>Attempts</th>
+                <th>Average</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthly.map((row) => (
+                <tr key={row.period}>
+                  <td className="text-[12px] text-ink/85">{row.period}</td>
+                  <td className="text-[12px] text-muted">{row.members}</td>
+                  <td className="text-[12px] text-muted">{row.attempts}</td>
+                  <td className="text-[12px] text-muted">{row.average}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
       <Notice tone="info">
-        Reports contain aggregated figures only. Individual results live under Results, and every access
-        is logged.
+        Reports contain aggregated figures only. Individual results live under Results, the attendance
+        register under Attendance, and every export is written to the activity log.
       </Notice>
     </div>
   );

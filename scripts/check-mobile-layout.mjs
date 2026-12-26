@@ -18,10 +18,12 @@
  */
 import { mkdir } from "node:fs/promises";
 import puppeteer from "puppeteer";
+import { BAND_SELECTOR, SPOTLIGHT_SELECTOR } from "./programme-selectors.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 const SHOT_DIR = process.env.SHOT_DIR || "";
 const PAGES = ["/", "/about", "/events", "/giving", "/contact", "/services", "/help"];
+const PUBLIC_ASSISTANT_ENABLED = process.env.OECI_PUBLIC_ASSISTANT_ENABLED?.trim() === "1";
 const failures = [];
 
 const pass = (message) => {
@@ -78,6 +80,63 @@ try {
     if (!metrics.overflow && metrics.brokenImages === 0) pass(`${path} fits 390 px with every image loaded`);
   }
 
+  /* ------------------------------------------------- programme experience */
+  // The programme band and the calendar are the visible half of the publishing
+  // pipeline: if the church publishes a programme and it does not fit a phone,
+  // the visitor never sees it. Photographs of both are kept as artifacts.
+  //
+  // The spotlight is the featured card at the top of the band; its test id lives in
+  // `scripts/programme-selectors.mjs` so it cannot drift away from the component
+  // again (it did once, and this check failed on a page that was perfectly fine).
+  await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  const band = await page.evaluate(
+    ({ bandSelector, spotlightSelector }) => {
+      const section = document.querySelector(bandSelector);
+      if (!section) return null;
+      const spotlight = section.querySelector(spotlightSelector);
+      const heading = section.querySelector("h2");
+      return {
+        spotlight: Boolean(spotlight),
+        text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+        slug: spotlight?.getAttribute("data-programme-slug") || "",
+        heading: (heading?.textContent || "").trim(),
+        overflow: section.scrollWidth > section.clientWidth + 1,
+        height: Math.round(section.getBoundingClientRect().height),
+      };
+    },
+    { bandSelector: BAND_SELECTOR, spotlightSelector: SPOTLIGHT_SELECTOR },
+  );
+  if (!band) {
+    fail("the homepage programme band is missing at 390 px");
+  } else {
+    if (!band.spotlight) fail("the homepage band has no featured next-programme spotlight");
+    else if (!/Next/i.test(band.text)) fail(`the spotlight does not read as the next programme: "${band.text}"`);
+    else if (!/\b(19|20)\d\d\b/.test(band.text)) fail(`the spotlight carries no date: "${band.text}"`);
+    else if (!band.slug) fail("the spotlight does not say which programme it is showing");
+    else pass(`the homepage shows the next programme on a phone: "${band.text.slice(0, 90)}…"`);
+    if (band.overflow) fail("the homepage programme band scrolls sideways at 390 px");
+    await shoot(page, "home-programme-band", BAND_SELECTOR);
+  }
+
+  await page.goto(`${BASE}/events`, { waitUntil: "networkidle2" });
+  const calendar = await page.evaluate(() => {
+    const calendar = document.querySelector('[data-testid="programme-calendar"]');
+    if (!calendar) return null;
+    return {
+      months: calendar.querySelectorAll("div > p").length,
+      marked: calendar.querySelectorAll('[data-testid="calendar-programme-day"]').length,
+      overflow: calendar.scrollWidth > calendar.clientWidth + 1,
+    };
+  });
+  if (!calendar) {
+    fail("the events calendar is missing at 390 px");
+  } else {
+    if (calendar.marked === 0) fail("the events calendar shows no marked programme days");
+    else pass(`the events calendar marks ${calendar.marked} programme day(s) at 390 px`);
+    if (calendar.overflow) fail("the events calendar scrolls sideways at 390 px");
+    await shoot(page, "events-calendar", '[data-testid="programme-calendar"]');
+  }
+
   /* --------------------------------------------------------- footer targets */
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
   const footer = await page.evaluate(() => {
@@ -101,6 +160,7 @@ try {
   }
 
   /* ------------------------------------------------------------- launcher */
+  if (PUBLIC_ASSISTANT_ENABLED) {
   const launcher = async () =>
     page.evaluate(() => {
       const paintedText = (element) => {
@@ -166,6 +226,19 @@ try {
     }
   }
 
+  } else {
+    const launcherPresent = await page.evaluate(() =>
+      [...document.querySelectorAll("button")].some((candidate) =>
+        /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+      ),
+    );
+    if (launcherPresent) {
+      fail("the public assistant launcher is present although it is disabled");
+    } else {
+      pass("the public assistant launcher is absent while the feature is disabled");
+    }
+  }
+
   /* --------------------------------------- nothing readable under the corner */
   // The original fault was a button lying across a line of text. Whatever else
   // moves, the foot of every page must end above the corner control.
@@ -173,6 +246,19 @@ try {
     await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
     await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
     await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (!PUBLIC_ASSISTANT_ENABLED) {
+      const launcherPresent = await page.evaluate(() =>
+        [...document.querySelectorAll("button")].some((candidate) =>
+          /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
+        ),
+      );
+      if (launcherPresent) {
+        fail(`${path} renders the assistant launcher while the assistant is disabled`);
+      } else {
+        pass(`${path} keeps the disabled assistant launcher absent at 390 px`);
+      }
+      continue;
+    }
     const covered = await page.evaluate(() => {
       const button = [...document.querySelectorAll("button")].find((candidate) =>
         /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
@@ -233,7 +319,13 @@ try {
   }
   await shoot(page, "1440-home");
   await shoot(page, "1440-footer", "footer");
-  if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
+  if (!PUBLIC_ASSISTANT_ENABLED) {
+    if (desktop.launcherWidth !== 0) {
+      fail("the desktop assistant launcher is present although it is disabled");
+    } else {
+      pass("the desktop assistant launcher remains hidden while disabled");
+    }
+  } else if (desktop.launcherWidth < 140 || !/Ask the Church Assistant/.test(desktop.launcherText)) {
     fail("the desktop launcher lost its label");
   } else {
     pass("the desktop launcher keeps its label");

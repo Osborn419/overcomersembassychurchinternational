@@ -66,6 +66,19 @@ export const DAY_NAMES = [
   "Saturday",
 ] as const;
 
+/**
+ * Day of week is stored **1-based everywhere** — `1` is Sunday, `7` is Saturday —
+ * matching `WeeklyService.dayOfWeek` and the `service_patterns.day_of_week` column.
+ *
+ * `DAY_NAMES` is zero-based, so indexing it directly with a stored value is how
+ * the Sunday service once rendered as "Monday". Use this helper instead of doing
+ * the arithmetic at the call site.
+ */
+export function dayName(dayOfWeek: number | null | undefined): string {
+  if (dayOfWeek == null || !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) return "";
+  return DAY_NAMES[dayOfWeek - 1];
+}
+
 export type WeeklyService = {
   /** Stable key, used for anchors and tests. */
   key: string;

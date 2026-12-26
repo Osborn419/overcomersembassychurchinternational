@@ -12,6 +12,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isAbsolute, resolve } from "node:path";
 import {
   assertEmbeddedSession,
   assertSafePgliteTarget,
@@ -59,7 +60,10 @@ function fakeLiveCluster(pid = 4242) {
 test("a plain directory is resolved to an absolute filesystem path", () => {
   const t = classifyTarget("./data/pglite");
   assert.equal(t.kind, "filesystem");
-  assert.ok(t.path.startsWith("/"), t.path);
+  // `isAbsolute`, not `startsWith("/")`: on Windows the resolved path starts with a
+  // drive letter (`C:\\...`), and the old assertion failed there for a reason that
+  // had nothing to do with the guard.
+  assert.ok(isAbsolute(t.path), t.path);
 });
 
 test("memory and idb URIs are recognised as non-durable", () => {
@@ -84,6 +88,23 @@ test("production segments are matched as whole segments only", () => {
   assert.equal(productionSegment("/srv/prd/pgdata"), "prd");
 });
 
+test("production segments are found whichever separator the path uses", () => {
+  // Windows paths arrive with backslashes, and operators paste them with forward
+  // slashes. Splitting on `sep` alone made `C:/srv/prod/pgdata` a single segment,
+  // so the guard passed a production path on Linux and on Windows alike.
+  assert.equal(productionSegment("C:\\srv\\prod\\pgdata"), "prod");
+  assert.equal(productionSegment("C:/srv/prod/pgdata"), "prod");
+  assert.equal(productionSegment("D:\\apps\\live\\db"), "live");
+  assert.equal(productionSegment("D:/apps/live/db"), "live");
+  // Mixed separators, because that is what a half-copied env value looks like.
+  assert.equal(productionSegment("C:\\srv/prod/pgdata"), "prod");
+  assert.equal(productionSegment("C:\\srv/live\\db"), "live");
+  // And the whole-segment rule still holds on both, in both directions.
+  assert.equal(productionSegment("C:\\Users\\prodriguez\\db"), null);
+  assert.equal(productionSegment("C:/Users/prodriguez/db"), null);
+  assert.equal(productionSegment("C:\\srv\\product-tools\\db"), null);
+});
+
 test("a path that merely contains the letters 'prod' is NOT treated as production", () => {
   // The old /prod/i test refused all three of these. That was the bug.
   assert.equal(productionSegment("/home/prodriguez/dev/oeci-db"), null);
@@ -104,13 +125,20 @@ test("a missing directory is refused, because PGlite would create an empty one",
   );
 });
 
+/** Resolved once, the same way the guard resolves an env value. */
+const notACluster = resolve("/tmp/not-a-cluster");
+
 test("an existing directory that is not a Postgres data directory is refused", () => {
   assert.throws(
     () =>
-      assertSafePgliteTarget("/tmp/not-a-cluster", {
+      assertSafePgliteTarget(notACluster, {
         env: cleanEnv,
         probe: {
-          exists: (path) => path.endsWith("/tmp/not-a-cluster"), // exists, but no PG files
+          // Compare against the same resolved path the guard sees. The old
+          // `endsWith("/tmp/not-a-cluster")` matched nothing on Windows, so this case
+          // failed there as "does not exist" instead of "not a Postgres data
+          // directory" — a different rule, and a false failure.
+          exists: (path) => path === notACluster,
           isDirectory: () => true,
           pidLine: () => null,
         },

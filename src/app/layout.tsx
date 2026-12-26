@@ -4,7 +4,6 @@ import "@fontsource-variable/playfair-display";
 import "./globals.css";
 import { CHURCH } from "@/lib/church";
 import { siteUrl } from "@/lib/env";
-import { headers } from "next/headers";
 import { ThemeProvider, ThemeScript } from "@/components/theme/theme-provider";
 
 export const metadata: Metadata = {
@@ -80,9 +79,6 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // Issued per request by middleware; required for the CSP-approved inline
-  // theme bootstrap and for Next.js's own hydration scripts.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const website = {
     "@context": "https://schema.org",
     "@type": "WebSite",
@@ -108,6 +104,16 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html
       lang="en-GH"
       data-theme="system"
+      /*
+       * Root-level only, and only for `data-theme`: the pre-paint script in
+       * <head> rewrites that attribute before React hydrates, which is the whole
+       * point of it. Nothing inside the tree is suppressed — in particular no
+       * <script> carries suppressHydrationWarning; the inline scripts are allowed
+       * by CSP hash instead of a nonce precisely so that no attribute differs
+       * between the server and the client. Removing this attribute would make
+       * every page warn again, so it stays until the theme bootstrap is tested
+       * without it.
+       */
       suppressHydrationWarning
       /* Hoisted to the document element so that everything fixed or portalled —
          the header, the preview notice and the mobile drawer rendered into
@@ -121,7 +127,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <head>
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         {/* Applies the stored theme before first paint — prevents a flash. */}
-        <ThemeScript nonce={nonce} />
+        <ThemeScript />
       </head>
       <body>
         <a href="#main" className="skip-link">
@@ -130,7 +136,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <ThemeProvider>{children}</ThemeProvider>
         <script
           type="application/ld+json"
-          nonce={nonce}
           // Static, developer-authored structured data (no user input).
           dangerouslySetInnerHTML={{ __html: JSON.stringify([website, organisation]) }}
         />

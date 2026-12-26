@@ -13,6 +13,7 @@ import {
 } from "@/lib/content";
 import { PENDING_VERIFICATION } from "@/lib/church";
 import { safeExternalUrl } from "@/lib/video";
+import { bannerFor, currentStream } from "@/lib/ops/live";
 
 export const metadata: Metadata = {
   title: "Sermons & Message Notes",
@@ -24,11 +25,18 @@ export const revalidate = 300;
 
 
 export default async function SermonsPage() {
-  const [sermons, media, drafts] = await Promise.all([
+  const [sermons, media, drafts, live] = await Promise.all([
     getSermons(),
     getMediaLinks(),
     getSermonNotesForPreview(),
+    currentStream().catch(() => null),
   ]);
+  /*
+   * The live panel now reads the same state the /live page renders, instead of a
+   * fixed "nothing is streamed" sentence. If the church is streaming, this page
+   * says so; if not, it says that too — and points at the Live page either way.
+   */
+  const liveBanner = bannerFor(live);
   const withMedia = sermons.filter((sermon) => sermon.audioUrl || sermon.videoUrl);
   const previewOnly = sermonNotesArePreviewOnly();
 
@@ -79,17 +87,14 @@ export default async function SermonsPage() {
                 Live broadcast
               </p>
               <h2 id="live-broadcast" className="mt-2 font-display text-xl text-fg">
-                No live stream is running
+                {liveBanner.heading}
               </h2>
               <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted">
-                The church has not supplied a permanent live-stream address. When a service is
-                streamed, the link is published here and the recording joins the library below —
-                this page will never show a player that has nothing behind it. For the link to a
-                particular service, contact the church office.
+                {liveBanner.body} This page never shows a player that has nothing behind it.
               </p>
             </div>
-            <ButtonLink href="/contact" variant="outline" className="shrink-0">
-              Contact the office
+            <ButtonLink href="/live" variant="outline" className="shrink-0">
+              {liveBanner.state === "live" ? "Watch live" : "Live page"}
             </ButtonLink>
           </div>
         </div>

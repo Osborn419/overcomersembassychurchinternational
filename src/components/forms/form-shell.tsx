@@ -96,7 +96,7 @@ export function Field({
   placeholder?: string;
   hint?: string;
   error?: string;
-  options?: { value: string; label: string }[];
+  options?: readonly { value: string; label: string }[];
   rows?: number;
   defaultValue?: string | number;
   autoComplete?: string;

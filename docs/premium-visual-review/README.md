@@ -53,9 +53,10 @@ navy surface, including the footer and the gallery frames.
 `#070b16` page, `#0b1428` raised, `#0e1729` card, `#131f36` inset, with `#e4ce9b` as the
 accent rather than a flat white.
 
-The theme is set by a **nonce-bearing** inline script before first paint, so there is no
-flash of the wrong theme, and the choice persists across navigation and reload. `System`
-is a real third option, not just an absence of choice.
+The theme is set by an inline script before first paint, so there is no flash of the wrong
+theme, and the choice persists across navigation and reload. `System` is a real third
+option, not just an absence of choice. *(Corrected 3 Dec 2026: the script is allowed by a
+CSP hash rather than a nonce — see `docs/visual-audit/README.md` for why.)*
 
 ---
 

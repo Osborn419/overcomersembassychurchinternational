@@ -1,0 +1,97 @@
+Contact messages · Administration
+Skip to main content
+Overcomers Embassy
+Administration
+Overview
+Website content
+Announcements
+Contact messages
+2
+Member portal
+Sign out
+CA
+Content Administrator
+Content Administrator
+Administration
+Content Administrator
+Site
+Administration
+Content Administrator
+View website
+Security
+System
+Light
+Dark
+Contact messages
+Messages sent through the website contact form. Every message is saved before anything is attempted, so nothing here can be lost because an email failed. Personal data — access is logged.
+Process queue now
+Total
+3
+Unread
+2
+New
+2
+In progress
+1
+Responded
+0
+Archived
+0
+Email sending is not configured yet
+Email sending is not configured. Messages are saved, shown in the administrator inbox and queued — nothing is emailed, and nothing claims to be.
+3
+notification
+s
+waiting in the queue, held safely. Nothing is marked as sent.
+Decision X15 is open: the church must approve an email provider and a sending domain (SPF, DKIM and DMARC) before any message can be sent.
+Any status
+New
+In progress
+Responded
+Archived
+Any category
+General enquiry
+First-time visitor
+Service information
+Programme or event
+Giving
+Something else
+Unread only
+From
+To
+Apply
+Clear
+DBB0720F
+Efua Test-Giver
+New
+Giving
+Email pending
+21 Dec 2026
+Giving
+—
+Synthetic evidence message: please confirm which Mobile Money number is used for building fund giving.
+316E3A3A
+Kwesi Test-Visitor
+New
+First-time visitor
+Email pending
+21 Dec 2026
+First-time visitor
+—
+Synthetic evidence message: I am planning my first visit this Sunday with my family.
+FB8B91D3
+Adjoa Test-Patient
+In progress
+Service information
+Email pending
+Assigned:
+Content Administrator
+21 Dec 2026
+Service information
+—
+Synthetic evidence message: I would like to know the Sunday service times and whether there is parking.
+Showing
+3
+message
+s
+(newest first, up to 100).

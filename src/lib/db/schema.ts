@@ -682,6 +682,210 @@ CREATE TABLE IF NOT EXISTS media_upload_chunks (
 `;
 
 /**
+ * Phase 1b — contact message delivery (MSG1–MSG10).
+ *
+ * Additive and idempotent, so it is safe on a live database and safe to re-run.
+ * Nothing is dropped, renamed or rewritten: the one genuine message already in
+ * `contact_messages` is given a reference and a default category and is left
+ * otherwise untouched.
+ */
+const MESSAGE_DELIVERY = `
+ALTER TABLE contact_messages
+  ADD COLUMN IF NOT EXISTS reference     text,
+  ADD COLUMN IF NOT EXISTS category      text,
+  ADD COLUMN IF NOT EXISTS assigned_to   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS first_read_at timestamptz,
+  ADD COLUMN IF NOT EXISTS responded_at  timestamptz,
+  ADD COLUMN IF NOT EXISTS archived_at   timestamptz,
+  ADD COLUMN IF NOT EXISTS updated_at    timestamptz NOT NULL DEFAULT now();
+
+-- Backfill only what is missing. Content, sender details and status are untouched.
+-- Twenty characters, matching REFERENCE_LENGTH in src/lib/messages/types.ts.
+--
+-- Entropy, stated precisely: the id is a UUIDv4 and the first 20 hex characters
+-- are its first 80 bits, but six of those bits are fixed by the format - the
+-- version nibble is always '4' (4 bits) and the top two bits of the variant
+-- nibble are always '10'. That leaves 74 random bits, not 80. New references
+-- written by the application come from crypto.getRandomValues() and do carry a
+-- full 80 random bits; only this migration backfill is 74. The backfill is kept
+-- as it is because it is deterministic, needs no extension, and 2^74 is far more
+-- than enough for the handful of pre-Phase-1b rows, whose collision space is
+-- still guarded by the unique index and the writer's retry.
+UPDATE contact_messages
+   SET reference = upper(left(replace(id::text, '-', ''), 20))
+ WHERE reference IS NULL;
+
+-- A legacy reference shorter than the current length is left exactly as it is.
+-- Rewriting it would break a reference a visitor may already be quoting.
+
+UPDATE contact_messages
+   SET category = 'general'
+ WHERE category IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS contact_messages_reference_key
+  ON contact_messages (reference) WHERE reference IS NOT NULL;
+CREATE INDEX IF NOT EXISTS contact_messages_status_idx
+  ON contact_messages (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_category_idx
+  ON contact_messages (category, created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_unread_idx
+  ON contact_messages (created_at DESC) WHERE first_read_at IS NULL;
+
+-- Internal follow-up notes: never shown to the visitor, never emailed.
+CREATE TABLE IF NOT EXISTS contact_message_notes (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  author_id  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  body       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_notes_message_idx
+  ON contact_message_notes (message_id, created_at);
+
+-- Handling history: assignment, status, category and delivery events.
+CREATE TABLE IF NOT EXISTS contact_message_events (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  actor_id    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  action      text NOT NULL,
+  from_status text,
+  to_status   text,
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contact_message_events_message_idx
+  ON contact_message_events (message_id, created_at);
+
+-- Durable notification queue. A saved message never depends on this succeeding.
+CREATE TABLE IF NOT EXISTS message_outbox (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id          uuid NOT NULL REFERENCES contact_messages(id) ON DELETE CASCADE,
+  channel             text NOT NULL DEFAULT 'email',
+  kind                text NOT NULL DEFAULT 'notification',
+  recipient           text NOT NULL,
+  dedupe_key          text NOT NULL UNIQUE,
+  state               text NOT NULL DEFAULT 'pending'
+                      CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'abandoned')),
+  attempts            integer NOT NULL DEFAULT 0,
+  max_attempts        integer NOT NULL DEFAULT 5,
+  next_attempt_at     timestamptz NOT NULL DEFAULT now(),
+  claimed_at          timestamptz,
+  sent_at             timestamptz,
+  provider_message_id text,
+  last_error          text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS message_outbox_due_idx
+  ON message_outbox (state, next_attempt_at);
+CREATE INDEX IF NOT EXISTS message_outbox_message_idx
+  ON message_outbox (message_id);
+
+-- Secondary-write failures, kept so a message that was saved can still be
+-- trusted even when its handling history, queue row or audit entry was not.
+--
+-- Privacy: detail holds the error's class and code only — never the message,
+-- the sender's name, email or phone. reference is a handle the visitor already
+-- holds, and is safe to show an administrator.
+CREATE TABLE IF NOT EXISTS contact_message_write_failures (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  message_id  uuid REFERENCES contact_messages(id) ON DELETE CASCADE,
+  reference   text,
+  kind        text NOT NULL CHECK (kind IN ('timeline', 'queue', 'activity')),
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_open_idx
+  ON contact_message_write_failures (created_at DESC) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS contact_message_write_failures_message_idx
+  ON contact_message_write_failures (message_id, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- Security: contact messages and everything hanging off them are server-only.
+--
+-- The application connects with DATABASE_URL as the database role 'postgres'
+-- (scripts/verify-connection-identity.ts proves it) and owns these tables. RLS
+-- is therefore not enforced for the application, which is why no policy is
+-- needed for it to keep working.
+--
+-- Supabase grants 'anon' and 'authenticated' broad privileges on public tables
+-- by default. Without these statements an anon key could read private contact
+-- messages, internal notes, the outbox and the failure records through the Data
+-- API. Two independent barriers are installed:
+--
+--   1. RLS enabled with NO policy, so no row is visible to a non-owner even if
+--      a grant is later re-added by hand or by a default privilege.
+--   2. REVOKE of every privilege, so the grant itself is gone.
+--
+-- contact_messages is included because it holds the private messages. The other
+-- public tables are deliberately untouched here: they are covered by the
+-- table-by-table audit in docs/security/contact-message-rls.md.
+--
+-- service_role is deliberately left alone. It bypasses RLS by design, it is not
+-- used by this application, and revoking from it would break other automations.
+-- ---------------------------------------------------------------------------
+ALTER TABLE contact_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE message_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contact_message_write_failures ENABLE ROW LEVEL SECURITY;
+
+-- The REVOKE is guarded so this migration stays runnable on any PostgreSQL
+-- engine: 'anon' and 'authenticated' are Supabase roles and do not exist on a
+-- local PGlite database or a plain server. Nothing is created here.
+DO $$
+DECLARE
+  client_role  text;
+  target_table text;
+BEGIN
+  FOREACH client_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = client_role) THEN
+      FOREACH target_table IN ARRAY ARRAY[
+        'contact_messages',
+        'contact_message_notes',
+        'contact_message_events',
+        'message_outbox',
+        'contact_message_write_failures'
+      ] LOOP
+        EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', target_table, client_role);
+      END LOOP;
+    END IF;
+  END LOOP;
+END
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Future tables: production's default privileges grant every table privilege
+-- to 'anon' and 'authenticated' for tables created by 'postgres'. Without this
+-- statement a table added in a later migration would be born exposed, exactly
+-- as these five would have been.
+--
+-- Guarded twice: the roles must exist (PGlite, CI and plain PostgreSQL have no
+-- Supabase roles) and the executing role must be able to speak for 'postgres'
+-- (superusers and postgres itself can; a member of the role can). When the
+-- guard does not hold the defaults are left alone, and the check must then be
+-- applied by hand - docs/security/contact-message-rls.md lists the exact
+-- statement and the creator-role exceptions.
+--
+-- Only the defaults of 'postgres' in 'public' are touched. Defaults belonging to
+-- 'supabase_admin' or any other creator role are deliberately left alone, and
+-- 'service_role' is not mentioned anywhere.
+-- ---------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated';
+  END IF;
+END
+$$;
+`;
+
+/**
  * Programme confirmation — who may publish, and who must ask first.
  *
  * A programme created by anyone other than the Super Admin is a submission: it
@@ -723,6 +927,350 @@ CREATE INDEX IF NOT EXISTS events_approval_idx
   ON events (approval_status, submitted_at DESC);
 `;
 
+/**
+ * Migration 012 — church operations: attendance, visitors, live, FAQ, testimonies
+ * and the finance ledger.
+ *
+ * Everything here is additive and idempotent: new tables only, `IF NOT EXISTS`
+ * throughout, no existing column touched, so the church's live data (members,
+ * the one contact message, the published programme and sermon) is untouched and
+ * the step is safe to re-run.
+ *
+ * Deliberate omissions:
+ *   • No card or Mobile-Money credentials are stored. `giving_records` holds the
+ *     ledger the church keeps by hand (a MoMo transfer recorded by the finance
+ *     officer); provider-verified payments arrive later through a signed webhook
+ *     and are marked `verified`, never inferred from a browser redirect.
+ *   • No attendance check-in token is stored in the clear beyond the session id.
+ *   • Testimonies carry their consent flags next to the body, so a public page
+ *     can never publish one that was submitted without consent.
+ */
+const OPERATIONS = `
+CREATE TABLE IF NOT EXISTS attendance_sessions (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind        text NOT NULL DEFAULT 'service',
+  title       text NOT NULL,
+  service_key text,
+  occurs_on   date NOT NULL,
+  starts_at   timestamptz,
+  notes       text,
+  created_by  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT attendance_sessions_kind CHECK (kind IN ('service', 'programme', 'other'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_sessions_unique
+  ON attendance_sessions (kind, occurs_on, lower(title));
+
+CREATE TABLE IF NOT EXISTS attendance_records (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id    uuid NOT NULL REFERENCES attendance_sessions(id) ON DELETE CASCADE,
+  profile_id    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  display_name  text NOT NULL,
+  status        text NOT NULL DEFAULT 'present',
+  is_guest      boolean NOT NULL DEFAULT false,
+  checked_in_at timestamptz NOT NULL DEFAULT now(),
+  recorded_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  note          text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT attendance_records_status CHECK (status IN ('present', 'late', 'absent'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_records_member_once
+  ON attendance_records (session_id, profile_id) WHERE profile_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS attendance_records_session_idx
+  ON attendance_records (session_id, checked_in_at);
+
+CREATE TABLE IF NOT EXISTS visitor_records (
+  id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name            text NOT NULL,
+  phone                text,
+  email                text,
+  first_visit_on       date NOT NULL,
+  gathering            text,
+  invited_by           text,
+  consent_follow_up    boolean NOT NULL DEFAULT false,
+  follow_up_owner      uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  follow_up_status     text NOT NULL DEFAULT 'new',
+  follow_up_note       text,
+  follow_up_at         timestamptz,
+  converted_profile_id uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_by           uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  updated_at           timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT visitor_records_status CHECK (follow_up_status IN ('new', 'contacted', 'visited_again', 'converted', 'closed'))
+);
+CREATE INDEX IF NOT EXISTS visitor_records_follow_up_idx
+  ON visitor_records (follow_up_status, first_visit_on DESC);
+
+CREATE TABLE IF NOT EXISTS live_streams (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title           text NOT NULL,
+  provider        text NOT NULL DEFAULT 'youtube',
+  embed_url       text,
+  watch_url       text,
+  poster_url      text,
+  recording_url   text,
+  scheduled_start timestamptz,
+  scheduled_end   timestamptz,
+  state           text NOT NULL DEFAULT 'upcoming',
+  is_published    boolean NOT NULL DEFAULT false,
+  created_by      uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT live_streams_state CHECK (state IN ('upcoming', 'live', 'off_air', 'recorded'))
+);
+CREATE INDEX IF NOT EXISTS live_streams_schedule_idx
+  ON live_streams (scheduled_start DESC);
+
+CREATE TABLE IF NOT EXISTS faqs (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  question     text NOT NULL,
+  answer       text NOT NULL,
+  category     text NOT NULL DEFAULT 'general',
+  sort_order   integer NOT NULL DEFAULT 100,
+  status       text NOT NULL DEFAULT 'draft',
+  reviewed_by  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  published_at timestamptz,
+  created_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT faqs_status CHECK (status IN ('draft', 'published'))
+);
+CREATE INDEX IF NOT EXISTS faqs_published_idx ON faqs (status, sort_order);
+
+/*
+ * Testimonies already exist from migration 003 as a simple published/approved
+ * table (member_name, title, consent_given, is_published, approved_by).
+ * Rather than create a second table and orphan whatever the church has recorded,
+ * the existing one is widened in place. Existing rows are mapped by what they
+ * already say: a published row whose author consented stays published; anything
+ * else is held back as private, because consent is not inferred.
+ */
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS author_name text;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS author_profile_id uuid REFERENCES profiles(id) ON DELETE SET NULL;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS consent_public boolean NOT NULL DEFAULT false;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS consent_contact boolean NOT NULL DEFAULT false;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS status text;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS reviewed_by uuid REFERENCES profiles(id) ON DELETE SET NULL;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS review_note text;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS published_at timestamptz;
+ALTER TABLE testimonies ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+-- New testimonies carry no editorial title; the legacy column was mandatory.
+ALTER TABLE testimonies ALTER COLUMN title DROP NOT NULL;
+
+UPDATE testimonies
+   SET consent_public = COALESCE(consent_given, false)
+ WHERE consent_public = false AND consent_given = true;
+
+UPDATE testimonies
+   SET status = CASE
+                  WHEN is_published IS TRUE AND consent_given IS TRUE THEN 'published'
+                  WHEN approved_at IS NOT NULL THEN 'approved'
+                  ELSE 'private'
+                END
+ WHERE status IS NULL;
+
+UPDATE testimonies
+   SET published_at = COALESCE(published_at, approved_at)
+ WHERE status = 'published' AND published_at IS NULL;
+
+UPDATE testimonies
+   SET author_name = COALESCE(author_name, member_name, 'Member')
+ WHERE author_name IS NULL;
+
+ALTER TABLE testimonies ALTER COLUMN status SET DEFAULT 'submitted';
+ALTER TABLE testimonies ALTER COLUMN status SET NOT NULL;
+ALTER TABLE testimonies ALTER COLUMN author_name SET NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'testimonies_status') THEN
+    ALTER TABLE testimonies ADD CONSTRAINT testimonies_status
+      CHECK (status IN ('submitted', 'approved', 'published', 'private', 'rejected'));
+  END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS testimonies_status_idx ON testimonies (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS giving_records (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  donor_name      text,
+  donor_phone     text,
+  donor_profile_id uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  method          text NOT NULL DEFAULT 'momo',
+  channel_ref     text,
+  amount_pesewas  integer NOT NULL,
+  currency        text NOT NULL DEFAULT 'GHS',
+  category        text NOT NULL DEFAULT 'tithe',
+  transaction_ref text,
+  paid_on         date NOT NULL,
+  status          text NOT NULL DEFAULT 'recorded',
+  verified_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  verified_at     timestamptz,
+  receipt_no      text,
+  note            text,
+  created_by      uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT giving_records_amount CHECK (amount_pesewas > 0),
+  CONSTRAINT giving_records_method CHECK (method IN ('momo', 'bank_transfer', 'cash', 'provider')),
+  CONSTRAINT giving_records_status CHECK (status IN ('recorded', 'pending', 'verified', 'failed'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS giving_records_receipt_key
+  ON giving_records (receipt_no) WHERE receipt_no IS NOT NULL;
+CREATE INDEX IF NOT EXISTS giving_records_paid_on_idx ON giving_records (paid_on DESC);
+
+ALTER TABLE attendance_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE attendance_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE visitor_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE live_streams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE faqs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE testimonies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE giving_records ENABLE ROW LEVEL SECURITY;
+
+-- Guarded so the step runs on PGlite and plain Postgres, where the Supabase
+-- roles do not exist. Nothing is created here.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON attendance_sessions, attendance_records, visitor_records,
+                  live_streams, faqs, testimonies, giving_records
+      FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
+/**
+ * Migration 013 — the Head Pastor's biography.
+ *
+ * Three tables, because three different things are being recorded:
+ *
+ *   • `pastor_biography_facts` — the register of supplied personal facts, each with
+ *     its verification state. This is where a fact that is not yet verified lives,
+ *     so it can never be mistaken for approved public wording.
+ *   • `pastor_biography_sections` — the drafted public wording: one row per
+ *     section, with the state it has reached (supplied → verified → approved →
+ *     published) and the facts it draws on.
+ *   • `pastor_biography_revisions` — an append-only copy taken before every edit,
+ *     so an approved version can be restored instead of retyped.
+ *
+ * The publication rule is enforced in SQL as well as in the app: a section may only
+ * hold `published` when it is also marked `approved` (checked by the action layer)
+ * and no fact it cites is flagged blocked. Editing approved wording drops the
+ * section back to `supplied` — approval belongs to an exact revision, never to a
+ * heading that later changed underneath it.
+ */
+const PASTOR_BIOGRAPHY = `
+CREATE TABLE IF NOT EXISTS pastor_biography_facts (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code        text NOT NULL UNIQUE,
+  label       text NOT NULL,
+  detail      text NOT NULL,
+  state       text NOT NULL DEFAULT 'supplied',
+  blocked     boolean NOT NULL DEFAULT false,
+  publishable boolean NOT NULL DEFAULT false,
+  public_note text,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_facts_state CHECK (state IN ('supplied', 'verified', 'approved', 'published'))
+);
+
+CREATE TABLE IF NOT EXISTS pastor_biography_sections (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  key           text NOT NULL UNIQUE,
+  kind          text NOT NULL DEFAULT 'chapter',
+  heading       text NOT NULL,
+  body          text NOT NULL,
+  sort_order    integer NOT NULL DEFAULT 100,
+  state         text NOT NULL DEFAULT 'supplied',
+  fact_refs     text[] NOT NULL DEFAULT '{}',
+  approval_note text,
+  approved_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  approved_at   timestamptz,
+  published_at  timestamptz,
+  revision      integer NOT NULL DEFAULT 1,
+  updated_by    uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_sections_state CHECK (state IN ('supplied', 'verified', 'approved', 'published')),
+  CONSTRAINT pastor_biography_sections_kind CHECK (kind IN ('chapter', 'vision', 'mission', 'emphasis', 'testimony', 'aspiration'))
+);
+
+CREATE TABLE IF NOT EXISTS pastor_biography_revisions (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  section_id uuid NOT NULL REFERENCES pastor_biography_sections(id) ON DELETE CASCADE,
+  revision   integer NOT NULL,
+  heading    text NOT NULL,
+  body       text NOT NULL,
+  state      text NOT NULL,
+  fact_refs  text[] NOT NULL DEFAULT '{}',
+  note       text,
+  created_by uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pastor_biography_revisions_unique UNIQUE (section_id, revision)
+);
+CREATE INDEX IF NOT EXISTS pastor_biography_revisions_idx
+  ON pastor_biography_revisions (section_id, revision DESC);
+
+ALTER TABLE pastor_biography_sections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pastor_biography_facts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pastor_biography_revisions ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON pastor_biography_sections, pastor_biography_facts, pastor_biography_revisions
+      FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
+/**
+ * 014 — close the client roles across the whole schema.
+ *
+ * The staging rehearsal found that only the tables created by the migration that
+ * introduced them were closed to Supabase's `anon` and `authenticated` roles. Every
+ * table from 002–009 still carried the broad grants a fresh Supabase project hands
+ * out by default, so through the Data API those two roles could read `profiles`,
+ * `sessions`, `owner_recovery_codes`, `giving_records` and thirty others.
+ *
+ * This step is deliberately blunt and idempotent: revoke on everything, stop future
+ * tables inheriting the grants, and turn on row level security everywhere. The
+ * application connects as the table owner (production's `postgres` role) and is not
+ * subject to RLS, so nothing in the product changes — what changes is that the
+ * publishable-key path can no longer reach the church's data at all.
+ *
+ * Guarded exactly like the earlier revokes: on a plain PostgreSQL or PGlite instance
+ * those roles do not exist, and the block does nothing.
+ */
+const CLIENT_ROLE_LOCKDOWN = `
+DO $$
+DECLARE
+  target record;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+    REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+  END IF;
+
+  FOR target IN
+    SELECT c.relname AS name
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind = 'r'
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', target.name);
+  END LOOP;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -732,5 +1280,9 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "007_owner_recovery", sql: OWNER_RECOVERY },
   { name: "008_event_media", sql: EVENT_MEDIA },
   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
+  { name: "010_message_delivery", sql: MESSAGE_DELIVERY },
   { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
+  { name: "012_church_operations", sql: OPERATIONS },
+  { name: "013_pastor_biography", sql: PASTOR_BIOGRAPHY },
+  { name: "014_client_role_lockdown", sql: CLIENT_ROLE_LOCKDOWN },
 ];

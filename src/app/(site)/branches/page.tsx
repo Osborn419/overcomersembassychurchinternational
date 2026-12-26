@@ -3,9 +3,8 @@ import { PageHero } from "@/components/site/page-hero";
 import { BranchMap } from "@/components/site/branch-map";
 import { AwaitingConfirmation, Badge, ButtonLink, PendingBadge } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
+import { dayName, formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
 
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export const metadata: Metadata = {
   title: "Branches & Locations",
@@ -105,7 +104,7 @@ export default async function BranchesPage() {
                       {branch.services.map((service) => (
                         <li key={service.id} className="text-[12.5px] text-muted">
                           {service.label}
-                          {service.dayOfWeek != null ? ` · ${DAY_NAMES[service.dayOfWeek]}` : ""} —{" "}
+                          {service.dayOfWeek != null ? ` · ${dayName(service.dayOfWeek)}` : ""} —{" "}
                           {formatServiceRange(service.startTime, service.endTime) ??
                             "time not supplied"}
                         </li>

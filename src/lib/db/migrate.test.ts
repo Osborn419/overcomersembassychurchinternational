@@ -293,10 +293,15 @@ test("every real migration re-runs cleanly against an already-present schema", a
     const tables = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public'",
     );
-    // 37 = the original 32, plus owner_recovery_codes (migration 007), plus
-    // media_assets and event_media (migration 008), plus media_upload_sessions
-    // and media_upload_chunks (migration 009, the chunked upload path).
-    assert.equal(tables[0]?.n, 37, "the full schema is present");
+    // 47 = the original 32, plus owner_recovery_codes (007), media_assets and
+    // event_media (008), media_upload_sessions and media_upload_chunks (009),
+    // contact_message_notes, contact_message_events, message_outbox and
+    // contact_message_write_failures (010, the contact-message delivery path),
+    // plus attendance_sessions, attendance_records, visitor_records,
+    // live_streams, faqs and giving_records (012, church operations), plus
+    // pastor_biography_facts, pastor_biography_sections and
+    // pastor_biography_revisions (013, the Head Pastor's biography).
+    assert.equal(tables[0]?.n, 50, "the full schema is present");
 
     const recorded = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM schema_migrations",

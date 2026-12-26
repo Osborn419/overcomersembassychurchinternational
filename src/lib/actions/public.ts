@@ -15,6 +15,11 @@ import { requestContext } from "@/lib/auth/session";
 import { rateLimit } from "@/lib/ratelimit";
 import { recordActivity } from "@/lib/audit";
 import { actionErrorMessage } from "@/lib/auth/guards";
+import { appStore } from "@/lib/messages/app-store";
+import { bestEffort } from "@/lib/messages/resilience";
+import { configuredEmailTransport } from "@/lib/messages/email";
+import { createContactMessage, deliverDue, recordWriteFailure } from "@/lib/messages/store";
+import { MESSAGE_CATEGORIES, isMessageCategory } from "@/lib/messages/types";
 
 export interface FormState {
   ok: boolean;
@@ -96,27 +101,98 @@ export async function submitContactMessage(
     const fullName = String(formData.get("fullName") ?? "").trim();
     const email = String(formData.get("email") ?? "").trim();
     const phone = String(formData.get("phone") ?? "").trim() || null;
-    const subject = String(formData.get("subject") ?? "").trim() || "General enquiry";
+    const rawCategory = String(formData.get("category") ?? "general").trim();
     const message = String(formData.get("message") ?? "").trim();
 
     const fieldErrors: Record<string, string> = {};
     if (fullName.length < 2) fieldErrors.fullName = "Please enter your name.";
     if (!EMAIL_PATTERN.test(email)) fieldErrors.email = "Please enter a valid email address.";
     if (message.length < 10) fieldErrors.message = "Please tell us a little more (at least 10 characters).";
+    if (message.length > 5000) fieldErrors.message = "Please keep your message under 5,000 characters.";
+    if (!isMessageCategory(rawCategory)) fieldErrors.category = "Please choose what your message is about.";
     if (Object.keys(fieldErrors).length > 0) {
       return { ok: false, message: "Please check the highlighted fields.", fieldErrors };
     }
 
-    const rows = await q<{ id: string }>(
-      `INSERT INTO contact_messages (full_name, email, phone, subject, message)
-       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [fullName, email, phone, subject, message],
+    const category = isMessageCategory(rawCategory) ? rawCategory : "general";
+    const subject =
+      MESSAGE_CATEGORIES.find((entry) => entry.key === category)?.label ?? "General enquiry";
+
+    /*
+     * Save first, then queue. `createContactMessage` writes the message and its
+     * notification row in that order, so a mail problem can never cost the
+     * church a message — the failure this phase exists to remove.
+     */
+    const saved = await createContactMessage(appStore, {
+      fullName,
+      email,
+      phone,
+      subject,
+      message,
+      category,
+    });
+
+    /*
+     * Attempt delivery. With no provider configured (decision X15 is open) this
+     * is a deliberate no-op that leaves the queued notification pending; it is
+     * wrapped so nothing about email can turn a saved message into an error.
+     */
+    try {
+      await deliverDue(appStore, { transport: configuredEmailTransport() });
+    } catch {
+      /* The message is saved. Delivery can be retried from the inbox. */
+    }
+
+    /*
+     * Secondary. The message is saved; if the audit log is unavailable the
+     * visitor must still be told the truth — that their message was accepted.
+     * The failure is written down for the office instead of being swallowed.
+     */
+    const activityLogged = await bestEffort(() =>
+      recordActivity(null, {
+        action: "message.received",
+        entityType: "contact_message",
+        entityId: saved.id,
+        // Reference only: the log must never hold the message or the sender's details.
+        summary: `Contact message ${saved.reference} saved`,
+      }),
     );
+    if (!activityLogged) {
+      await recordWriteFailure(appStore, {
+        messageId: saved.id,
+        reference: saved.reference,
+        kind: "activity",
+        error: new Error("activity log insert rejected"),
+      });
+    }
+
+    /*
+     * Consume the count the store returns. The visitor is never told any of
+     * this — their message is saved, which is what the confirmation says — but
+     * the administrator inbox shows the record, and one safe line reaches the
+     * server log. The line carries the reference (a handle the visitor already
+     * holds) and the failing writes by name; never the message, the name, the
+     * email address or the phone number.
+     */
+    const kinds = [...saved.failureKinds, ...(activityLogged ? [] : ["activity" as const])];
+    if (kinds.length > 0) {
+      console.error(
+        `[contact] message ${saved.reference} was saved but ${kinds.join(", ")} could not be recorded; ` +
+          "the visitor was told it was saved.",
+      );
+    }
 
     return {
       ok: true,
-      message: "Message received. The church office will respond as soon as possible.",
-      reference: rows[0]?.id?.slice(0, 8).toUpperCase(),
+      /*
+       * Honest wording: saved, not delivered, and not yet read. The reference is
+       * what the office will ask for.
+       */
+      message:
+        "Your message has been saved and given the reference below. Nobody has read it yet — " +
+        "the church office picks messages up from its inbox and replies to the email address you " +
+        "gave. Please keep the reference in case you need to follow up.",
+      reference: saved.reference,
     };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };

@@ -101,10 +101,804 @@ stated on the enrolment page itself rather than hidden.
 
 ## Backups
 
-* Enable the provider's automated daily backups with point-in-time recovery if available.
-* Take a manual encrypted dump before any schema migration and store it outside the server.
-* Perform a restore drill into a scratch database once a quarter and record the result;
-  an untested backup is not a backup.
+**The church project runs on Supabase Free. That plan has no automated database backups and no
+point-in-time recovery.** There is no daily snapshot to fall back on and no "restore to yesterday"
+button. The procedure below *is* the backup.
+
+It is written for the machine that actually holds the credentials: **Windows 11, Windows PowerShell
+5.1**, PostgreSQL 17 client utilities (17.12 verified on the owner's machine) and **7-Zip 26.06**.
+No GPG and no Docker are required, or used.
+
+Run it before every migration that touches production (010 included), weekly while the contact inbox
+is receiving messages, and before any deliberate irreversible change.
+
+**Never call the result a full-project backup.** It exports schema `public` only; § *What is not
+exported* lists exactly what is missing.
+
+### The three stages, and the rule that governs them
+
+1. **Dump and encrypt in one pass.** `pg_dump` writes its custom-format archive to a pipe; 7-Zip
+   reads that pipe and writes an AES-256 archive with encrypted headers. **No unencrypted dump file
+   is ever created**, not even for a second, and the archive is never written unencrypted.
+2. **Verify the archive before it counts as a backup.** SHA-256 of the ciphertext, a wrong-password
+   test, and a real listing with the real passphrase.
+3. **Restore it into an isolated scratch cluster and compare exact row counts.** A backup that has
+   not been restored is a file, not a backup.
+
+### Prerequisites, once
+
+| Item | Where | Check |
+| --- | --- | --- |
+| `pg_dump.exe`, `pg_restore.exe`, `psql.exe`, `initdb.exe`, `pg_ctl.exe`, `createdb.exe` | `C:\Program Files\PostgreSQL\17\bin` | `& "$PgBin\pg_dump.exe" --version` → `pg_dump (PostgreSQL) 17.12` |
+| 7-Zip | `C:\Program Files\7-Zip\7z.exe` | `& $SevenZip i` shows `7z` with `AES` |
+| PostgreSQL 17 **server** binaries for the drill | the same EDB installer, or the "PostgreSQL Server" component | `initdb.exe` exists next to `pg_dump.exe` |
+| Backup directory | `D:\oeci-backups` (not the system drive) | free space ≥ 3 × the database size |
+| Supabase root CA | `C:\oeci-backup\prod-ca-2021.crt` | starts with `-----BEGIN CERTIFICATE-----`; downloaded from *Project Settings → Database → SSL Configuration* |
+
+The drill needs a throwaway PostgreSQL **server**, and Docker is not available. If the machine
+only has the client tools, install the PostgreSQL 17 server component once (`initdb` and `pg_ctl`
+ship with the server, not with the command-line client package). Nothing is registered as a Windows
+service: the drill starts a cluster by hand, on port 55432, bound to `127.0.0.1`, and deletes it
+afterwards.
+
+### Two modes, and they never mix
+
+| Mode | Where | Touches | Requires |
+| --- | --- | --- | --- |
+| **synthetic** — Stage 0, this section | `scripts/backup-stage0-rehearsal.ps1` | two throwaway clusters on `127.0.0.1`, ports 55432 and 55433 | PostgreSQL 17 server + 7-Zip. Nothing else |
+| **production** — Stages 1 to 3, below | the commands in this document | Supabase | the CA certificate, the project ref, the production password, and a passing `verify-full` preflight |
+
+There is no shared switch and no fall-through between them. The rehearsal script has no
+production parameter, never reads a connection string, and refuses to run if its ports are taken.
+The production commands never point at `127.0.0.1:55432` or `:55433` and never run without the
+preflight in *The connection, and TLS that is never optional*. A test asserts both properties.
+
+### Stage 0 — rehearse the whole chain on synthetic data (mandatory first)
+
+One command. No substitutions, no production values, no editing:
+
+```powershell
+cd C:\path\to\the\repository
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\backup-stage0-rehearsal.ps1
+```
+
+It runs the complete chain, end to end:
+
+1. refuses to start if a PostgreSQL program, 7-Zip or the fixture is missing, or if port 55432 or
+   55433 is already in use;
+2. creates a **source** cluster on `127.0.0.1:55432`, database `rehearsal`, and loads
+   `scripts/sql/backup-rehearsal-fixture.sql` (four synthetic tables shaped like the real ones, RLS
+   on two, `anon` revoked, a 20,000-character message and non-ASCII text);
+3. creates a **separate restore** cluster on `127.0.0.1:55433`, database `drill`, creates the three
+   Supabase role names and drops the template's `public` schema;
+4. runs `pg_dump --schema=public` against the source and forwards its bytes into `7z.exe`
+   (`-t7z -mhe=on`, AES-256 with encrypted headers) through .NET streams — no plaintext dump, ever;
+5. verifies the archive: SHA-256 recomputed, a deliberately wrong passphrase **must** fail (its
+   output is captured and reported as `Wrong passphrase rejected (expected)`, so the run does not
+   look broken when it is behaving correctly), the real passphrase must list `oeci.dump`, and
+   `7z t` must pass;
+6. restores by forwarding `7z x -so` into `pg_restore --exit-on-error` on the 55433 cluster;
+7. compares the **table-name sets** and then the **exact `count(*)` for every table** between the two
+   local databases, and spot-checks that the 20,000-character message is still 20,000 characters
+   with an identical `md5`, the non-ASCII message is byte-identical, RLS is still enabled on
+   `contact_messages` and `prayer_requests`, and `anon` still cannot read `contact_messages`;
+8. cleans up in `finally`, and cleans up carefully: each cluster is stopped with `pg_ctl -m fast -w
+   stop`, its exit code is read immediately, and the cluster is then re-checked with `pg_ctl status`
+   **and** an independent look at its port. Only a cluster proven stopped is deleted. If it cannot
+   be stopped, the directory is kept and the warning names the cluster, port and path — nothing
+   belonging to a possibly running server is ever removed. Both clusters are registered before
+   either is created, so a partial `initdb` or a failed start is cleaned up too. The work directory
+   is removed only when it is empty, and cleanup never replaces the original failure reason.
+   `-KeepWork` / `-KeepArchive` keep them deliberately.
+
+   Each cluster's PostgreSQL log is written inside that cluster's own data directory, so the log
+   disappears with the directory it belongs to. A clean run therefore leaves **no**
+   `C:\oeci-stage0`, and the next run's leftover-directory preflight passes on the same default
+   path. If either cluster cannot be proven stopped and removed, cleanup reports failure, the
+   directories are kept, and the run ends with `STAGE 0 FAILED: cleanup incomplete - kept: <dirs>`
+   and exit code `1`: success is only ever reported when the dump, the restore **and** the cleanup
+   all succeeded.
+
+Every native call — `initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, `7z`, `pg_restore` — is
+followed immediately by an exit-code check; `$ErrorActionPreference = 'Stop'` alone does not catch
+native exit codes in Windows PowerShell 5.1, so the script never relies on it.
+
+The content checks compare **complete values**. PowerShell unrolls an array returned from a
+function, so a query that yields one row arrives as a bare string and `$value[0]` is only its first
+character — that compared `2` with `20000` and failed a perfect restore on the first Windows 11 run.
+Every `psql` result is therefore wrapped in `@(...)`, its row count is checked before anything is
+indexed, and the comparisons are done on whole values: the full `length:md5` of the 20,000-character
+message (with the length field checked to be exactly `20000`), the full md5 of the non-ASCII
+message, and the full `false` privilege result for `anon`. A missing row or a duplicate row fails
+closed with a message naming what was being checked. `scripts/tests/backup-verify.tests.ps1` pins
+all of that under Windows PowerShell 5.1.
+
+Expected output ends with:
+
+```
+   Wrong passphrase rejected (expected), 7-Zip exit code 2.
+  contact_message_notes|2
+  contact_messages|3
+  prayer_requests|3
+  profiles|2
+
+STAGE 0 PASSED: local dump, encryption, restore and exact comparison all succeeded.
+```
+
+Exit code `0` means the chain works on this machine. Any other outcome prints
+`STAGE 0 FAILED: …` and exits `1`; **do not attempt a production backup until this passes.**
+
+What Stage 0 deliberately does not do: it does not contact Supabase, does not use the CA
+certificate, the project ref or any production credential, does not exercise `verify-full` TLS or
+the session pooler, and does not prove 7-Zip behaviour against the real archive size. Those are only
+proven by the first **production** run in Stage 1 followed by its Stage 3 drill.
+
+### The connection, and TLS that is never optional
+
+Every command below talks to Supabase with **`PGSSLMODE=verify-full`**: the server certificate must
+chain to the Supabase root CA *and* match the host name, or libpq refuses to connect. There is no
+fallback to `require`, `prefer` or plaintext anywhere in this document, and no code path downgrades
+the connection.
+
+| Profile | Host | Port | User |
+| --- | --- | --- | --- |
+| `direct` (preferred) | `db.<project-ref>.supabase.co` | **5432** | `postgres` |
+| `session-pooler` (IPv4, when the direct endpoint is unreachable) | `aws-0-<region>.pooler.supabase.com` | **5432** | `postgres.<project-ref>` |
+
+**Never port 6543.** That is the transaction pooler: it cannot hold the snapshot `pg_dump` needs and
+it is not what the application uses. Both profiles above use session mode on 5432.
+
+The root CA is downloaded once, from the dashboard: *Project Settings → Database → SSL
+Configuration → Download certificate*. Save it as
+`C:\oeci-backup\prod-ca-2021.crt`. It is a public certificate, not a secret, but it must be the file
+the dashboard gave you — the preflight checks that it exists and begins with
+`-----BEGIN CERTIFICATE-----`.
+
+### Preflight — run before Stage 1 and before the production read in Stage 3
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$Psql      = Join-Path $PgBin 'psql.exe'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
+
+function Assert-SupabaseTarget {
+  param(
+    [Parameter(Mandatory)][string]$TargetHost,
+    [Parameter(Mandatory)][string]$TargetUser,
+    [Parameter(Mandatory)][int]$TargetPort,
+    [string]$TargetDatabase = 'postgres'
+  )
+
+  if (-not (Test-Path -LiteralPath $CaFile)) {
+    throw "Root CA not found at $CaFile. Download it from Project Settings -> Database -> SSL Configuration."
+  }
+  if ((Get-Content -LiteralPath $CaFile -TotalCount 1) -notmatch 'BEGIN CERTIFICATE') {
+    throw "$CaFile is not a PEM certificate. Do not continue with an unverified connection."
+  }
+  if ($TargetPort -ne 5432) {
+    throw "Port $TargetPort is not a session connection. Use 5432; never 6543."
+  }
+
+  $env:PGSSLMODE       = 'verify-full'
+  $env:PGSSLROOTCERT   = $CaFile
+  $env:PGCONNECT_TIMEOUT = '15'
+
+  $probe = & $Psql -h $TargetHost -p $TargetPort -U $TargetUser -d $TargetDatabase -At -F '|' -c @'
+SELECT current_user,
+       current_database(),
+       coalesce((SELECT ssl::text    FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'),
+       coalesce((SELECT version     FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'none'),
+       (to_regclass('public.schema_migrations') IS NOT NULL)::text
+'@
+  if ($LASTEXITCODE -ne 0) {
+    throw "Preflight connection to ${TargetHost}:${TargetPort} failed (exit $LASTEXITCODE). If this is the direct endpoint, switch Profile to 'session-pooler'. Do not relax TLS."
+  }
+
+  $f = ($probe | Select-Object -First 1) -split '\|'
+  if ($f.Count -lt 5) { throw "Preflight returned an unexpected row: $probe" }
+  if ($f[2] -ne 'true') { throw "The connection is not encrypted (pg_stat_ssl.ssl = $($f[2])). Refusing to continue." }
+  if ($f[0] -ne $TargetUser) { throw "Connected as '$($f[0])', expected '$TargetUser'." }
+  if ($f[1] -ne $TargetDatabase) { throw "Connected to database '$($f[1])', expected '$TargetDatabase'." }
+  if ($f[4] -ne 'true') { throw "The target has no public.schema_migrations. This is not the church database." }
+
+  if ($TargetUser -like 'postgres.*') {
+    if ($TargetUser -ne "postgres.$ProjectRef") {
+      throw "The pooler user '$TargetUser' does not belong to project '$ProjectRef'."
+    }
+  } elseif ($TargetHost -notlike "*$ProjectRef*") {
+    throw "The host '$TargetHost' does not name project '$ProjectRef'."
+  }
+
+  Write-Host "Preflight OK — TLS $($f[3]), user $($f[0]), database $($f[1]), schema present."
+}
+```
+
+Expected output looks like:
+
+```
+Preflight OK — TLS TLSv1.3, user postgres.abcdefghijklmnopqrst, database postgres, schema present.
+```
+
+The project check is two independent facts: the host (or the pooler user) names the project, **and**
+the database actually contains this application's `public.schema_migrations`. A wrong project that
+happens to be reachable fails the second check.
+
+If the direct endpoint cannot be reached, the operator changes the profile **explicitly**:
+
+```powershell
+$Profile    = 'session-pooler'
+$DbHost     = 'aws-0-<region>.pooler.supabase.com'
+$DbPort     = 5432
+$DbUser     = "postgres.$ProjectRef"
+$DbName     = 'postgres'
+Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+```
+
+Nothing in these scripts retries on another port, changes the SSL mode, or continues after a
+preflight failure.
+
+### The one command
+
+`scripts/backup-production.ps1` runs the whole chain — preflight, dump and encrypt in
+one stream, checksum, encryption proof, restore into a disposable cluster, comparison,
+cleanup and a written report. Use it instead of pasting the stages below; the stages
+remain as the explanation of what it does and why.
+
+```powershell
+# normal run, archive on this machine
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Destination 'C:\OECI\backups' -AllowSystemDrive
+
+# prove the tooling on this machine, no credentials and no network
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Drill
+```
+
+- The destination is configurable (`-Destination`, else `OECI_BACKUP_DIR`, else
+  `C:\OECI\backups`). A destination on the system drive needs `-AllowSystemDrive`,
+  and the report records `independent storage: no` until the archive is copied
+  elsewhere. One disk is not a backup.
+- The default connection is the session pooler (`aws-0-eu-west-1.pooler.supabase.com`,
+  user `postgres.<project-ref>`, port 5432). Port 6543 is refused. TLS is
+  `verify-full` against the Supabase CA and is never relaxed.
+- The database password and the archive passphrase are read with hidden prompts,
+  never echoed and never written. 7-Zip still requires the passphrase as an argument;
+  the report states that rather than pretending otherwise.
+- The archive is never deleted or overwritten, and a failed run leaves
+  `*.7z.INCOMPLETE` with no checksum, so it cannot be mistaken for a backup.
+- Reports: `backup-report-<stamp>.json` and `.md` beside the archive, with a blank
+  operator sign-off block.
+
+The command is exercised in CI on every change: `.github/workflows/backup-drill.yml`
+runs `-Drill` end to end against real PostgreSQL and 7-Zip, and
+`scripts/tests/backup-production-guards.tests.ps1` proves on Windows PowerShell 5.1
+that a missing certificate, a destination inside the repository, and a restore with no
+archive all stop in preflight with exit 2 and leave nothing behind.
+
+### Stage 1 — dump and encrypt in a single pass
+
+Run this in **Windows PowerShell 5.1** on the owner's machine, in the same session as the
+preflight block above, so `Assert-SupabaseTarget` is defined. It starts `pg_dump.exe` and `7z.exe`
+as two native processes and forwards the bytes between them through .NET streams
+(`StandardOutput.BaseStream` → `StandardInput.BaseStream`). The PowerShell pipeline is **not** used
+for the data, because PowerShell 5.1 would decode the binary archive as text and corrupt it. Both
+exit codes are readable, which a `cmd` pipeline cannot give you.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip  = 'C:\Program Files\7-Zip\7z.exe'
+$OutDir    = 'D:\oeci-backups'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
+
+$DbHost = "db.$ProjectRef.supabase.co"
+$DbPort = 5432
+$DbUser = 'postgres'
+$DbName = 'postgres'
+
+$Psql = Join-Path $PgBin 'psql.exe'
+
+$dbSecure  = Read-Host 'Production database password' -AsSecureString
+$arcSecure = Read-Host 'Archive passphrase (25+ characters, store it in the password manager)' -AsSecureString
+
+function ConvertFrom-Secure {
+  param([Parameter(Mandatory)][Security.SecureString]$Secure)
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure)
+  try   { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+  finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+$dbPass  = ConvertFrom-Secure $dbSecure
+$arcPass = ConvertFrom-Secure $arcSecure
+$dbSecure.Dispose()
+$arcSecure.Dispose()
+
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The archive passphrase was not read correctly. Nothing was written.'
+}
+if ($arcPass -match '["%]') {
+  throw 'The passphrase must not contain " or % (they break 7-Zip and cmd quoting). Nothing was written.'
+}
+
+$saved = @{ PGPASSWORD = $env:PGPASSWORD; PGSSLMODE = $env:PGSSLMODE; PGSSLROOTCERT = $env:PGSSLROOTCERT }
+$env:PGPASSWORD = $dbPass
+try {
+  Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+} finally {
+  $env:PGPASSWORD   = $saved.PGPASSWORD
+  $env:PGSSLMODE    = $saved.PGSSLMODE
+  $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
+}
+
+$stamp   = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$archive = Join-Path $OutDir "oeci-public-$stamp.7z"
+
+$dumpArgs = @(
+  '-Fc', '-Z0', '--no-owner', '--schema=public',
+  '-h', $DbHost, '-p', $DbPort, '-U', $DbUser, '-d', $DbName
+) -join ' '
+
+$pDump = New-Object System.Diagnostics.Process
+$pDump.StartInfo.FileName               = Join-Path $PgBin 'pg_dump.exe'
+$pDump.StartInfo.Arguments              = $dumpArgs
+$pDump.StartInfo.UseShellExecute        = $false
+$pDump.StartInfo.RedirectStandardOutput = $true
+$pDump.StartInfo.CreateNoWindow         = $true
+$pDump.StartInfo.EnvironmentVariables['PGPASSWORD']     = $dbPass
+$pDump.StartInfo.EnvironmentVariables['PGSSLMODE']      = 'verify-full'
+$pDump.StartInfo.EnvironmentVariables['PGSSLROOTCERT']  = $CaFile
+$pDump.StartInfo.EnvironmentVariables['PGCONNECT_TIMEOUT'] = '15'
+
+$pZip = New-Object System.Diagnostics.Process
+$pZip.StartInfo.FileName              = $SevenZip
+$pZip.StartInfo.Arguments             = "a -t7z -mhe=on -mx=9 -bd -y -p`"$arcPass`" -si`"oeci.dump`" `"$archive`""
+$pZip.StartInfo.UseShellExecute       = $false
+$pZip.StartInfo.RedirectStandardInput = $true
+$pZip.StartInfo.CreateNoWindow        = $true
+
+$streamOk  = $false
+$streamErr = $null
+try {
+  $null = $pDump.Start()
+  $null = $pZip.Start()
+  $pDump.StandardOutput.BaseStream.CopyTo($pZip.StandardInput.BaseStream, 81920)
+  $streamOk = $true
+}
+catch {
+  $streamErr = $_
+}
+finally {
+  # Close 7-Zip's stdin exactly once so it can finalise, then make sure neither
+  # child is left running. A process that does not exit within a minute is killed.
+  if ($pZip -and $pZip.StartInfo.RedirectStandardInput) {
+    try { $pZip.StandardInput.BaseStream.Close() } catch { }
+  }
+  foreach ($proc in @($pDump, $pZip)) {
+    if (-not $proc) { continue }
+    try {
+      if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
+      $null = $proc.WaitForExit(10000)
+    } catch { }   # the process never started, or already exited
+  }
+  Remove-Variable dbPass, arcPass -ErrorAction SilentlyContinue
+  $env:PGPASSWORD    = $saved.PGPASSWORD
+  $env:PGSSLMODE     = $saved.PGSSLMODE
+  $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
+}
+
+$dumpExit = if ($pDump -and $pDump.HasExited) { $pDump.ExitCode } else { -1 }
+$zipExit  = if ($pZip  -and $pZip.HasExited)  { $pZip.ExitCode }  else { -1 }
+
+if (-not $streamOk -or $dumpExit -ne 0 -or $zipExit -ne 0) {
+  $bad = $archive
+  if (Test-Path -LiteralPath $archive) {
+    $bad = "$archive.INCOMPLETE"
+    Move-Item -LiteralPath $archive -Destination $bad -Force
+  }
+  $reason = if ($streamErr) { "stream copy failed: $($streamErr.Exception.Message)" }
+            else { "pg_dump exit $dumpExit, 7-Zip exit $zipExit" }
+  throw "Backup FAILED ($reason). Incomplete output: $bad — delete it. No backup exists for this run."
+}
+
+Get-FileHash -Algorithm SHA256 -Path $archive |
+  ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($archive))" } |
+  Set-Content -Encoding ASCII "$archive.sha256"
+
+Get-Item $archive, "$archive.sha256" | Select-Object Name, Length, LastWriteTime
+```
+
+Expected: both exit codes `0`, an archive of roughly the database size or smaller, and a `.sha256`
+file beside it. `-mhe=on` encrypts the archive headers, so the member name `oeci.dump` is not
+readable in the file; 7-Zip's 7z format encrypts with **AES-256**.
+
+A failure is never left ambiguous: the partial archive is renamed to `*.7z.INCOMPLETE`, the message
+names it, and no `.sha256` file is written — so nothing downstream can mistake it for a backup.
+
+### Stage 2 — verify the archive, with the real passphrase
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
+$archive  = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
+
+$arcSecure = Read-Host 'Archive passphrase' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
+try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$arcSecure.Dispose()
+
+# Guards against the classic bug: interpolating the SecureString object itself
+# into the command, which produces the literal text 'System.Security.SecureString'.
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The passphrase was not converted from the SecureString. Nothing was tested.'
+}
+if ($arcPass -match '["%]') { throw 'The passphrase must not contain " or %.' }
+
+try {
+  # 2a. the file is the one that was written
+  $expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+  $actual   = (Get-FileHash -Algorithm SHA256 $archive).Hash
+  if ($actual -ne $expected) { throw 'SHA-256 mismatch: the file changed. Do not keep it, do not delete older backups.' }
+
+  # 2b. it is really encrypted: a wrong passphrase must fail
+  & $SevenZip t -bd "-pTHIS-IS-NOT-THE-PASSPHRASE" $archive 2>&1 | Out-Null
+  if ($LASTEXITCODE -eq 0) { throw 'The archive opened with a wrong passphrase: it is not encrypted.' }
+
+  # 2c. the real passphrase must verify the archive and list exactly one member
+  $listing = & $SevenZip l -bd "-p$arcPass" $archive
+  if ($LASTEXITCODE -ne 0) { throw "7-Zip could not open the archive with the real passphrase (exit $LASTEXITCODE)." }
+  if (-not ($listing | Select-String 'oeci\.dump')) { throw 'The archive does not contain oeci.dump.' }
+
+  & $SevenZip t -bd "-p$arcPass" $archive
+  if ($LASTEXITCODE -ne 0) { throw "7-Zip integrity test failed (exit $LASTEXITCODE)." }
+}
+finally {
+  Remove-Variable arcPass -ErrorAction SilentlyContinue
+}
+```
+
+Expected: `Everything is Ok`, `Files: 1`, and a listing line naming `oeci.dump`. The wrong-passphrase
+probe failing is the proof that the archive is encrypted, and 2c proves the passphrase that will be
+stored in the password manager is the one that opens it.
+
+### Stage 3 — isolated restore drill, no Docker
+
+The drill restores into its own throwaway cluster on port 55432 and needs `Assert-SupabaseTarget`
+from the preflight block in the same session. It never touches production and it
+does not need Docker or WSL.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PgBin     = 'C:\Program Files\PostgreSQL\17\bin'
+$SevenZip  = 'C:\Program Files\7-Zip\7z.exe'
+$Psql      = Join-Path $PgBin 'psql.exe'
+$Drill     = 'C:\oeci-drill'
+$archive   = 'D:\oeci-backups\oeci-public-20261203T081500Z.7z'
+$CaFile    = 'C:\oeci-backup\prod-ca-2021.crt'
+$ProjectRef = '<project-ref>'
+$DbHost    = "db.$ProjectRef.supabase.co"
+$DbPort    = 5432
+$DbUser    = 'postgres'
+$DbName    = 'postgres'
+
+$arcSecure = Read-Host 'Archive passphrase' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($arcSecure)
+try   { $arcPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$arcSecure.Dispose()
+if ([string]::IsNullOrEmpty($arcPass) -or $arcPass -eq 'System.Security.SecureString') {
+  throw 'The passphrase was not converted from the SecureString.'
+}
+
+if (Get-NetTCPConnection -LocalPort 55432 -ErrorAction SilentlyContinue) {
+  throw 'Port 55432 is already in use. Stop that server first: this drill must use its own cluster.'
+}
+
+function Invoke-PsqlChecked {
+  param([Parameter(Mandatory)][string]$Database, [Parameter(Mandatory)][string]$Query, [string]$OutFile)
+  if ($OutFile) {
+    & $Psql -h 127.0.0.1 -p 55432 -U postgres -d $Database -At -F '|' -c $Query | Set-Content -Encoding ASCII $OutFile
+  } else {
+    & $Psql -h 127.0.0.1 -p 55432 -U postgres -d $Database -At -c $Query
+  }
+  if ($LASTEXITCODE -ne 0) { throw "psql failed on database '$Database' (exit $LASTEXITCODE). Query: $Query" }
+  if ($OutFile) {
+    if (-not (Test-Path -LiteralPath $OutFile)) { throw "psql produced no file: $OutFile" }
+    if ((Get-Item -LiteralPath $OutFile).Length -eq 0) { throw "psql produced an empty file: $OutFile" }
+  }
+}
+
+New-Item -ItemType Directory -Force $Drill | Out-Null
+& "$PgBin\initdb.exe" -D "$Drill\data" -U postgres -A trust -E UTF8 --locale=C
+if ($LASTEXITCODE -ne 0) { throw 'initdb failed.' }
+& "$PgBin\pg_ctl.exe" -D "$Drill\data" -o '"-p 55432 -c listen_addresses=127.0.0.1"' -l "$Drill\pg.log" -w start
+if ($LASTEXITCODE -ne 0) { throw 'the drill cluster did not start.' }
+
+try {
+  & "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 drill
+  if ($LASTEXITCODE -ne 0) { throw 'createdb failed.' }
+
+  # The dump carries GRANT/REVOKE statements for the Supabase roles and its own
+  # CREATE SCHEMA public. Create the roles if missing, and drop the template's
+  # public schema so the restore starts from an empty one.
+  Invoke-PsqlChecked -Database drill -Query @'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END
+$$;
+DROP SCHEMA public CASCADE;
+'@
+
+  # Decrypt straight into pg_restore, again through .NET streams: no shell
+  # pipeline, no plaintext on disk, and both exit codes readable on their own.
+  $pUnzip = New-Object System.Diagnostics.Process
+  $pUnzip.StartInfo.FileName               = $SevenZip
+  $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -p"' + $arcPass + '" "' + $archive + '"'
+  $pUnzip.StartInfo.UseShellExecute        = $false
+  $pUnzip.StartInfo.RedirectStandardOutput = $true
+  $pUnzip.StartInfo.CreateNoWindow         = $true
+
+  $pRestore = New-Object System.Diagnostics.Process
+  $pRestore.StartInfo.FileName              = Join-Path $PgBin 'pg_restore.exe'
+  $pRestore.StartInfo.Arguments             = '-h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error'
+  $pRestore.StartInfo.UseShellExecute       = $false
+  $pRestore.StartInfo.RedirectStandardInput = $true
+  $pRestore.StartInfo.CreateNoWindow        = $true
+
+  $restoreStreamOk = $false
+  try {
+    $null = $pUnzip.Start()
+    $null = $pRestore.Start()
+    $pUnzip.StandardOutput.BaseStream.CopyTo($pRestore.StandardInput.BaseStream, 81920)
+    $restoreStreamOk = $true
+  }
+  finally {
+    if ($pRestore -and $pRestore.StartInfo.RedirectStandardInput) {
+      try { $pRestore.StandardInput.BaseStream.Close() } catch { }
+    }
+    foreach ($proc in @($pUnzip, $pRestore)) {
+      if (-not $proc) { continue }
+      try {
+        if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
+        $null = $proc.WaitForExit(10000)
+      }
+      catch { }
+    }
+    Remove-Variable arcPass -ErrorAction SilentlyContinue
+  }
+
+  $unzipExit   = if ($pUnzip   -and $pUnzip.HasExited)   { $pUnzip.ExitCode }   else { -1 }
+  $restoreExit = if ($pRestore -and $pRestore.HasExited) { $pRestore.ExitCode } else { -1 }
+  if (-not $restoreStreamOk -or $unzipExit -ne 0 -or $restoreExit -ne 0) {
+    throw "pg_restore failed (7-Zip $unzipExit, pg_restore $restoreExit). The archive is not restorable."
+  }
+
+  # Exact row counts for EVERY table in public, on both sides.
+  $gen = @'
+SELECT string_agg(format('SELECT %L::text AS table_name, count(*)::bigint AS rows FROM public.%I',
+                         c.relname, c.relname), ' UNION ALL ' ORDER BY c.relname) || ' ORDER BY 1'
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relkind = 'r'
+'@
+
+  $countSql = Invoke-PsqlChecked -Database drill -Query $gen
+  if ([string]::IsNullOrWhiteSpace($countSql)) { throw 'Could not build the count query from the restored catalog.' }
+
+  Invoke-PsqlChecked -Database drill -Query $countSql -OutFile "$Drill\restored-counts.txt"
+
+  # Production counts, over TLS, with the same preflight as the backup.
+  $prodSecure = Read-Host 'Production database password' -AsSecureString
+  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($prodSecure)
+  $saved = @{ PGPASSWORD = $env:PGPASSWORD; PGSSLMODE = $env:PGSSLMODE; PGSSLROOTCERT = $env:PGSSLROOTCERT }
+  try {
+    $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    Assert-SupabaseTarget -TargetHost $DbHost -TargetUser $DbUser -TargetPort $DbPort -TargetDatabase $DbName
+
+    $prodCountSql = & $Psql -h $DbHost -p $DbPort -U $DbUser -d $DbName -At -c $gen
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prodCountSql)) {
+      throw 'Could not build the count query against production.'
+    }
+    & $Psql -h $DbHost -p $DbPort -U $DbUser -d $DbName -At -F '|' -c $prodCountSql |
+      Set-Content -Encoding ASCII "$Drill\production-counts.txt"
+    if ($LASTEXITCODE -ne 0) { throw 'Reading the production counts failed.' }
+  }
+  finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    $prodSecure.Dispose()
+    $env:PGPASSWORD    = $saved.PGPASSWORD
+    $env:PGSSLMODE     = $saved.PGSSLMODE
+    $env:PGSSLROOTCERT = $saved.PGSSLROOTCERT
+  }
+
+  foreach ($file in @("$Drill\production-counts.txt", "$Drill\restored-counts.txt")) {
+    if (-not (Test-Path -LiteralPath $file)) { throw "Missing count file: $file" }
+    if ((Get-Item -LiteralPath $file).Length -eq 0) { throw "Empty count file: $file" }
+  }
+
+  $prodLines     = @(Get-Content "$Drill\production-counts.txt")
+  $restoredLines = @(Get-Content "$Drill\restored-counts.txt")
+
+  $prodNames     = @($prodLines     | ForEach-Object { ($_ -split '\|')[0] })
+  $restoredNames = @($restoredLines | ForEach-Object { ($_ -split '\|')[0] })
+
+  $missing = Compare-Object -ReferenceObject $prodNames -DifferenceObject $restoredNames
+  if ($missing) {
+    $missing | Format-Table | Out-String | Write-Host
+    throw 'The restored table set does not match production. RESTORE NOT VERIFIED.'
+  }
+
+  $diffs = Compare-Object -ReferenceObject $prodLines -DifferenceObject $restoredLines
+  if ($diffs) {
+    $diffs | Format-Table | Out-String | Write-Host
+    throw 'Row counts differ: the restore is incomplete or truncated. RESTORE NOT VERIFIED.'
+  }
+
+  $restoredLines
+  Write-Host "RESTORE VERIFIED: $($prodNames.Count) tables, identical exact row counts."
+}
+finally {
+  & "$PgBin\pg_ctl.exe" -D "$Drill\data" -m fast -w stop
+}
+```
+
+Every `psql` call above is checked: a non-zero exit throws, and an empty or missing count file
+throws. The two comparisons are separate and both mandatory — first the **set of table names**, then
+the **exact counts**, line for line. `RESTORE VERIFIED` is printed only after both pass; there is no
+code path that reaches it otherwise.
+
+`count(*)` per table, never `pg_stat_user_tables.n_live_tup` — that is an estimate, and an estimate
+cannot prove a restore.
+
+Expected output ends with:
+
+```
+contact_message_notes|2
+contact_messages|3
+contact_message_events|0
+message_outbox|0
+prayer_requests|3
+profiles|2
+...
+RESTORE VERIFIED: 41 tables, identical exact row counts.
+```
+
+Cleanup, after recording the result in the operations log:
+
+```powershell
+Remove-Item -Recurse -Force C:\oeci-drill
+```
+
+The restored copy is deleted, the archive stays, and no decrypted file was ever written to disk.
+
+### Failure handling
+
+| Symptom | Meaning | Action |
+| --- | --- | --- |
+| `pg_dump failed (exit N)` | connection, credentials, or a mid-dump error | delete the partial `.7z`, fix the cause, rerun. Never keep a partial archive |
+| `7-Zip failed (exit N)` | encryption or disk error | delete the partial `.7z`; check free space and the passphrase quoting rule |
+| `7z t` with a wrong passphrase **succeeds** | the archive is not encrypted | stop immediately: the passphrase was not applied, and any copy of the file is exposed. Delete it |
+| `Everything is Ok` never appears | CRC error or truncated archive | the backup is unusable and the source must be re-dumped now |
+| SHA-256 mismatch | the file changed after it was written | do not delete older backups; re-dump and investigate the storage |
+| `pg_restore` exit ≠ 0 | archive not restorable | the backup does not exist for recovery purposes; keep the file for diagnosis, re-dump |
+| `schema "public" already exists` | the drill target was not emptied | re-run the `DROP SCHEMA public CASCADE` step |
+| row counts differ | partial restore or an in-flight write | keep both count files, do not delete anything, investigate before trusting the backup |
+| `Root CA not found` / `not a PEM certificate` | the CA file is missing or wrong | download it again from the dashboard. Never continue with `PGSSLMODE` relaxed |
+| `Preflight connection … failed` | wrong host, credentials, or the direct endpoint is unreachable over IPv4 | switch `$Profile` to `session-pooler` explicitly (5432, user `postgres.<ref>`), rerun the preflight. Do not change the SSL mode |
+| `connection is not encrypted` | `pg_stat_ssl.ssl` is not true | stop. Nothing may run over an unencrypted or unverified link |
+| `does not name project` / `pooler user … does not belong` | wrong project | fix `$ProjectRef`, rerun the preflight |
+| `no public.schema_migrations` | reachable, but not the church database | stop; this is a different project or an empty database |
+| `Backup FAILED … .7z.INCOMPLETE` | dump, stream copy or 7-Zip failed | delete the `.INCOMPLETE` file. No `.sha256` exists, so it cannot be mistaken for a backup |
+| `psql failed on database …` / `empty file` / `Missing count file` | the counting step did not complete | `RESTORE VERIFIED` is never printed; fix the cause and rerun the drill |
+| `table set does not match` | the archive and production disagree about which tables exist | keep both files; the archive is older or incomplete. Re-dump |
+| `initdb`/`pg_ctl` missing | client tools only | install the PostgreSQL 17 server component; this is the only extra dependency in this procedure |
+
+### What is exported
+
+One `pg_dump --format=custom --schema=public` of the production database, encrypted in the same
+pipeline:
+
+| Included | Detail |
+| --- | --- |
+| Tables and rows | all 37 tables today (41 after 010), every row, including `contact_messages`, `profiles`, `sessions`, `prayer_requests` and the `media_assets` metadata |
+| Sequences | current values, so new ids do not collide after a restore |
+| Indexes, constraints, triggers | those defined in `public` |
+| Functions | any function defined in `public` |
+| RLS state and table grants | `ENABLE ROW LEVEL SECURITY` is part of the table DDL; non-default grants are emitted as `GRANT`/`REVOKE` |
+| Ownership | **not** included (`--no-owner`); the restore target assigns it |
+
+### What is not exported
+
+| Excluded | Why it matters |
+| --- | --- |
+| Supabase-managed schemas: `auth`, `storage`, `realtime`, `graphql`, `graphql_public`, `extensions`, `vault`, `supabase_functions`, `supabase_migrations`, `net`, `cron` | the application does not use Supabase Auth — sessions are its own `sessions` table — so `auth` holds nothing the application reads. If that ever changes, this list changes with it |
+| Storage bucket objects | `media_assets` and `media_links` store paths and URLs, not bytes. A restored database will point at files that were never exported. Download the bucket separately if uploaded media must survive |
+| Project configuration | API keys, Auth providers, Edge functions, custom domains, pooler settings, database roles and role memberships — the drill creates `anon`, `authenticated` and `service_role` by hand for this reason |
+| The extensions themselves | `gen_random_uuid()` comes from core/`pgcrypto`; the extension must exist on the restore target before the dump is replayed |
+| Everything outside the database | Vercel project settings and environment variables, DNS, the email provider |
+
+### After a real restore: re-check the locks
+
+A dump with `--no-owner` and default-equivalent ACLs emits no `GRANT`/`REVOKE` for a table whose
+ACL is already "owner only". If the restore target has broad defaults (for example a brand-new
+Supabase project), the restored tables would inherit them. After any real restore, re-run the
+statements from `docs/security/contact-message-rls.md` and confirm that `relacl` names neither
+`anon` nor `authenticated` and that `pg_default_acl` does not either.
+
+### What this procedure cannot promise
+
+* **Recovery point.** Everything written since the last export is gone. Weekly exports mean up to
+  seven days; a migration-only schedule would mean up to three months, which is not acceptable for a
+  live inbox.
+* **Recovery time.** Roughly one to two hours: provision, restore, verify, repoint `DATABASE_URL`,
+  redeploy.
+* **Anything outside `public`.** See the table above.
+* **One encrypted file on one disk is not a backup.** Copy the `.7z` **and** its `.sha256` to the
+  church's OneDrive folder and to a second, independent medium, and confirm both copies before
+  removing anything local.
+
+### Residual risks of this procedure
+
+* **7-Zip takes the passphrase on its command line.** Unlike `pg_dump`, `7z.exe` has no way to read
+  a passphrase from anywhere else, so for the duration of the run it is visible in the process
+  command line to the same Windows account and to administrators on that machine. Mitigations: run
+  it on the owner's own workstation, never in a shared session; use a long random passphrase kept in
+  the password manager; the window is the length of the compression run. Do not "fix" this by
+  writing the passphrase into a script file.
+* **Shell pipelines are not used anywhere.** Dump, encrypt, decrypt and restore are pairs of native
+  processes joined by .NET streams, so PowerShell 5.1 cannot corrupt the binary data and both exit
+  codes are checked individually. There is no `cmd.exe` step left to swallow one.
+* **TLS is pinned to a downloaded root CA.** If Supabase rotates its CA, `verify-full` will start
+  failing loudly — which is the intended behaviour — and the file must be replaced from the
+  dashboard. There is no automatic fallback, no `sslmode=require`, and no plaintext path anywhere in
+  this procedure.
+* **Port 6543 is never used.** It is the transaction pooler, it cannot hold a dump snapshot, and the
+  preflight refuses any port other than 5432.
+* **`PGPASSWORD` lives in the process environment** of `pg_dump` and `psql` for the duration of the
+  run. It is never on a command line and never written to disk; the scripts restore the previous
+  environment values in `finally` and remove the plaintext variables.
+* **Version drift.** Dump with the PostgreSQL 17 client; a newer client against an older server is
+  fine, the reverse is not.
+* **The drill cluster uses `-A trust`** on `127.0.0.1` port 55432. It is temporary, is deleted
+  afterwards, and must never be exposed on a network interface.
+
+### Verified while writing this procedure
+
+The SQL and the shape of the drill were executed against a real PostgreSQL 16 cluster (the binaries
+available in the authoring environment; the owner's client is 17.12) with a stand-in stream cipher
+in place of 7-Zip:
+
+* dump → encrypt in one pipe, no plaintext file created;
+* decrypt → `pg_restore` from stdin, exit `0`;
+* exact `count(*)` identical for every `public` table on both sides (`3`/`2`/`3`/`2`);
+* a 20,000-character message and non-ASCII text (`ünïcode ✓ 🙂`) restored byte-for-byte;
+* `ENABLE ROW LEVEL SECURITY` survived the round trip;
+* wrong passphrase → `pg_restore` exit `1`, *input file does not appear to be a valid archive*;
+* truncated archive → exit `1`; tampered ciphertext → SHA-256 mismatch;
+* restoring into a non-empty schema → exit `1`, *schema "public" already exists*.
+
+* the Stage 3 `DO` block exactly as printed in this document — including `rolname = 'anon'` — was
+  executed against a real server and created the three roles, then `DROP SCHEMA public CASCADE`
+  succeeded (a unit test now extracts that block from this file and runs it, so the quoting cannot
+  regress silently);
+* the preflight probe's SQL (identity, `pg_stat_ssl`, `to_regclass('public.schema_migrations')`) was
+  executed and returns one row of five fields;
+* the per-table count generator (`string_agg(format('…%I…'))`) produced and ran the exact-count
+  query on both databases;
+* the **whole Stage 0 sequence**, in the order the script runs it, against two separate clusters:
+  source on `127.0.0.1:55432`, restore on `127.0.0.1:55433`. Counts were identical, the
+  20,000-character row and the non-ASCII row matched by `md5`, RLS survived, `anon` was still denied
+  `SELECT` on `contact_messages`, and a wrong passphrase still failed.
+
+Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself, and any
+connection to Supabase (so `verify-full`, `PGSSLROOTCERT` and the pooler profile are unproven here).
+The Stage 0 script has been parsed (not run) by the repository's Windows PowerShell 5.1 CI job.
+**The owner must run Stage 0 on the target machine, and the result must be `STAGE 0 PASSED`, before
+the first production backup.** Until then, Windows 11, the owner's own 7-Zip build and the real
+Supabase connection remain unverified.
 
 ## Migrations — explicit, never automatic
 
@@ -145,10 +939,94 @@ problem this rule exists to prevent.
 
 1. Add a new named step to `MIGRATIONS`; **never edit an applied step**. The
    runner records applied steps by name, so a reused name is silently skipped.
-2. The series currently runs `002`…`006`. `007` is the next free number.
+2. The series currently runs `002`…`012`. `013` is the next free number.
+   `010_message_delivery` is the Phase 1b contact-message step (see below),
+   `011_programme_confirmation` is the programme approval queue
+   (`docs/runbooks/migration-011-programme-confirmation.md`) and
+   `012_church_operations` adds the attendance registers, the visitor register,
+   the Live section, the FAQ, the widened testimonies table and the giving ledger.
+   `011` **is** applied to production (it is in `schema_migrations`; never re-run
+   it). `010` and `012` are written and **neither is applied to production** —
+   both need the four gates below.
+
+   `012_church_operations` is safe to re-run in a test database: every statement is
+   `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS` or a guarded
+   `DO $$ … $$`. It widens the *existing* `testimonies` table from migration 003
+   rather than creating a second one, and it maps legacy rows by what they already
+   say — a published row whose author consented stays published, anything else is
+   held back as private. It does not invent consent for any existing row.
 3. Prefer additive SQL (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
 4. Take an encrypted backup before applying a migration in production.
 5. Verify on a disposable database first, then against a restore of production.
+
+### Phase 1b — contact message delivery (migration 010)
+
+`010_message_delivery` is additive and idempotent. It:
+
+* adds `reference`, `category`, `assigned_to`, `first_read_at`, `responded_at`,
+  `archived_at` and `updated_at` to `contact_messages`;
+* backfills a reference and `category = 'general'` for rows that predate it — **no other column is
+  touched**, so the genuine message stored before Phase 1b keeps its sender, wording, status and
+  creation time;
+* creates `contact_message_notes`, `contact_message_events`, `message_outbox` and
+  `contact_message_write_failures` with indexes;
+* backfills 20-character references; an older 8- or 12-character reference is left as it is,
+  because a visitor may already be quoting it. The backfill carries **74 random bits**, not 80: it
+  takes the first 80 bits of a UUIDv4, of which 4 version bits and 2 variant bits are fixed. New
+  references, written by the application from `crypto.getRandomValues()`, do carry the full 80.
+  The unique index and the three-attempt retry are the operative guarantee either way.
+
+**010 is still NO-GO.** Order is necessary but not sufficient: the schema step may only run once
+the four gates in `docs/runbooks/migration-010-stage6a.md` have evidence — a full encrypted
+backup, a restore rehearsal against that backup, explicit owner authorisation, and a successful
+read-only migration verification. Until then the code must not be promoted to a deployment that
+receives traffic, because a preview wired to the production database fails closed on every
+database route and the contact form refuses every message instead of saving it.
+
+**Release order matters.** `ensureMigrated()` verifies in production that every migration is
+recorded, so the schema step must run **before** the new deployment receives traffic:
+
+```bash
+# 1. backup (see "Backups")
+# 2. schema step, against the production DATABASE_URL
+npm run db:migrate
+# 3. deploy the Phase 1b code
+```
+
+If the code is deployed first, the admin and contact pages fail fast with
+"The database schema is missing or out of date" — loud and harmless, never a silent partial
+schema.
+
+**After the migration, before the deployment is announced:**
+
+1. Open `/admin/messages` as an administrator with `messages.manage`.
+2. Confirm the pre-existing message from 16 December 2026 is listed, unread, with its wording
+   intact, and open it so the church office has it in view.
+3. Confirm the banner reads "Email sending is not configured yet" and that the queued
+   notification shows **Pending**, never Sent.
+4. Submit one labelled test message from the public contact form; confirm it appears in the inbox,
+   that its reference matches what the visitor was shown, and that its notification is pending.
+5. Archive the labelled test message (archiving is a state, not a deletion). Do not touch the
+   genuine message.
+
+**If the inbox shows "Some messages were saved without a complete record".** A secondary write (the
+handling history, the outbox row or the activity log) failed at submission time. The message itself
+is saved and readable. Open each reference listed, do what the missing record would have prompted,
+then press **Mark as reviewed**. Reviewing keeps the row and records who looked, so the gap stays
+auditable.
+
+*Limit worth knowing:* if the database was unreachable for the secondary write, it may also have
+been unreachable for the record of that failure. In that case the failure is **not** in the inbox —
+it exists only as one server log line naming the reference and the failing write, with no message
+content or personal data. If the log is the only place it appears and the log has rolled over, the
+gap is unrecoverable; the message is not. Persisting it outside the database would need a decision
+about where that store lives.
+
+**The queue only sends when a provider exists.** `configuredEmailTransport()` returns `null` until
+decision X15 is approved and a provider is wired in; with no transport, `deliverDue()` claims
+nothing and leaves every row pending. A future scheduled job can call `deliverDue()` — until then
+the queue is processed on submission and by the inbox's "Process queue now" button, both of which
+are no-ops without a provider.
 
 ## Health checks before every release
 
