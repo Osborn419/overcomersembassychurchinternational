@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 3 of 4 — PostgreSQL 17 TLS workflow written (run pending) |
+| Milestone | 4 green — PostgreSQL 17 TLS rehearsal passed on a real server |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -328,7 +328,25 @@ The source `public` schema carries a `PUBLIC=USAGE` ACL entry that the restored 
 does not. This is a real fidelity question about schema ACLs rather than a test artefact,
 and it is the next thing to investigate — the comparison was deliberately left strict.
 
-### Milestone 4.1 — the public-schema ACL, and where it stands
+### Milestone 4.1/4.2 — passed
+
+**Run: https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663 — every step succeeded.**
+
+The last defect was that `authenticateAndRestore` still passed the *ciphertext* path to
+`pg_restore -l`; the `listArchiveToc` helper written for that purpose was never reached.
+The listing now runs against the decrypted stream on stdin and only the archive's
+`SCHEMA - public` definition entry is filtered from the TOC, so the destination keeps its
+standard public schema while owner, comment and ACL entries still apply.
+
+That run exercised, on the runner: PostgreSQL 17 server and 17 client tools verified before
+the rehearsal, TLS proven through `pg_stat_ssl`, generated per-run certificate, harness and
+engine tests, typecheck, the nine-migration baseline with ledger verification, both
+fixtures and their shape assertions, the real `db:release-check` with nine recorded and four
+pending, an authenticated encrypted dump, decrypted-stream TOC listing, restore, and a
+catalog comparison with **zero differences** — followed by cleanup of the databases, the
+roles it created, the temporary directory and the container.
+
+### Milestone 4.1 — the public-schema ACL, and where it stood
 
 Diagnosis: the reset dropped `public` and recreated it empty, so the destination lost the
 standard ACL initdb gives the schema (`pg_database_owner` owner, `USAGE` to `PUBLIC`). The
