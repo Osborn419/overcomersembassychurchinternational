@@ -433,6 +433,36 @@ requirement is only marked done when the code, a route and a test exist.
 8. **The Head Pastor's written approval** — publication of the biography, and branch details, sermon
    recordings and the statement of faith, all of which remain unsupplied.
 
+## 12b. The Data API exposure: containment and the admin check
+
+The production audit found all 37 public relations readable and writable by the
+Supabase `anon` and `authenticated` roles, with row level security off. Migration
+`014_client_role_lockdown` is the fix; it is prepared and unapplied.
+
+**Does the site need the Data API?** No, and that is now a test rather than a claim
+(`src/lib/security/data-api-free.test.ts`): no `@supabase/*` package, no `/rest/v1/`
+call, no `NEXT_PUBLIC_SUPABASE_*` or key variable anywhere in the source or tracked
+env file, no JWT-shaped string in `src/`, `public/`, `config/` or the built client
+bundles, and CSP `connect-src 'self'`. The only Supabase host in the policy is
+`media-src` — Storage, not PostgREST.
+
+Delivered this branch:
+
+- `docs/security/incident-containment.md` — the recommendation (rotate the JWT secret
+  and keys, disable the Data API or expose an empty schema, then apply 014), with
+  exact impact, risks and recovery for each option, the evidence to collect and what
+  it can and cannot prove, a containment checklist, and the things not to do.
+- `npm run security:exposure` — a read-only evidence snapshot: identity, ledger,
+  per-table RLS and client-role privileges, policies, role attributes, default
+  privileges and per-table row counts (never content), with a SHA-256 of its own body.
+  A role that does not exist yields null and a note, never a false all-clear.
+- `/admin/security` ("Data exposure", `settings.manage`) — the same measurement
+  against the live database, so the answer is checkable after the release instead of
+  assumed: it reads "not contained" today and "contained" once 014 lands, and a
+  database whose roles cannot be measured says so.
+
+Nothing was disabled, revoked or changed in production.
+
 ## 12a. Offline attendance and the release gate (this branch)
 
 **Offline self check-in — built.** `src/lib/attendance/offline-queue.ts` queues a

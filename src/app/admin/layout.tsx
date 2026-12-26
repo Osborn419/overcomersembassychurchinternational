@@ -100,6 +100,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       ? [{ href: "/admin/activity", label: "Activity log", icon: "activity" as const }]
       : []),
     ...(can(actor, "settings.manage")
+      ? [{ href: "/admin/security", label: "Data exposure", icon: "shield" as const }]
+      : []),
+    ...(can(actor, "settings.manage")
       ? [{ href: "/admin/settings", label: "Settings", icon: "settings" as const }]
       : []),
   ];
