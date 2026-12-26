@@ -177,6 +177,25 @@ Still outstanding for 2C: role creation and reconciliation, schema/default privi
 the `schema_migrations` ledger with per-migration atomicity, and the pre-010/pre-012
 fixtures with their column assertions.
 
+### 2C A+B — roles and Supabase-style privileges
+
+`planRoles()` reads `pg_authid` for the three roles and decides per role: absent → create;
+present with **exactly** the required attributes → reuse, untouched; present with any
+difference → fail closed naming the offending attribute (`rolsuper`, `rolcanlogin`,
+`rolinherit`, `rolcreatedb`, `rolcreaterole`, `rolreplication`, `rolbypassrls`, password).
+`createRoleSql()` emits `NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+NOREPLICATION` with `BYPASSRLS` only for `service_role` and never a password.
+`ownedRoles()` returns **only** the roles this run created, so cleanup can never drop a
+pre-existing role.
+
+`privilegeStatements(owner)` grants `USAGE, CREATE` on `public` plus table and sequence
+privileges to `anon`, `authenticated` and `service_role`, and sets matching
+`ALTER DEFAULT PRIVILEGES FOR ROLE <owner>` for tables and sequences, so objects created by
+the migrations inherit them. No `REVOKE` appears: the broad pre-014 exposure is preserved
+and migration 014 is not applied.
+
+**Tests:** 12 harness tests pass (7 previous + 5 new). Not a PostgreSQL 17 run.
+
 ## Remaining work
 
 2B (done). `scripts/backup/postgres17-rehearsal.ts` — disposable `oeci_src_<run-id>` /

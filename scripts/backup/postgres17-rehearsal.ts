@@ -198,6 +198,90 @@ export function releaseCheckEnvironment(connection: RehearsalConnection, databas
   };
 }
 
+/** The exact attributes each Supabase-style role must carry in the rehearsal cluster. */
+export const ROLE_ATTRIBUTES: Record<string, { bypassrls: boolean }> = {
+  anon: { bypassrls: false },
+  authenticated: { bypassrls: false },
+  service_role: { bypassrls: true },
+};
+
+export type RoleRow = {
+  rolname: string; rolsuper: boolean; rolcanlogin: boolean; rolinherit: boolean;
+  rolcreatedb: boolean; rolcreaterole: boolean; rolreplication: boolean;
+  rolbypassrls: boolean; has_password: boolean;
+};
+
+export const ROLE_QUERY =
+  "SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, " +
+  "rolreplication, rolbypassrls, rolpassword IS NOT NULL FROM pg_authid WHERE rolname IN ('anon','authenticated','service_role')";
+
+/** A mismatch is named attribute by attribute, so a failure explains itself. */
+export function roleMismatches(row: RoleRow): string[] {
+  const expected = ROLE_ATTRIBUTES[row.rolname];
+  if (!expected) return [`${row.rolname} is not a rehearsal role`];
+  const problems: string[] = [];
+  const want = (flag: boolean, value: boolean, label: string) => {
+    if (value !== flag) problems.push(`${row.rolname}.${label} is ${value}, expected ${flag}`);
+  };
+  want(false, row.rolsuper, "rolsuper");
+  want(false, row.rolcanlogin, "rolcanlogin");
+  want(false, row.rolinherit, "rolinherit");
+  want(false, row.rolcreatedb, "rolcreatedb");
+  want(false, row.rolcreaterole, "rolcreaterole");
+  want(false, row.rolreplication, "rolreplication");
+  want(expected.bypassrls, row.rolbypassrls, "rolbypassrls");
+  if (row.has_password) problems.push(`${row.rolname} has a password, expected none`);
+  return problems;
+}
+
+export type RolePlan = { create: string[]; reuse: string[] };
+
+/**
+ * Decides what to do with the three roles. A pre-existing role with exactly the right
+ * attributes is reused and never altered; anything else is refused, because silently
+ * rewriting a cluster role is not something a rehearsal should do.
+ */
+export function planRoles(existing: RoleRow[]): RolePlan {
+  const create: string[] = [];
+  const reuse: string[] = [];
+  for (const name of REQUIRED_ROLES) {
+    const row = existing.find((r) => r.rolname === name);
+    if (!row) { create.push(name); continue; }
+    const problems = roleMismatches(row);
+    if (problems.length) refuse(`the existing role ${name} does not match: ${problems.join("; ")}`);
+    reuse.push(name);
+  }
+  return { create, reuse };
+}
+
+export function createRoleSql(name: string): string {
+  const expected = ROLE_ATTRIBUTES[name];
+  if (!expected) refuse(`${name} is not a rehearsal role`);
+  return `CREATE ROLE ${quoteIdentifier(name)} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION ${expected.bypassrls ? "BYPASSRLS" : "NOBYPASSRLS"}`;
+}
+
+/** Ownership of a run's roles: only these may ever be dropped by cleanup. */
+export function ownedRoles(plan: RolePlan): string[] {
+  return [...plan.create];
+}
+
+/**
+ * Supabase-style exposure for the nine-migration baseline: the client roles hold table
+ * and sequence privileges in `public`, and the defaults apply to everything the migration
+ * owner creates. Migration 014 is what narrows this; without it the exposure stays broad.
+ */
+export function privilegeStatements(owner: string): string[] {
+  const role = quoteIdentifier(owner);
+  const statements = [`GRANT USAGE, CREATE ON SCHEMA public TO anon, authenticated, service_role`];
+  for (const grantee of ["anon", "authenticated", "service_role"]) {
+    statements.push(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${grantee}`);
+    statements.push(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${grantee}`);
+    statements.push(`ALTER DEFAULT PRIVILEGES FOR ROLE ${role} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${grantee}`);
+    statements.push(`ALTER DEFAULT PRIVILEGES FOR ROLE ${role} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${grantee}`);
+  }
+  return statements;
+}
+
 export function tempWorkDir(id: string): string {
   const dir = join(tmpdir(), `oeci-rehearsal-${id}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -279,9 +363,31 @@ export async function main(): Promise<RehearsalReport> {
       created.push(name);
     }
 
+    const roles = await stage("roles", async () => {
+      const listed = await run("psql", ["-X", "-q", "-A", "-t", "-F", "|", "-c", ROLE_QUERY], env);
+      if (listed.code !== 0) throw new Error(`listing cluster roles failed: ${listed.stderr.trim().slice(0, 200)}`);
+      const rows: RoleRow[] = listed.stdout.split("\n").map((l) => l.trim()).filter(Boolean).map((line) => {
+        const [rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, hasPassword] = line.split("|");
+        const yes = (v: string) => v === "t";
+        return { rolname, rolsuper: yes(rolsuper), rolcanlogin: yes(rolcanlogin), rolinherit: yes(rolinherit),
+          rolcreatedb: yes(rolcreatedb), rolcreaterole: yes(rolcreaterole), rolreplication: yes(rolreplication),
+          rolbypassrls: yes(rolbypassrls), has_password: yes(hasPassword) };
+      });
+      const plan = planRoles(rows);
+      for (const name of plan.create) {
+        const made = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", createRoleSql(name)], env);
+        if (made.code !== 0) throw new Error(`creating role ${name} failed: ${made.stderr.trim().slice(0, 200)}`);
+      }
+      return plan;
+    });
+
     const baseline = selectBaseline();
     const sourceEnv = rehearsalEnvironment(connection, caPath, names.source);
     await stage("baseline", async () => {
+      for (const statement of privilegeStatements(connection.user)) {
+        const granted = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
+        if (granted.code !== 0) throw new Error(`privilege setup failed: ${granted.stderr.trim().slice(0, 200)}`);
+      }
       for (const migration of baseline) {
         const applied = await run("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-1", "-c", migration.sql], sourceEnv);
         if (applied.code !== 0) throw new Error(`${migration.name} failed: ${applied.stderr.trim().slice(0, 300)}`);
