@@ -44,9 +44,14 @@ export async function sha256OfFile(path: string): Promise<string> {
 export async function collectCatalog(command: "psql", url: string, env: Env, label: string): Promise<Catalog> {
   const result = await runCommand(command, [url, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", CATALOG_SQL], env);
   if (result.code !== 0) throw new Error(`reading the ${label} catalog failed: ${result.stderr.trim().slice(0, 400)}`);
-  const line = result.stdout.trim().split("\n").filter(Boolean).pop() ?? "";
+  /* psql may wrap a long JSON value or print notices, so take the object itself rather
+     than assuming the payload is exactly one clean line. */
+  const text = result.stdout;
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end <= start) throw new Error(`the ${label} catalog was not valid JSON`);
   try {
-    return JSON.parse(line) as Catalog;
+    return JSON.parse(text.slice(start, end + 1)) as Catalog;
   } catch {
     throw new Error(`the ${label} catalog was not valid JSON`);
   }
