@@ -208,13 +208,11 @@ END $$;`;
   const validated = assertRoleAttributes(roleRows);
   if (!validated.ok) throw new Error(`the restore roles do not match production attributes: ${validated.problems.join("; ")}`);
 
-  /* The archive restates the public schema's default privileges for the *restoring* user.
-     Keeping the destination's own schema and skipping only its definition entry leaves the
-     standard ACL intact while every explicit grant, revoke, owner and comment still applies. */
-  const listing = await runCommand(options.pgRestore ?? "pg_restore", ["-l", options.archivePath], options.localEnv);
+  /* The destination keeps its own public schema, so only the archive's schema *definition*
+     entry is skipped; its owner, comment and ACL entries stay in the list and are applied.
+     The TOC is read from the decrypted stream — the file on disk is ciphertext. */
   const tocPath = `${options.archivePath}.toc`;
-  if (listing.code !== 0) throw new Error(`listing the archive TOC failed: ${listing.stderr.trim().slice(0, 300)}`);
-  writeFileSync(tocPath, filterToc(listing.stdout), { mode: 0o600 });
+  writeFileSync(tocPath, filterToc(await listArchiveToc(options)), { mode: 0o600 });
 
   const restore = spawn(options.pgRestore ?? "pg_restore", [
     "-L", tocPath, "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--exit-on-error",
@@ -237,13 +235,17 @@ END $$;`;
   } catch (error) {
     restore.kill("SIGTERM");
     await restoreExit.catch(() => 1);
+    if (existsSync(tocPath)) unlinkSync(tocPath);
     throw new Error(`the decryption stream failed during restore: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const code = await restoreExit;
-  if (existsSync(tocPath)) unlinkSync(tocPath);
-  if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
+  if (code !== 0) {
+    if (existsSync(tocPath)) unlinkSync(tocPath);
+    throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
+  }
 
+  if (existsSync(tocPath)) unlinkSync(tocPath);
   return { seconds: (Date.now() - started) / 1000, rolesValidated: true, ciphertextBytes: authenticated.ciphertextBytes };
 }
 
