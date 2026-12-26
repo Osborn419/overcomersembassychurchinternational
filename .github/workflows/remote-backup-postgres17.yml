@@ -113,6 +113,9 @@ jobs:
       - name: Rehearsal harness tests
         run: node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test scripts/backup/postgres17-rehearsal.test.ts
 
+      - name: ACL variant tests
+        run: node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test scripts/backup/postgres17-acl-variants.test.ts
+
       - name: Backup engine tests
         run: node --experimental-strip-types --no-warnings --import ./scripts/register.mjs --test src/lib/backup/*.test.ts
 

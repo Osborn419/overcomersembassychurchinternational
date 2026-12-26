@@ -54,6 +54,15 @@ export function variantRoleName(id: string): string {
   return name;
 }
 
+/**
+ * A role is owned only when *this run's* CREATE ROLE succeeded. If the role appeared between
+ * the existence check and the create, the create fails and the run still owns nothing.
+ */
+export function roleOwnedAfterCreate(statement: string, exitCode: number, alreadyOwned: boolean): boolean {
+  if (!/^\s*CREATE\s+ROLE\s/i.test(statement)) return alreadyOwned;
+  return exitCode === 0 ? true : alreadyOwned;
+}
+
 export type CleanupPlan = { databases: string[]; role: string | null };
 export type CleanupReport = { droppedDatabases: string[]; droppedRole: string | null; errors: Error[] };
 
@@ -131,10 +140,8 @@ async function psql(database: string, env: Record<string, string>, sql: string):
 export async function runVariant(variant: Variant): Promise<{ name: string; source: SchemaState; restored: SchemaState }> {
   const connection = assertRehearsalConnection(process.env.OECI_REHEARSAL_ADMIN_URL, process.env.OECI_REHEARSAL_CA_PEM);
   const id = runId(`${variant.name}${randomUUID()}`);
-  const work = mkdtempSync(join(tmpdir(), `oeci-acl-${id}-`));
-  const caPath = join(work, "ca.pem");
-  writeFileSync(caPath, connection.caPem, { mode: 0o600 });
-  const admin = rehearsalEnvironment(connection, caPath, "postgres");
+  let work: string | null = null;
+  const admin = () => rehearsalEnvironment(connection, join(String(work), "ca.pem"), "postgres");
   const source = `oeci_acl_src_${id}`;
   const target = `oeci_acl_dst_${id}`;
   const names = [source, target];
@@ -144,8 +151,13 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
 
   let primary: unknown;
   try {
+    /* Setup that creates files happens inside the lifecycle, so a failure still cleans up. */
+    work = mkdtempSync(join(tmpdir(), `oeci-acl-${id}-`));
+    const caPath = join(work, "ca.pem");
+    writeFileSync(caPath, connection.caPem, { mode: 0o600 });
+
     for (const name of names) {
-      const created = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE "${name}"`], admin);
+      const created = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE "${name}"`], admin());
       if (created.code !== 0) throw new Error(`creating ${name} failed: ${created.stderr.trim().slice(0, 200)}`);
       const roles = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${name}`, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], rehearsalEnvironment(connection, caPath, name));
       if (roles.code !== 0) throw new Error(`preparing roles in ${name} failed: ${roles.stderr.trim().slice(0, 200)}`);
@@ -167,9 +179,10 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
       "CREATE TABLE public.variant_probe (id int PRIMARY KEY)",
       ...variant.setup.map((statement) => statement.replace(/\{\{role\}\}/g, roleName)),
     ];
-    ownedRole = variant.setup.some((s) => s.includes("{{role}}"));
     for (const statement of statements) {
       const applied = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${source}`, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", statement], sourceEnv);
+      /* Ownership only after this run's own CREATE ROLE actually succeeded. */
+      ownedRole = roleOwnedAfterCreate(statement, applied.code, ownedRole);
       if (applied.code !== 0) throw new Error(`source setup (${statement}) failed: ${applied.stderr.trim().slice(0, 200)}`);
     }
 
@@ -197,9 +210,9 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
   } finally {
     const cleanup = await cleanupVariantResources(
       { databases: names, role: ownedRole ? roleName : null },
-      (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c", sql], admin),
+      (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c", sql], admin()),
     );
-    rmSync(work, { recursive: true, force: true });
+    if (work) rmSync(work, { recursive: true, force: true });
     if (cleanup.errors.length) {
       /* The original failure must survive the cleanup failure. */
       const all = [primary, ...cleanup.errors].filter(Boolean) as Error[];

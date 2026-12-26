@@ -1,7 +1,7 @@
 /** Guards for the ACL variant harness. The real behaviour is exercised in the workflow. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { VARIANTS, assertSameSchemaOid, cleanupVariantResources, parseSchemaState, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL, variantRoleName } from "./postgres17-acl-variants";
+import { VARIANTS, assertSameSchemaOid, cleanupVariantResources, parseSchemaState, roleOwnedAfterCreate, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL, variantRoleName } from "./postgres17-acl-variants";
 
 test("the variant set covers the required public-schema properties", () => {
   const names = VARIANTS.map((v) => v.name);
@@ -90,4 +90,23 @@ test("a failed role drop is reported, not ignored", async () => {
 test("a role outside this run's naming scheme is refused", async () => {
   const report = await cleanupVariantResources({ databases: ["oeci_acl_src_a"], role: "postgres" }, async () => ({ code: 0, stdout: "", stderr: "" }));
   assert.ok(report.errors.some((e) => /does not own/.test(e.message)));
+});
+
+test("a role created by a failed CREATE is never owned, so a race cannot delete it", async () => {
+  /* The role appeared between the existence check and the create: CREATE ROLE exits 1. */
+  const owned = roleOwnedAfterCreate('CREATE ROLE "oeci_variant_race" NOLOGIN', 1, false);
+  assert.equal(owned, false);
+
+  const executed: string[] = [];
+  const report = await cleanupVariantResources({ databases: ["oeci_acl_src_race"], role: owned ? "oeci_variant_race" : null }, async (sql) => {
+    executed.push(sql);
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(report.errors, []);
+  assert.equal(report.droppedRole, null);
+  assert.equal(executed.some((sql) => /DROP ROLE/.test(sql)), false, "the raced role is left untouched");
+
+  /* And a successful create does confer ownership. */
+  assert.equal(roleOwnedAfterCreate('CREATE ROLE "oeci_variant_race" NOLOGIN', 0, false), true);
+  assert.equal(roleOwnedAfterCreate("GRANT USAGE ON SCHEMA public TO anon", 0, false), false, "other statements confer nothing");
 });
