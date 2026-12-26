@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 2B of 4 — production CLI wired to `runRoundTrip`, engine tests executed |
+| Milestone | 2B.1 of 4 — engine tests correct, stream pipeline, ciphertext accounting |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -94,6 +94,28 @@ throws instead of reporting success.
 
 **Tests:** 64 backup tests pass (58 + 6 engine), `tsc --noEmit` clean. **These are not a
 PostgreSQL 17 round trip and are not presented as one.**
+
+## Milestone 2B.1 — three corrections
+
+1. **Loopback guard actually reached.** The old test used a corrupt archive, so
+   authentication failed first and the guard was never exercised. It now builds a valid
+   archive and passes a non-loopback restore URL; the rejection is
+   "only a loopback restore database is allowed", which can only come from the guard.
+2. **`pg_restore` failure proven.** The old test left a fake executable named `fake-tool`
+   while the engine runs `psql`. The new test puts `psql` and `pg_restore` in a temporary
+   bin directory: the fake `psql` returns the three Supabase roles with correct
+   attributes, and the fake `pg_restore` writes a marker file and exits 3. The assertion
+   checks the marker exists — proof it executed — and that the error is the exit-3 error.
+3. **Stream errors and byte accounting.** The restore now uses `pipeline(stream,
+   restore.stdin)`, which propagates source and sink errors including EPIPE, kills the
+   child and awaits its exit. `authenticateAndRestore` returns
+   `ciphertextBytes` from the verified archive framing, `runRoundTrip` carries it, and the
+   production CLI passes that to `publish()` instead of the total archive size. A test
+   asserts the archive is exactly 72 bytes larger than its ciphertext (magic 8 + salt 16 +
+   iv 16 + tag 32).
+
+**Tests:** 65 backup tests pass (7 engine), `tsc --noEmit` clean. Not a PostgreSQL 17
+round trip.
 
 ## Remaining work
 

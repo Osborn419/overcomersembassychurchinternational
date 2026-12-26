@@ -20,6 +20,17 @@ function fakeExecutable(body: string): string {
 
 const PASSPHRASE = "a-passphrase-for-the-church-backup-2026";
 
+async function writeValidArchive(): Promise<string> {
+  const { encryptArchive } = await import("@/lib/backup/archive");
+  const { Readable, Writable } = await import("node:stream");
+  const chunks: Buffer[] = [];
+  const sink = new Writable({ write(chunk: Buffer, _e, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
+  await encryptArchive(Readable.from([Buffer.from("dump")]), sink, PASSPHRASE);
+  const path = join(dir(), "valid.enc");
+  writeFileSync(path, Buffer.concat(chunks));
+  return path;
+}
+
 test("runCommand returns the exit code and both streams", async () => {
   const ok = await runCommand("sh", ["-c", "echo out; echo err 1>&2; exit 0"]);
   assert.equal(ok.code, 0);
@@ -61,37 +72,61 @@ test("an invalid archive is rejected before any restore command runs", async () 
   );
 });
 
-test("a non-loopback restore URL is refused before pg_authid is read", async () => {
-  const archive = join(dir(), "garbage.enc");
-  writeFileSync(archive, "not an archive");
+test("a valid archive plus a non-loopback restore URL is refused by the loopback guard", async () => {
+  const archive = await writeValidArchive();
   await assert.rejects(
     () => authenticateAndRestore({
       archivePath: archive, passphrase: PASSPHRASE,
       restoreUrl: "postgresql://postgres@db.example.com:5432/oeci_verify_1",
       localEnv: {}, database: "oeci_verify_1",
     }),
+    /only a loopback restore database is allowed/,
+    "authentication succeeds, so the refusal can only come from the guard",
   );
 });
 
-test("a failing pg_restore throws rather than reporting success", async () => {
-  const { encryptArchive } = await import("@/lib/backup/archive");
-  const { Readable, Writable } = await import("node:stream");
-  const chunks: Buffer[] = [];
-  const sink = new Writable({ write(chunk: Buffer, _e, cb) { chunks.push(Buffer.from(chunk)); cb(); } });
-  await encryptArchive(Readable.from([Buffer.from("dump")]), sink, PASSPHRASE);
-  const archive = join(dir(), "good.enc");
-  writeFileSync(archive, Buffer.concat(chunks));
+test("a failing pg_restore is actually reached, and rejects with its exit code", async () => {
+  const archive = await writeValidArchive();
+  const bin = mkdtempSync(join(tmpdir(), "oeci-bin-"));
+  const marker = join(bin, "pg_restore.ran");
 
-  /* psql is faked to "succeed", so the run reaches pg_restore, which is faked to fail. */
-  const okPsql = fakeExecutable("echo 'f|t|t|t|t|t|t|t|t'; exit 0");
-  process.env.PATH = `${join(okPsql, "..")}:${process.env.PATH}`;
+  writeFileSync(join(bin, "psql"), `#!/bin/sh
+for role in anon authenticated service_role; do
+  if [ "$role" = "service_role" ]; then
+    echo "$role|f|f|f|f|f|f|t|t"
+  else
+    echo "$role|f|f|f|f|f|f|f|t"
+  fi
+done
+exit 0
+`);
+  chmodSync(join(bin, "psql"), 0o755);
+  writeFileSync(join(bin, "pg_restore"), `#!/bin/sh
+echo ran > "${marker}"
+cat > /dev/null
+exit 3
+`);
+  chmodSync(join(bin, "pg_restore"), 0o755);
 
   await assert.rejects(
     () => authenticateAndRestore({
       archivePath: archive, passphrase: PASSPHRASE,
       restoreUrl: "postgresql://postgres@127.0.0.1:5432/oeci_verify_1",
-      localEnv: {}, database: "oeci_verify_1",
-      pgRestore: fakeExecutable("exit 3"),
+      localEnv: { PATH: `${bin}:${process.env.PATH}` },
+      database: "oeci_verify_1",
     }),
+    /pg_restore failed \(exit 3\)/,
   );
+  assert.equal(existsSync(marker), true, "pg_restore really executed");
+});
+
+test("the ciphertext byte count is the authenticated length, not the total archive size", async () => {
+  const archive = await writeValidArchive();
+  const { readHeader } = await import("@/lib/backup/archive");
+  const header = readHeader(archive);
+  const { size } = await import("node:fs").then((fs) => fs.statSync(archive) as { size: number }, () => ({ size: 0 }));
+
+  assert.ok(header.ciphertextBytes > 0);
+  assert.ok(size > header.ciphertextBytes, "the archive is larger than its ciphertext: header and tag are separate");
+  assert.equal(size - header.ciphertextBytes, 8 + 16 + 16 + 32, "magic + salt + iv + tag");
 });

@@ -186,7 +186,7 @@ async function main() {
   writeFileSync(join(WORK, "manifest.json"), JSON.stringify(manifest, null, 2));
   console.log(report);
 
-  if (decided.verdict === "verified") await publish(manifest, sha256, repo.repo, bytes);
+  if (decided.verdict === "verified") await publish(manifest, sha256, repo.repo, roundTrip.archive.ciphertextBytes);
   else log("::error title=Verification failed::nothing was published; the archive stays on the runner, which is destroyed with this job.");
 
   await cleanUp();

@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
 import { finished } from "node:stream/promises";
+import { pipeline } from "node:stream/promises";
 import { authenticateArchive, encryptArchive, openVerifiedArchive } from "./archive";
 import { PREPARE_ROLES_SQL, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "./restore-prep";
 import { CATALOG_SQL, compareCatalogs, type Catalog, type Difference } from "./remote";
@@ -104,7 +105,7 @@ export type RestoreOptions = {
   pgRestore?: string;
 };
 
-export type RestoreResult = { seconds: number; rolesValidated: boolean };
+export type RestoreResult = { seconds: number; rolesValidated: boolean; ciphertextBytes: number };
 
 /**
  * Authenticate, prepare the throwaway database, restore, and stop on any failure.
@@ -113,7 +114,7 @@ export type RestoreResult = { seconds: number; rolesValidated: boolean };
  */
 export async function authenticateAndRestore(options: RestoreOptions): Promise<RestoreResult> {
   /* Authenticate before anything is written to the restore database. */
-  await authenticateArchive(options.archivePath, options.passphrase);
+  const authenticated = await authenticateArchive(options.archivePath, options.passphrase);
   assertLocalRestoreUrl(options.restoreUrl);
 
   const started = Date.now();
@@ -155,13 +156,22 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   });
 
   const { stream } = await openVerifiedArchive(options.archivePath, options.passphrase);
-  stream.on("error", (error) => restore.kill("SIGTERM"));
-  stream.pipe(restore.stdin);
+
+  /* pipeline propagates errors from either side, including EPIPE on pg_restore's stdin,
+     and waits for both the child's exit and the stream's completion. A failure here is
+     never a partial success. */
+  try {
+    await pipeline(stream, restore.stdin);
+  } catch (error) {
+    restore.kill("SIGTERM");
+    await restoreExit.catch(() => 1);
+    throw new Error(`the decryption stream failed during restore: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   const code = await restoreExit;
   if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
 
-  return { seconds: (Date.now() - started) / 1000, rolesValidated: true };
+  return { seconds: (Date.now() - started) / 1000, rolesValidated: true, ciphertextBytes: authenticated.ciphertextBytes };
 }
 
 export type RoundTripOptions = {
@@ -175,7 +185,7 @@ export type RoundTripOptions = {
 };
 
 export type RoundTripResult = {
-  archive: { path: string; bytes: number; sha256: string };
+  archive: { path: string; bytes: number; sha256: string; ciphertextBytes: number };
   dumpSeconds: number;
   restoreSeconds: number;
   compareSeconds: number;
@@ -205,7 +215,7 @@ export async function runRoundTrip(options: RoundTripOptions): Promise<RoundTrip
   const differences = compareCatalogs(source, restored);
 
   return {
-    archive: { path: archivePath, bytes: dump.bytes, sha256: dump.sha256 },
+    archive: { path: archivePath, bytes: dump.bytes, sha256: dump.sha256, ciphertextBytes: restore.ciphertextBytes },
     dumpSeconds: dump.seconds,
     restoreSeconds: restore.seconds,
     compareSeconds: (Date.now() - compareStart) / 1000,
