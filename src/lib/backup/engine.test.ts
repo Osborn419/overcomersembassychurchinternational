@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authenticateAndRestore, dumpAndEncrypt, runCommand, sha256OfFile } from "@/lib/backup/engine";
+import { authenticateAndRestore, dumpAndEncrypt, filterToc, runCommand, sha256OfFile } from "@/lib/backup/engine";
 
 const dir = () => mkdtempSync(join(tmpdir(), "oeci-engine-"));
 
@@ -102,6 +102,10 @@ exit 0
 `);
   chmodSync(join(bin, "psql"), 0o755);
   writeFileSync(join(bin, "pg_restore"), `#!/bin/sh
+if [ "$1" = "-l" ]; then
+  echo "1; 1262 1 SCHEMA - public postgres"
+  exit 0
+fi
 echo ran > "${marker}"
 cat > /dev/null
 exit 3
@@ -129,4 +133,19 @@ test("the ciphertext byte count is the authenticated length, not the total archi
   assert.ok(header.ciphertextBytes > 0);
   assert.ok(size > header.ciphertextBytes, "the archive is larger than its ciphertext: header and tag are separate");
   assert.equal(size - header.ciphertextBytes, 8 + 16 + 16 + 32, "magic + salt + iv + tag");
+});
+
+test("the TOC filter skips only the public schema definition", () => {
+  const toc = [
+    "5; 2615 16385 SCHEMA - public postgres",
+    "6; 0 0 ACL - SCHEMA public postgres",
+    "7; 0 0 COMMENT - SCHEMA public postgres",
+    "8; 1255 16400 FUNCTION public f() postgres",
+    "",
+  ].join("\n");
+  const filtered = filterToc(toc).split("\n");
+  assert.ok(filtered[0].startsWith(";5;"), "the schema definition is commented out");
+  assert.ok(filtered[1].startsWith("6;"), "the ACL entry is kept");
+  assert.ok(filtered[2].startsWith("7;"), "the comment entry is kept");
+  assert.ok(filtered[3].startsWith("8;"), "unrelated entries are untouched");
 });

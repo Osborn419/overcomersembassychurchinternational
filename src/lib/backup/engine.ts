@@ -9,7 +9,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import { pipeline } from "node:stream/promises";
 import { authenticateArchive, encryptArchive, openVerifiedArchive } from "./archive";
@@ -101,6 +101,17 @@ export async function dumpAndEncrypt(options: DumpOptions): Promise<{ bytes: num
   };
 }
 
+/**
+ * Comments out only the public schema's own definition entry. The ACL, owner and comment
+ * entries are separate and stay in the list, so an explicit revoke still restores.
+ */
+export function filterToc(toc: string): string {
+  return toc
+    .split("\n")
+    .map((line) => (/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\b/.test(line) ? `;${line}` : line))
+    .join("\n");
+}
+
 export type RestoreOptions = {
   archivePath: string;
   passphrase: string;
@@ -123,11 +134,28 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   assertLocalRestoreUrl(options.restoreUrl);
 
   const started = Date.now();
+  /* Empty the destination's public schema without destroying the schema itself: its
+     standard ACL (owned by pg_database_owner, USAGE to PUBLIC) is part of what the restored
+     database must have, and dropping it cannot be undone by the archive. */
+  const EMPTY_PUBLIC_SCHEMA = `
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S','f')
+  LOOP
+    EXECUTE format('DROP %s public.%I CASCADE', CASE r.relkind
+      WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
+      WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.relname);
+  END LOOP;
+  FOR r IN SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args
+           FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
+  LOOP
+    EXECUTE format('DROP FUNCTION IF EXISTS public.%I(%s) CASCADE', r.proname, r.args);
+  END LOOP;
+END $$;`;
   const reset = await runCommand("psql", [
-    options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
-    /* Drop only: the archive carries its own CREATE SCHEMA public, so recreating it here
-       collides with the restore. */
-    "DROP SCHEMA IF EXISTS public CASCADE;",
+    options.restoreUrl, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", EMPTY_PUBLIC_SCHEMA,
   ], options.localEnv);
   if (reset.code !== 0) throw new Error(`the throwaway public schema could not be prepared: ${reset.stderr.trim().slice(0, 300)}`);
 
@@ -151,8 +179,16 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   const validated = assertRoleAttributes(roleRows);
   if (!validated.ok) throw new Error(`the restore roles do not match production attributes: ${validated.problems.join("; ")}`);
 
+  /* The archive restates the public schema's default privileges for the *restoring* user.
+     Keeping the destination's own schema and skipping only its definition entry leaves the
+     standard ACL intact while every explicit grant, revoke, owner and comment still applies. */
+  const listing = await runCommand(options.pgRestore ?? "pg_restore", ["-l", options.archivePath], options.localEnv);
+  const tocPath = `${options.archivePath}.toc`;
+  if (listing.code !== 0) throw new Error(`listing the archive TOC failed: ${listing.stderr.trim().slice(0, 300)}`);
+  writeFileSync(tocPath, filterToc(listing.stdout), { mode: 0o600 });
+
   const restore = spawn(options.pgRestore ?? "pg_restore", [
-    "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--exit-on-error",
+    "-L", tocPath, "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--exit-on-error",
   ], { env: { ...process.env, ...options.localEnv }, stdio: ["pipe", "ignore", "pipe"] });
 
   let restoreError = "";
@@ -176,6 +212,7 @@ export async function authenticateAndRestore(options: RestoreOptions): Promise<R
   }
 
   const code = await restoreExit;
+  if (existsSync(tocPath)) unlinkSync(tocPath);
   if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
 
   return { seconds: (Date.now() - started) / 1000, rolesValidated: true, ciphertextBytes: authenticated.ciphertextBytes };

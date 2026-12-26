@@ -54,8 +54,9 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17
-          pg_dump --version
-          pg_restore --version || true
+          # PGDG installs into /usr/lib/postgresql/17/bin; put it first so the rehearsal
+          # cannot silently pick up the runner's preinstalled PostgreSQL 16 tools.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
 
       - name: Generate a certificate for this run only
         run: |
@@ -96,6 +97,16 @@ jobs:
           docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW server_version"
           docker exec pg17-rehearsal psql -U postgres -X -A -t -c "SHOW ssl"
 
+      - name: Confirm the client tools are 17
+        run: |
+          set -euo pipefail
+          command -v pg_dump
+          command -v pg_restore
+          pg_dump --version
+          pg_restore --version
+          pg_dump --version | grep -q " 17\." || { echo "pg_dump is not 17"; exit 1; }
+          pg_restore --version | grep -q " 17\." || { echo "pg_restore is not 17"; exit 1; }
+
       - name: Install dependencies
         run: npm ci
 
@@ -120,4 +131,11 @@ jobs:
 
       - name: Remove the run certificate
         if: always()
-        run: rm -rf "${RUNNER_TEMP}/pg17-certs" || true
+        run: |
+          # The files belong to the container's postgres UID (999), so plain rm cannot
+          # remove them; the privilege is confined to this run's own directory.
+          sudo rm -rf "${RUNNER_TEMP}/pg17-certs"
+          if [ -e "${RUNNER_TEMP}/pg17-certs" ]; then
+            echo "::error::the run certificate directory was not removed"
+            exit 1
+          fi
