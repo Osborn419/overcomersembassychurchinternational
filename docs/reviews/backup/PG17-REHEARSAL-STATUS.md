@@ -6,6 +6,23 @@
 | Milestone | 4 green — PostgreSQL 17 TLS rehearsal passed on a real server |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
+## Status
+
+- **Standard PostgreSQL 17 rehearsal: PASSED.**
+  https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51930441663
+- **Public-schema ACL variants: PASSED.**
+  https://github.com/Osborn419/overcomersembassychurchinternational/actions/runs/51933363975
+- **Full repository suite: RUN — 612 tests, 612 pass, 0 fail**
+  (`node --test --test-concurrency=1 "src/**/*.test.ts"`).
+
+Both workflow runs used a genuine `postgres:17` server with TLS proven through
+`pg_stat_ssl`, PostgreSQL 17 clients verified before the job, an authenticated encrypted
+dump, a decrypted-stream TOC listing, a restore, and a catalog comparison with zero
+differences.
+
+Everything below this section that describes a failure, a blocker or an unexecuted run is a
+**superseded historical record**, kept because it documents what the runs actually found.
+
 ## Milestone 1 — catalog comparison (this commit)
 
 `src/lib/backup/catalog-sql.ts` is now the single query both databases are measured with.
@@ -386,3 +403,23 @@ constructed catalogs only.
 
 **Blocker:** none external. Session capacity ended before milestones 2–4; nothing about
 them is claimed as done.
+
+## Milestone 4.3 — ACL variants
+
+`scripts/backup/postgres17-acl-variants.ts` drives the real engine against PostgreSQL 17 for
+five public-schema states and compares the catalog of the source with the catalog of the
+restored database: standard ACL, `REVOKE USAGE … FROM PUBLIC`, a non-default owner, a schema
+comment, and explicit grants and revokes. It also checks that the destination's own `public`
+schema survived the restore. Nothing is normalised and no compensating grant is issued.
+
+Two real defects it found, both fixed:
+
+1. `pg_restore -l` stops reading once it has the TOC, so the decrypting pipeline reports
+   EPIPE even on success; the exit status now decides, and an empty listing is still an
+   error.
+2. pg_dump carries the schema owner *inside* the `SCHEMA` entry that the restore skips, so a
+   non-default owner was silently lost. The owner is now read from the archive's own TOC line
+   and re-applied.
+
+The temporary TOC file is written 0600 and removed in a `finally` that covers a failed
+spawn, a failed second authentication, a failed pipeline, a non-zero restore and success.
