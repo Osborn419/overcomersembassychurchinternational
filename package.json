@@ -23,7 +23,8 @@
     "staging:rehearsal": "node scripts/staging/rehearsal.mjs",
     "staging:report": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/staging/report.ts",
     "db:release-check": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/db-release-check.ts",
-    "security:exposure": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/security/exposure-snapshot.ts"
+    "security:exposure": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/security/exposure-snapshot.ts",
+    "db:rehearsal:pg17": "node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/backup/postgres17-rehearsal.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",

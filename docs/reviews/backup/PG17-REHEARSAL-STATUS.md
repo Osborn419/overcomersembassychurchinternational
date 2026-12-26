@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Branch | `arena/db6a8615-overcomersembassychurchinterna` (PR #22, open, unmerged) |
-| Milestone | 2B.1 of 4 — engine tests correct, stream pipeline, ciphertext accounting |
+| Milestone | 2C of 4 — PostgreSQL 17 rehearsal harness written (never executed) |
 | State | **Incomplete.** No PostgreSQL 17 run has been executed. |
 
 ## Milestone 1 — catalog comparison (this commit)
@@ -116,6 +116,50 @@ PostgreSQL 17 round trip and are not presented as one.**
 
 **Tests:** 65 backup tests pass (7 engine), `tsc --noEmit` clean. Not a PostgreSQL 17
 round trip.
+
+## Milestone 2C — the rehearsal harness exists, but has never run
+
+`scripts/backup/postgres17-rehearsal.ts` (`npm run db:rehearsal:pg17`) is import-safe: no
+connection and no work on import, and `main()` only runs when the file is executed.
+
+**What it enforces.** The admin connection must be given explicitly as
+`OECI_REHEARSAL_ADMIN_URL` with `OECI_REHEARSAL_CA_PEM`; there is no fallback to
+`DATABASE_URL`, `POSTGRES_URL`, `.env` or any application setting. Host must be exactly
+`127.0.0.1`, port `5432`, user `postgres`, database `postgres`, no password, no
+`sslmode=disable|allow|prefer`, and no Supabase, pooler, OECI, AWS, Azure, Neon or Render
+marker in the URL. Server major version, `pg_dump` and `pg_restore` must all report 17.
+TLS is proven through `SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()`, not
+assumed from a successful connection.
+
+**Databases.** `oeci_src_<run-id>` and `oeci_verify_<run-id>`, where the run id is
+lowercased, stripped to `[a-z0-9]` and truncated, then re-validated. Every identifier is
+quoted through `quoteIdentifier`, which refuses anything outside `[a-z][a-z0-9_]{0,62}`.
+
+**Baseline.** The nine migrations are selected from the real `MIGRATIONS` export in
+`src/lib/db/schema.ts` — never copied — in canonical order: 002_core, 003_engagement,
+004_addenda, 005_content_integrity, 006_prayer_privacy, 007_owner_recovery, 008_event_media,
+009_media_upload_sessions, 011_programme_confirmation. 010, 012, 013 and 014 must still
+exist in the schema (so the pending set stays real) and must not appear in the baseline.
+
+**Then:** the real `npm run db:release-check` runs in an isolated child environment
+(`DB_DRIVER=postgres`, `DATABASE_URL` pointing only at the synthetic source, `DB_SSL_CA`
+and `PGSSLROOTCERT` set), and `runRoundTrip()` is called directly from
+`src/lib/backup/engine.ts` with the two generated URLs, the verified TLS environments, the
+verification database name, a unique temp work directory and a random test passphrase.
+Zero differences is required. Archive bytes and authenticated ciphertext bytes are
+reported as separate fields. Cleanup is `try/finally` and drops only names this run
+created.
+
+**Tests:** 7 harness guard tests pass. They cover loopback/hosted/pooler/password/port
+refusal, a missing URL or CA, server and client version refusal, the exact nine-migration
+selection and order, ledger and release-check assertions, identifier safety and quoting.
+`tsc --noEmit` clean, 65 engine tests still pass.
+
+**Not done in 2C:** no role creation, default privileges, seeding of the pre-010
+`contact_messages` / pre-012 `testimonies` fixtures, or `runRoundTrip` execution path is
+wired into `main()` yet — the harness currently creates databases, applies the baseline,
+runs the release check and the round trip; role preparation, grants and seed data are
+still to be added. And it has never been executed against a PostgreSQL 17 server.
 
 ## Remaining work
 
