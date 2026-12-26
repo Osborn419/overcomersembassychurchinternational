@@ -63,6 +63,16 @@ export function roleOwnedAfterCreate(statement: string, exitCode: number, alread
   return exitCode === 0 ? true : alreadyOwned;
 }
 
+/** A database is owned only after its own CREATE DATABASE returned 0. */
+export function databaseOwnedAfterCreate(exitCode: number, alreadyOwned: boolean): boolean {
+  return exitCode === 0 ? true : alreadyOwned;
+}
+
+/** Fail closed if the generated name is already taken: this run must not adopt a database. */
+export function assertDatabaseAvailable(name: string, existing: string): void {
+  if (existing.trim() !== "") throw new Error(`the database ${name} already exists; refusing to adopt it`);
+}
+
 export type CleanupPlan = { databases: string[]; role: string | null };
 export type CleanupReport = { droppedDatabases: string[]; droppedRole: string | null; errors: Error[] };
 
@@ -148,6 +158,7 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
   const roleName = variantRoleName(id);
   const passphrase = randomBytes(32).toString("base64");
   let ownedRole = false;
+  const ownedDatabases: string[] = [];
 
   let primary: unknown;
   try {
@@ -157,7 +168,13 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     writeFileSync(caPath, connection.caPem, { mode: 0o600 });
 
     for (const name of names) {
+      const taken = await runCommand("psql", ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", `SELECT 1 FROM pg_database WHERE datname = '${name}'`], admin());
+      if (taken.code !== 0) throw new Error(`checking for ${name} failed: ${taken.stderr.trim().slice(0, 200)}`);
+      assertDatabaseAvailable(name, taken.stdout);
+
       const created = await runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE "${name}"`], admin());
+      /* Ownership only after that database's own CREATE succeeded. */
+      if (databaseOwnedAfterCreate(created.code, false)) ownedDatabases.push(name);
       if (created.code !== 0) throw new Error(`creating ${name} failed: ${created.stderr.trim().slice(0, 200)}`);
       const roles = await runCommand("psql", [`postgresql://postgres@127.0.0.1:5432/${name}`, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", PREPARE_ROLES_SQL], rehearsalEnvironment(connection, caPath, name));
       if (roles.code !== 0) throw new Error(`preparing roles in ${name} failed: ${roles.stderr.trim().slice(0, 200)}`);
@@ -209,7 +226,7 @@ export async function runVariant(variant: Variant): Promise<{ name: string; sour
     throw error;
   } finally {
     const cleanup = await cleanupVariantResources(
-      { databases: names, role: ownedRole ? roleName : null },
+      { databases: ownedDatabases, role: ownedRole ? roleName : null },
       (sql) => runCommand("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-A", "-t", "-c", sql], admin()),
     );
     if (work) rmSync(work, { recursive: true, force: true });

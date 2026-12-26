@@ -1,7 +1,7 @@
 /** Guards for the ACL variant harness. The real behaviour is exercised in the workflow. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { VARIANTS, assertSameSchemaOid, cleanupVariantResources, parseSchemaState, roleOwnedAfterCreate, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL, variantRoleName } from "./postgres17-acl-variants";
+import { VARIANTS, assertDatabaseAvailable, assertSameSchemaOid, cleanupVariantResources, databaseOwnedAfterCreate, parseSchemaState, roleOwnedAfterCreate, SCHEMA_IDENTITY_SQL, SCHEMA_STATE_SQL, variantRoleName } from "./postgres17-acl-variants";
 
 test("the variant set covers the required public-schema properties", () => {
   const names = VARIANTS.map((v) => v.name);
@@ -109,4 +109,53 @@ test("a role created by a failed CREATE is never owned, so a race cannot delete 
   /* And a successful create does confer ownership. */
   assert.equal(roleOwnedAfterCreate('CREATE ROLE "oeci_variant_race" NOLOGIN', 0, false), true);
   assert.equal(roleOwnedAfterCreate("GRANT USAGE ON SCHEMA public TO anon", 0, false), false, "other statements confer nothing");
+});
+
+test("a failed CREATE DATABASE owns nothing, so nothing is dropped", async () => {
+  const owned: string[] = [];
+  if (databaseOwnedAfterCreate(1, false)) owned.push("oeci_acl_src_x");
+  const executed: string[] = [];
+  /* A role can only be owned if a database was created, so nothing is owned here at all. */
+  const report = await cleanupVariantResources({ databases: owned, role: null }, async (sql) => {
+    executed.push(sql);
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(owned, []);
+  assert.deepEqual(executed, [], "nothing is dropped and the role is untouched");
+  assert.deepEqual(report.errors, []);
+});
+
+test("only the owned database is dropped when the second create fails", async () => {
+  const owned: string[] = [];
+  for (const [name, code] of [["oeci_acl_src_x", 0], ["oeci_acl_dst_x", 1]] as const) {
+    if (databaseOwnedAfterCreate(code, false)) owned.push(name);
+  }
+  const executed: string[] = [];
+  await cleanupVariantResources({ databases: owned, role: null }, async (sql) => {
+    executed.push(sql);
+    return { code: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(owned, ["oeci_acl_src_x"]);
+  assert.ok(executed.some((sql) => sql.includes("oeci_acl_src_x")));
+  assert.equal(executed.some((sql) => sql.includes("oeci_acl_dst_x")), false, "the unowned database is never touched");
+});
+
+test("a pre-existing database is refused before it can be adopted", () => {
+  assert.throws(() => assertDatabaseAvailable("oeci_acl_src_x", "1\n"), /refusing to adopt/);
+  assert.doesNotThrow(() => assertDatabaseAvailable("oeci_acl_src_x", "\n"));
+});
+
+test("an owned role is kept while an expected database remains", async () => {
+  const executed: string[] = [];
+  const report = await cleanupVariantResources(
+    { databases: ["oeci_acl_src_x", "oeci_acl_dst_x"], role: "oeci_variant_x" },
+    async (sql) => {
+      executed.push(sql);
+      if (sql.includes("oeci_acl_dst_x") && sql.startsWith("DROP DATABASE")) return { code: 1, stdout: "", stderr: "busy" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  );
+  assert.equal(report.droppedRole, null);
+  assert.equal(executed.some((sql) => /DROP ROLE/.test(sql)), false);
+  assert.ok(report.errors.some((e) => /kept because/.test(e.message)));
 });
