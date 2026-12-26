@@ -212,7 +212,13 @@ END $$;`;
      entry is skipped; its owner, comment and ACL entries stay in the list and are applied.
      The TOC is read from the decrypted stream — the file on disk is ciphertext. */
   const tocPath = `${options.archivePath}.toc`;
-  writeFileSync(tocPath, filterToc(await listArchiveToc(options)), { mode: 0o600 });
+  try {
+    writeFileSync(tocPath, filterToc(await listArchiveToc(options)), { mode: 0o600 });
+  } catch (error) {
+    if (existsSync(tocPath)) unlinkSync(tocPath);
+    throw error;
+  }
+  try {
 
   const restore = spawn(options.pgRestore ?? "pg_restore", [
     "-L", tocPath, "-d", options.database, "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "--exit-on-error",
@@ -235,18 +241,17 @@ END $$;`;
   } catch (error) {
     restore.kill("SIGTERM");
     await restoreExit.catch(() => 1);
-    if (existsSync(tocPath)) unlinkSync(tocPath);
     throw new Error(`the decryption stream failed during restore: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   const code = await restoreExit;
-  if (code !== 0) {
-    if (existsSync(tocPath)) unlinkSync(tocPath);
-    throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
-  }
+  if (code !== 0) throw new Error(`pg_restore failed (exit ${code}): ${restoreError.trim().slice(0, 400)}`);
 
-  if (existsSync(tocPath)) unlinkSync(tocPath);
   return { seconds: (Date.now() - started) / 1000, rolesValidated: true, ciphertextBytes: authenticated.ciphertextBytes };
+  } finally {
+    /* The TOC is metadata, but it still describes the schema: it never survives the call. */
+    if (existsSync(tocPath)) unlinkSync(tocPath);
+  }
 }
 
 export type RoundTripOptions = {

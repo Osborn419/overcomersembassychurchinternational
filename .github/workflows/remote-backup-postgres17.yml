@@ -125,6 +125,12 @@ jobs:
           PGSSLMODE: verify-full
         run: npm run db:rehearsal:pg17
 
+      - name: Public-schema ACL variants
+        env:
+          OECI_REHEARSAL_ADMIN_URL: postgresql://postgres@127.0.0.1:5432/postgres
+          PGSSLMODE: verify-full
+        run: node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/backup/postgres17-acl-variants.ts
+
       - name: Stop the PostgreSQL container
         if: always()
         run: docker rm -f pg17-rehearsal || true
