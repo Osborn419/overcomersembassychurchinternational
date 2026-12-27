@@ -76,16 +76,29 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $dest = Join-Path $env:RUNNER_TEMP 'backups'
           $work = Join-Path $env:RUNNER_TEMP 'oeci-drill-win'
+          $drillLog = Join-Path $env:RUNNER_TEMP 'drill-win.log'
           New-Item -ItemType Directory -Path $dest -Force | Out-Null
 
           Write-Host 'Starting: powershell.exe -File scripts\backup-production.ps1 -Drill'
-          # Deliberately the same shape as the owner's command: a child Windows
-          # PowerShell process whose output is not redirected to a file by this step.
+          # The same shape as the owner's command: a child Windows PowerShell process.
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Drill `
-              -PgBin $env:OECI_PGBIN -SevenZip $env:OECI_7Z -Destination $dest -WorkRoot $work -RestorePort 55440
+              -PgBin $env:OECI_PGBIN -SevenZip $env:OECI_7Z -Destination $dest -WorkRoot $work -RestorePort 55440 2>&1 |
+              Tee-Object -FilePath $drillLog
           $code = $LASTEXITCODE
           Write-Host "drill exit code: $code"
-          if ($code -ne 0) { throw "The backup drill failed with exit $code" }
+
+          if ($code -ne 0) {
+              # Annotations are readable through the API even when the job log is not.
+              $tail = (@(Get-Content -LiteralPath $drillLog -Tail 80 -ErrorAction SilentlyContinue) -join ' || ')
+              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+              Write-Host ('::error title=drill::exit ' + $code + ' :: ' + $tail)
+              foreach ($log in @(Get-ChildItem -LiteralPath $work -Recurse -Filter '*.log' -ErrorAction SilentlyContinue)) {
+                  $lines = (@(Get-Content -LiteralPath $log.FullName -Tail 15 -ErrorAction SilentlyContinue) -join ' || ')
+                  if ($lines.Length -gt 3000) { $lines = $lines.Substring($lines.Length - 3000) }
+                  Write-Host ('::error title=' + $log.Name + '::' + $lines)
+              }
+              throw "The backup drill failed with exit $code"
+          }
 
       - name: Assert the report
         if: always()

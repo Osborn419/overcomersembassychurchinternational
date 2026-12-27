@@ -180,6 +180,7 @@ function Invoke-ClusterCleanup {
         [Parameter(Mandatory)][string]$PgCtlPath,
         [Parameter(Mandatory)][string]$WorkRoot,
         [string]$Archive = '',
+        [string]$ToolLogDir = '',
         [switch]$KeepArchive,
         [switch]$KeepWork
     )
@@ -211,6 +212,18 @@ function Invoke-ClusterCleanup {
         }
         catch {
             Write-Warning ('Could not remove the rehearsal archive ' + $Archive + ': ' + $_.Exception.Message)
+            $ok = $false
+        }
+    }
+
+    # The per-run tool logs are removed only when every cluster was proven stopped and
+    # removed. A failed run keeps them, because they are the evidence of what happened.
+    if ($ToolLogDir -ne '' -and $ok -and (Test-Path -LiteralPath $ToolLogDir)) {
+        try {
+            Remove-Item -LiteralPath $ToolLogDir -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warning ('Could not remove the tool logs in ' + $ToolLogDir + ': ' + $_.Exception.Message)
             $ok = $false
         }
     }

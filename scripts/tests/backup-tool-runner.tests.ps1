@@ -51,20 +51,24 @@ try {
     try { $null = ConvertTo-ToolArgument -Value 'a&b' } catch { $refused = $true }
     Assert-True $refused 'an argument with & is refused before any process starts'
 
+    Write-Host ('-- ' + '3')
     # 3. The exit code of the tool is returned.
     $run = Invoke-ToolToLog -FilePath $cmd -Arguments @('/c', 'exit', '3') -LogFile (Join-Path $spaced 'exit3.log') -TimeoutSeconds 60
     Assert-True ($run.ExitCode -eq 3 -and -not $run.TimedOut) 'the exit code of the tool is returned (3), not timed out'
 
+    Write-Host ('-- ' + '4')
     # 4. Output lands in the log file, even when the log directory has spaces.
     $run = Invoke-ToolToLog -FilePath $cmd -Arguments @('/c', 'echo', 'hello-from-tool') -LogFile (Join-Path $spaced 'echo.log') -TimeoutSeconds 60
     Assert-True ($run.ExitCode -eq 0 -and $run.Output -match 'hello-from-tool') 'output is captured in the log file, in a directory with spaces'
 
+    Write-Host ('-- ' + '5')
     # 5. A tool that does not finish is stopped at its timeout and reported as such.
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $run = Invoke-ToolToLog -FilePath $ping -Arguments @('-n', '60', '127.0.0.1') -LogFile (Join-Path $spaced 'ping.log') -TimeoutSeconds 3
     $watch.Stop()
     Assert-True ($run.TimedOut -and $watch.Elapsed.TotalSeconds -lt 30) 'a tool that runs past its timeout is stopped and reported as timed out'
 
+    Write-Host ('-- ' + '6')
     # 6. The regression itself: a detached child keeps the handles open for 60 seconds
     #    after the tool has returned. The runner must return on the tool's exit, not
     #    wait for the handles to close, so this must not time out.
@@ -75,9 +79,11 @@ try {
 }
 catch {
     $detail = $_.Exception.Message
-    [void]$failures.Add('Unexpected error: ' + $detail)
-    Write-Host ('FAIL  unexpected error: ' + $detail)
-    Write-Output ('::error title=tool-runner-fatal::' + $detail)
+    $where = ''
+    if ($_.InvocationInfo) { $where = ' at line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim() }
+    [void]$failures.Add('Unexpected error: ' + $detail + $where)
+    Write-Host ('FAIL  unexpected error: ' + $detail + $where)
+    Write-Output ('::error title=tool-runner-fatal::' + $detail + $where)
 }
 finally {
     # Stop any ping left by test 6, then remove only this test's own directory.

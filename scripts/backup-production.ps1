@@ -399,6 +399,9 @@ if ([string]::IsNullOrEmpty($WorkRoot)) {
 $RestoreData = Join-Path $WorkRoot 'restore'
 $RestoreLog = Join-Path $RestoreData 'postgres.log'
 $RestoreDatabase = 'oeci_restore'
+# Tool logs for this run only. The name is unique, so cleanup can remove exactly this
+# folder and nothing else under a -WorkRoot the operator chose.
+$ToolLogDir = Join-Path $WorkRoot ('tool-logs-' + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))
 
 # ------------------------------------------------------------- the libraries
 # Comparing query results, where PowerShell's array unrolling has bitten before,
@@ -628,7 +631,7 @@ if ($Drill.IsPresent) {
     $sourceCluster = [pscustomobject]@{ Name = 'source'; DataDir = $sourceData; Port = $sourcePort; LogFile = (Join-Path $sourceData 'postgres.log'); Started = $false }
     $clusters = @($sourceCluster)
 
-    $toolLogs = Join-Path $WorkRoot 'tool-logs'
+    $toolLogs = $ToolLogDir
 
     # Every step runs through Invoke-ToolToLog: bounded, with its output in a file
     # under the run's own work directory. A step that does not finish says so and
@@ -968,7 +971,7 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             $null = New-Item -ItemType Directory -Path $WorkRoot -Force
         }
 
-        $toolLogs = Join-Path $WorkRoot 'tool-logs'
+        $toolLogs = $ToolLogDir
         Write-Step '[1/3] initdb: creating the disposable restore cluster (up to 3 minutes)'
         $run = Invoke-ToolToLog -FilePath $InitDb -LogFile (Join-Path $toolLogs 'initdb-restore.log') -TimeoutSeconds 180 -Arguments @('-D', $RestoreData, '-A', 'trust', '-U', 'postgres', '--encoding=UTF8', '--locale=C')
         if ($run.TimedOut) { Stop-Run -Code 5 -Message ('initdb did not finish within 180 seconds for the restore cluster. Log: ' + $run.LogFile) }
@@ -1236,7 +1239,7 @@ finally {
     }
     else {
         try {
-            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -KeepWork:$KeepRestoreCluster.IsPresent
+            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $ToolLogDir -KeepWork:$KeepRestoreCluster.IsPresent
         }
         catch {
             Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)
