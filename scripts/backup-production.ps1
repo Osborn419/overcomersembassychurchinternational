@@ -819,65 +819,52 @@ $comparison = $null
 if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
         # ------------------------------------------------ dump and encrypt, one pipe
         Write-Head '2. Dumping and encrypting in a single pass'
-        Write-Step 'pg_dump writes into 7-Zip through .NET streams; no plaintext dump file exists.'
+        Write-Step 'pg_dump writes into 7-Zip through one shell pipeline; no plaintext dump file exists.'
 
-        $dumpArgs = @(
+        $dumpPlain = @(
             '-Fc', '-Z0', '--no-owner', '--schema=public', '--lock-wait-timeout=30000',
             '-h', $sourceTarget.Host, '-p', ($sourceTarget.Port.ToString()),
             '-U', $sourceTarget.User, '-d', $sourceTarget.Database
-        ) -join ' '
+        )
+        $dumpQuoted = @($dumpPlain | ForEach-Object { ConvertTo-ToolArgument -Value ([string]$_) })
 
-        $pDump = New-Object System.Diagnostics.Process
-        $pDump.StartInfo.FileName = $PgDump
-        $pDump.StartInfo.Arguments = $dumpArgs
-        $pDump.StartInfo.UseShellExecute = $false
-        $pDump.StartInfo.RedirectStandardOutput = $true
-        $pDump.StartInfo.CreateNoWindow = $true
-        $pDump.StartInfo.EnvironmentVariables['PGPASSWORD'] = $sourceTarget.Password
-        if ($sourceTarget.Remote) {
-            $pDump.StartInfo.EnvironmentVariables['PGSSLMODE'] = 'verify-full'
-            $pDump.StartInfo.EnvironmentVariables['PGSSLROOTCERT'] = $sourceTarget.CaPath
+        # pg_dump's stdout is piped into 7-Zip by the shell, not by a .NET-created pipe:
+        # the .NET pipe put three bytes before the PGDMP signature on Windows, and the
+        # shell pipe is the form that has been verified. If pg_dump fails, a flag file is
+        # written and the archive is failed, because 7-Zip alone would report success.
+        if (-not (Test-Path -LiteralPath $ToolLogDir)) { $null = New-Item -ItemType Directory -Path $ToolLogDir -Force }
+        $dumpFlag = Join-Path $ToolLogDir 'dump-failed.flag'
+        $dumpLog = Join-Path $ToolLogDir 'dump-pg_dump.log'
+        $zipLog = Join-Path $ToolLogDir 'dump-7zip.log'
+        if (Test-Path -LiteralPath $dumpFlag) { Remove-Item -LiteralPath $dumpFlag -Force }
+        $dumpEnv = @{
+            OECI_ARC_PASS = $arcPass
+            PGPASSWORD = [string]$sourceTarget.Password
+            PGCONNECT_TIMEOUT = '20'
+            PGOPTIONS = ''
+            PGSERVICEFILE = ''
+            PGSSLMODE = $(if ($sourceTarget.Remote) { 'verify-full' } else { 'disable' })
         }
-        else {
-            $pDump.StartInfo.EnvironmentVariables['PGSSLMODE'] = 'disable'
-        }
-        $pDump.StartInfo.EnvironmentVariables['PGCONNECT_TIMEOUT'] = '20'
-        $pDump.StartInfo.EnvironmentVariables['PGOPTIONS'] = ''
-        $pDump.StartInfo.EnvironmentVariables['PGSERVICEFILE'] = ''
-
-        $pZip = New-Object System.Diagnostics.Process
-        $pZip.StartInfo.FileName = $SevenZip
-        $pZip.StartInfo.Arguments = 'a -t7z -mhe=on -mx=9 -bd -y -p"' + $arcPass + '" -si"oeci.dump" "' + $Archive + '"'
-        $pZip.StartInfo.UseShellExecute = $false
-        $pZip.StartInfo.RedirectStandardInput = $true
-        $pZip.StartInfo.CreateNoWindow = $true
+        if ($sourceTarget.Remote) { $dumpEnv['PGSSLROOTCERT'] = [string]$sourceTarget.CaPath }
+        $dumpLine = '(' + (ConvertTo-ToolArgument -Value $PgDump) + ' ' + ($dumpQuoted -join ' ') + ' >' + (ConvertTo-ToolArgument -Value $dumpLog) + ' 2>&1 || echo failed>' + (ConvertTo-ToolArgument -Value $dumpFlag) + ') | ' + (ConvertTo-ToolArgument -Value $SevenZip) + ' a -t7z -mhe=on -mx=9 -bd -y ' + (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' -sioeci.dump ' + (ConvertTo-ToolArgument -Value $Archive) + ' 2>' + (ConvertTo-ToolArgument -Value $zipLog)
 
         $streamError = $null
+        $zipRun = $null
         try {
-            $null = $pDump.Start()
-            $null = $pZip.Start()
-            $pDump.StandardOutput.BaseStream.CopyTo($pZip.StandardInput.BaseStream, 81920)
-            $streamOk = $true
+            $zipRun = Invoke-ShellLineToLog -CommandLine $dumpLine -Environment $dumpEnv -LogFile $zipLog -TimeoutSeconds 7200
+            $streamOk = -not $zipRun.TimedOut
         }
         catch {
             $streamError = $_.Exception.Message
-        }
-        finally {
-            if ($pZip -and $pZip.StartInfo.RedirectStandardInput) {
-                try { $pZip.StandardInput.BaseStream.Close() } catch { }
-            }
-            foreach ($proc in @($pDump, $pZip)) {
-                if (-not $proc) { continue }
-                try {
-                    if (-not $proc.HasExited -and -not $proc.WaitForExit(600000)) { $proc.Kill() }
-                    $null = $proc.WaitForExit(10000)
-                }
-                catch { }
-            }
+            $streamOk = $false
         }
 
-        if ($pDump -and $pDump.HasExited) { $dumpExit = $pDump.ExitCode }
-        if ($pZip -and $pZip.HasExited) { $zipExit = $pZip.ExitCode }
+        $dumpFailed = Test-Path -LiteralPath $dumpFlag
+        $zipExit = -1
+        $dumpExit = -1
+        if ($null -ne $zipRun) { $zipExit = $zipRun.ExitCode }
+        if ($streamOk -and -not $dumpFailed) { $dumpExit = 0 } else { $dumpExit = 1 }
+        if ($dumpFailed) { $streamOk = $true }
 
         $result.archive = [pscustomobject]@{
             path = $Archive; bytes = 0; sha256 = ''; dumpExit = $dumpExit; zipExit = $zipExit; cipher = '7z AES-256 with encrypted headers'
@@ -1032,6 +1019,7 @@ DROP SCHEMA IF EXISTS public CASCADE;
 
         $headerOk = $false
         $headerText = ''
+        $headerHex = ''
         if ($decrypt.ExitCode -eq 0 -and -not $decrypt.TimedOut -and (Test-Path -LiteralPath $plainDump)) {
             $fs = [System.IO.File]::OpenRead($plainDump)
             try {
@@ -1043,13 +1031,14 @@ DROP SCHEMA IF EXISTS public CASCADE;
                     $got += $n
                 }
                 $headerText = [System.Text.Encoding]::ASCII.GetString($head, 0, $got)
+                $headerHex = (($head[0..([Math]::Max($got,1)-1)] | ForEach-Object { $_.ToString('X2') }) -join ' ')
                 $headerOk = ($got -eq 5 -and $headerText -eq 'PGDMP')
             }
             finally { $fs.Close() }
         }
         if (-not $headerOk) {
             if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force -ErrorAction SilentlyContinue }
-            $seen = if ($headerText) { '"' + $headerText + '"' } else { 'no bytes' }
+            $seen = if ($headerText) { '"' + $headerText + '" (hex ' + $headerHex + ')' } else { 'no bytes' }
             Stop-Run -Code 5 -Message ('The decrypted data is not a PostgreSQL custom-format dump (7-Zip exit ' + $decrypt.ExitCode + ', first bytes ' + $seen + '). Log: ' + $sevenZipLog + '. It is not a proven backup.')
         }
 
@@ -1207,7 +1196,7 @@ SELECT string_agg(format('SELECT %L::text AS t, coalesce(md5(string_agg(x::text,
             $comparison | Add-Member -NotePropertyName rowCounts -NotePropertyValue @($sourceCounts)
         }
         $result.comparison = $comparison
-        $result.restore.clusterKept = [bool]$KeepRestoreCluster.IsPresent
+        $result.restore = [pscustomobject]@{ clusterKept = [bool]$KeepRestoreCluster.IsPresent }
     }
 }
 catch {
