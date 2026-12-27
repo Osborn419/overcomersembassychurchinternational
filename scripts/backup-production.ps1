@@ -1012,83 +1012,27 @@ DROP SCHEMA IF EXISTS public CASCADE;
 '@
         Invoke-PsqlTarget -Target $restoreTarget -Query $prepare -NoRowCheck | Out-Null
 
-        $pUnzip = New-Object System.Diagnostics.Process
-        $pUnzip.StartInfo.FileName = $SevenZip
-        $pUnzip.StartInfo.Arguments = 'x -so -y -bd -bso0 -p"' + $arcPass + '" "' + $Archive + '"'
-        $pUnzip.StartInfo.UseShellExecute = $false
-        $pUnzip.StartInfo.RedirectStandardOutput = $true
-        $pUnzip.StartInfo.CreateNoWindow = $true
-
-        $restoreArgs = @('-h', '127.0.0.1', '-p', $RestorePort.ToString(), '-U', 'postgres', '-d', $RestoreDatabase, '--no-owner', '--exit-on-error') -join ' '
-        $pRestore = New-Object System.Diagnostics.Process
-        $pRestore.StartInfo.FileName = $PgRestorePath
-        $pRestore.StartInfo.Arguments = $restoreArgs
-        $pRestore.StartInfo.UseShellExecute = $false
-        $pRestore.StartInfo.RedirectStandardInput = $true
-        $pRestore.StartInfo.RedirectStandardError = $true
-        $pRestore.StartInfo.CreateNoWindow = $true
-
-        $restoreError = ''
-        try {
-            $null = $pUnzip.Start()
-            $null = $pRestore.Start()
-
-            # Before anything reaches pg_restore, the decrypted stream must open with the
-            # PostgreSQL custom-format magic. If it does not, say so with the first bytes,
-            # rather than let pg_restore report only that the input is not an archive.
-            $unzipOut = $pUnzip.StandardOutput.BaseStream
-            $magic = New-Object byte[] 5
-            $got = 0
-            while ($got -lt 5) {
-                $read = $unzipOut.Read($magic, $got, 5 - $got)
-                if ($read -le 0) { break }
-                $got = $got + $read
-            }
-            $expectedMagic = [System.Text.Encoding]::ASCII.GetBytes('PGDMP')
-            $magicOk = ($got -eq 5)
-            if ($magicOk) { for ($i = 0; $i -lt 5; $i++) { if ($magic[$i] -ne $expectedMagic[$i]) { $magicOk = $false } } }
-            if (-not $magicOk) {
-                $firstBytes = @(); for ($i = 0; $i -lt $got; $i++) { $firstBytes += ('{0:X2}' -f $magic[$i]) }
-                throw ('The decrypted archive does not open with the PostgreSQL custom-format header PGDMP. First bytes: ' + ($firstBytes -join ' '))
-            }
-            $pRestore.StandardInput.BaseStream.Write($magic, 0, 5)
-            $unzipOut.CopyTo($pRestore.StandardInput.BaseStream, 81920)
-            $restoreStreamOk = $true
+        # The archive is decrypted and piped into pg_restore by the shell, not by two .NET
+        # processes: on Windows PowerShell 5.1, pg_restore rejects a stdin pipe that .NET
+        # creates, but reads one made by cmd.exe correctly (see Invoke-ShellLineToLog).
+        # The passphrase reaches 7-Zip from the environment, never the command text.
+        if ($arcPass.Contains('"')) {
+            Stop-Run -Code 5 -Message 'The archive passphrase contains a double quote, which the restore pipeline cannot pass to 7-Zip. It is not a proven backup.'
         }
-        catch {
-            $restoreError = $_.Exception.Message
-        }
-        finally {
-            if ($pRestore -and $pRestore.StartInfo.RedirectStandardInput) {
-                try { $pRestore.StandardInput.BaseStream.Close() } catch { }
-            }
-            foreach ($proc in @($pUnzip, $pRestore)) {
-                if (-not $proc) { continue }
-                try {
-                    if (-not $proc.HasExited -and -not $proc.WaitForExit(600000)) { $proc.Kill() }
-                    $null = $proc.WaitForExit(10000)
-                }
-                catch { }
-            }
-        }
+        if (-not (Test-Path -LiteralPath $ToolLogDir)) { $null = New-Item -ItemType Directory -Path $ToolLogDir -Force }
+        $sevenZipLog = Join-Path $ToolLogDir 'restore-7zip.log'
+        $pgRestoreLog = Join-Path $ToolLogDir 'restore-pg_restore.log'
+        $line = (ConvertTo-ToolArgument -Value $SevenZip) + ' x -so -y -bd -bso0 ' + (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' ' + (ConvertTo-ToolArgument -Value $Archive) + ' ' + (Get-ShellNullInput) + ' 2>' + (ConvertTo-ToolArgument -Value $sevenZipLog) + ' | ' + (ConvertTo-ToolArgument -Value $PgRestorePath) + ' -h 127.0.0.1 -p ' + [string]$RestorePort + ' -U postgres -d ' + (ConvertTo-ToolArgument -Value $RestoreDatabase) + ' --no-owner --exit-on-error >' + (ConvertTo-ToolArgument -Value $pgRestoreLog) + ' 2>&1'
 
-        if ($pUnzip -and $pUnzip.HasExited) { $unzipExit = $pUnzip.ExitCode }
-        if ($pRestore -and $pRestore.HasExited) { $restoreExit = $pRestore.ExitCode }
-
-        $stderrText = ''
-        if ($pRestore -and $pRestore.StartInfo.RedirectStandardError) {
-            try { $stderrText = $pRestore.StandardError.ReadToEnd() } catch { }
-        }
-        if ($stderrText -and $stderrText.Trim().Length -gt 0) { Write-Note ('pg_restore said: ' + $stderrText.Trim()) }
-
-        $result.restore = [pscustomobject]@{
-            port = $RestorePort; database = $RestoreDatabase; unzipExit = $unzipExit; restoreExit = $restoreExit; clusterKept = $false
-        }
-
-        if (-not $restoreStreamOk -or $unzipExit -ne 0 -or $restoreExit -ne 0) {
-            $reason = 'stream copy failed: ' + $restoreError
-            if ($restoreStreamOk) { $reason = '7-Zip exit ' + $unzipExit + ', pg_restore exit ' + $restoreExit }
-            Stop-Run -Code 5 -Message ('The archive did not restore (' + $reason + '). It is not a proven backup.')
+        Write-Step ('restoring: 7-Zip decrypts into pg_restore on 127.0.0.1:' + $RestorePort + ' (up to 2 hours)')
+        $pipe = Invoke-ShellLineToLog -CommandLine $line -Environment @{ OECI_ARC_PASS = $arcPass } -LogFile $pgRestoreLog -TimeoutSeconds 7200
+        $restoreExit = $pipe.ExitCode
+        $unzipExit = 'in pipeline'
+        if ($pipe.Output.Length -gt 0) { Write-Note ('pg_restore said: ' + $pipe.Output) }
+        if ($pipe.TimedOut -or $restoreExit -ne 0) {
+            $reason = 'pg_restore exit ' + $restoreExit
+            if ($pipe.TimedOut) { $reason = 'the restore did not finish within 2 hours' }
+            Stop-Run -Code 5 -Message ('The archive did not restore (' + $reason + '). Logs: ' + $pgRestoreLog + ' and ' + $sevenZipLog + '. It is not a proven backup.')
         }
         Add-Check -Name 'archive restored into a disposable database' -Ok $true -Detail ('port ' + $RestorePort + ', pg_restore 0')
 

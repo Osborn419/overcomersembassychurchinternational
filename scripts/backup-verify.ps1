@@ -211,60 +211,78 @@ function ConvertTo-ToolArgument {
     return $Value
 }
 
-function Invoke-ToolToLog {
+function Test-OnWindowsHost {
+    return ($env:OS -eq 'Windows_NT')
+}
+
+function Get-ShellNullInput {
+    <# The redirection that gives a command an empty stdin, for the current shell. #>
+    if (Test-OnWindowsHost) { return '<nul' }
+    return '</dev/null'
+}
+
+function Format-ShellEnvArgument {
     <#
-      Runs one PostgreSQL or 7-Zip tool for a step that must never wait forever,
-      and returns its exit code, whether it timed out, and its output.
-
-      Why it exists. Windows PowerShell 5.1 captures a native command's stdout
-      through a pipe, even when the output is assigned to $null or redirected to a
-      file. A server started by pg_ctl inherits that pipe. pg_ctl returns once the
-      server is ready, but PowerShell keeps waiting for the pipe to close, and it
-      never closes while the server runs. The script then appears to hang with no
-      output. Reproduced on windows-latest, Windows PowerShell 5.1, PostgreSQL 17.12.
-
-      So the tool is started by a shell that sends its stdout and stderr straight to
-      a log file, with stdin from nul. Nothing is left for PowerShell to wait on
-      except the tool itself, and that wait is bounded by -TimeoutSeconds.
-
-      On timeout the process tree is killed and the caller is told. Whether a server
-      the tool started is still running is for the caller's cleanup to establish,
-      from the data directory and port, never assumed here.
+      A command-line argument whose value is read from an environment variable, so a
+      secret never appears in the command text. The shell expands it once, inside
+      double quotes, and does not interpret the value. Names are fixed by the caller.
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)][string]$Prefix,
+        [Parameter(Mandatory)][string]$Name
+    )
+    if ($Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw 'Invalid environment variable name.' }
+    if (Test-OnWindowsHost) { return ('"' + $Prefix + '%' + $Name + '%"') }
+    return ('"' + $Prefix + '$' + $Name + '"')
+}
+
+function Invoke-ShellLineToLog {
+    <#
+      Runs one complete command line through the platform shell, for a step that must
+      never wait forever, and returns its exit code, whether it timed out, and the
+      text of LogFile. The caller builds the line, including every redirection and any
+      pipeline; this function adds none, so a pipeline keeps its own stdout and stderr.
+
+      Why the shell and not a .NET process. Windows PowerShell 5.1 captures a native
+      command's stdout through a pipe, even when the output is assigned to $null or
+      redirected to a file. A server started by pg_ctl inherits that pipe, and
+      PowerShell then waits for it to close, which it never does while the server
+      runs. Launching through the shell, with redirections to files, leaves nothing
+      for PowerShell to wait on except the command itself, and that wait is bounded by
+      -TimeoutSeconds. Pipelines are also built by the shell: on Windows PowerShell 5.1
+      a pipe that .NET creates for pg_restore's stdin is rejected by pg_restore, while
+      a pipe made by cmd.exe is read correctly.
+
+      Environment variables are passed to the child only, never to this session.
+
+      On timeout the process tree is killed and the caller is told. Whether a server it
+      started is still running is for the caller's cleanup to establish, from the data
+      directory and port, never assumed here.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$CommandLine,
+        [hashtable]$Environment = @{},
         [Parameter(Mandatory)][string]$LogFile,
         [int]$TimeoutSeconds = 120
     )
 
-    $logDir = Split-Path -Parent $LogFile
-    if (-not (Test-Path -LiteralPath $logDir)) { $null = New-Item -ItemType Directory -Path $logDir -Force }
-    if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
-
-    $onWindows = ($env:OS -eq 'Windows_NT')
-    $parts = New-Object System.Collections.ArrayList
-    [void]$parts.Add((ConvertTo-ToolArgument -Value $FilePath))
-    foreach ($argument in $Arguments) { [void]$parts.Add((ConvertTo-ToolArgument -Value ([string]$argument))) }
-    $logArg = ConvertTo-ToolArgument -Value $LogFile
-
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
+    foreach ($key in @($Environment.Keys)) { $start.EnvironmentVariables[[string]$key] = [string]$Environment[$key] }
 
-    if ($onWindows) {
-        $command = (@($parts) -join ' ') + ' <nul >' + $logArg + ' 2>&1'
+    if (Test-OnWindowsHost) {
         $comspec = $env:ComSpec
         if ([string]::IsNullOrEmpty($comspec)) { $comspec = Join-Path $env:SystemRoot 'System32\cmd.exe' }
         $start.FileName = $comspec
-        $start.Arguments = '/d /s /c "' + $command + '"'
+        $start.Arguments = '/d /s /c "' + $CommandLine + '"'
     }
     else {
-        $command = (@($parts) -join ' ') + ' </dev/null >' + $logArg + ' 2>&1'
         $start.FileName = '/bin/sh'
         $null = $start.ArgumentList.Add('-c')
-        $null = $start.ArgumentList.Add($command)
+        $null = $start.ArgumentList.Add($CommandLine)
     }
 
     $process = New-Object System.Diagnostics.Process
@@ -278,7 +296,7 @@ function Invoke-ToolToLog {
     }
     else {
         $timedOut = $true
-        if ($onWindows) {
+        if (Test-OnWindowsHost) {
             try { $null = & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $process.Id /T /F 2>$null } catch { }
         }
         try { $process.Kill() } catch { }
@@ -293,4 +311,30 @@ function Invoke-ToolToLog {
         if ($null -ne $raw) { $text = ([string]$raw).Trim() }
     }
     return [pscustomobject]@{ ExitCode = $exitCode; TimedOut = $timedOut; Output = $text; LogFile = $LogFile }
+}
+
+function Invoke-ToolToLog {
+    <#
+      Runs one PostgreSQL or 7-Zip tool: its arguments are quoted for the shell, its
+      stdout and stderr go to LogFile, and its stdin is empty. Returns the same shape
+      as Invoke-ShellLineToLog. See that function for why the shell is used.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)][string]$LogFile,
+        [int]$TimeoutSeconds = 120
+    )
+
+    $logDir = Split-Path -Parent $LogFile
+    if (-not (Test-Path -LiteralPath $logDir)) { $null = New-Item -ItemType Directory -Path $logDir -Force }
+    if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
+
+    $parts = New-Object System.Collections.ArrayList
+    [void]$parts.Add((ConvertTo-ToolArgument -Value $FilePath))
+    foreach ($argument in $Arguments) { [void]$parts.Add((ConvertTo-ToolArgument -Value ([string]$argument))) }
+    $line = (@($parts) -join ' ') + ' ' + (Get-ShellNullInput) + ' >' + (ConvertTo-ToolArgument -Value $LogFile) + ' 2>&1'
+
+    return Invoke-ShellLineToLog -CommandLine $line -LogFile $LogFile -TimeoutSeconds $TimeoutSeconds
 }
