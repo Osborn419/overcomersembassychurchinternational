@@ -17,8 +17,10 @@ $code = -999
 switch ($Variant) {
   1 { $null = & $pgctl -D $data -l $log -o $opts -w start; $code = $LASTEXITCODE }
   2 { & $pgctl -D $data -l $log -o $opts -w start > (Join-Path $Root 'pgctl-2.out') 2>&1; $code = $LASTEXITCODE }
-  4 {
-      $cmdline = '"' + $pgctl + '" -D "' + $data + '" -l "' + $log + '" -o "' + $opts + '" -w start <nul >"' + (Join-Path $Root 'pgctl-4.out') + '" 2>&1'
+  { $_ -eq 4 -or $_ -eq 5 } {
+      $stdin = ' <nul '
+      if ($Variant -eq 5) { $stdin = ' ' }
+      $cmdline = '"' + $pgctl + '" -D "' + $data + '" -l "' + $log + '" -o "' + $opts + '" -w start' + $stdin + '>"' + (Join-Path $Root ('pgctl-' + $Variant + '.out')) + '" 2>&1'
       $p = New-Object System.Diagnostics.Process
       $p.StartInfo.FileName = $env:ComSpec
       $p.StartInfo.Arguments = '/d /s /c "' + $cmdline + '"'

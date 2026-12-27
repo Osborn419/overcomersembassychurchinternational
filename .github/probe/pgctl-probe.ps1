@@ -2,7 +2,7 @@ param([string]$PgBin, [string]$Root)
 $ErrorActionPreference = 'Continue'
 $child = Join-Path $PSScriptRoot 'pgctl-probe-child.ps1'
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
-foreach ($variant in @(1, 2, 4)) {
+foreach ($variant in @(5, 4)) {
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $child, '-Variant', [string]$variant, '-PgBin', ('"' + $PgBin + '"'), '-Root', $Root) -NoNewWindow -PassThru
     $exited = $p.WaitForExit(150000)
     if (-not $exited) {
