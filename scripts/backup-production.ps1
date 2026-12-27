@@ -1014,7 +1014,7 @@ DROP SCHEMA IF EXISTS public CASCADE;
 
         $pUnzip = New-Object System.Diagnostics.Process
         $pUnzip.StartInfo.FileName = $SevenZip
-        $pUnzip.StartInfo.Arguments = 'x -so -y -bd -p"' + $arcPass + '" "' + $Archive + '"'
+        $pUnzip.StartInfo.Arguments = 'x -so -y -bd -bso0 -p"' + $arcPass + '" "' + $Archive + '"'
         $pUnzip.StartInfo.UseShellExecute = $false
         $pUnzip.StartInfo.RedirectStandardOutput = $true
         $pUnzip.StartInfo.CreateNoWindow = $true

@@ -280,7 +280,7 @@ DROP SCHEMA public CASCADE;
     # readable on their own.
     $pUnzip = New-Object System.Diagnostics.Process
     $pUnzip.StartInfo.FileName               = $SevenZip
-    $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -p"' + $archivePass + '" "' + $Archive + '"'
+    $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -bso0 -p"' + $archivePass + '" "' + $Archive + '"'
     $pUnzip.StartInfo.UseShellExecute        = $false
     $pUnzip.StartInfo.RedirectStandardOutput = $true
     $pUnzip.StartInfo.CreateNoWindow         = $true
