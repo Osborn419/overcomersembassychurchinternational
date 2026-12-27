@@ -68,6 +68,7 @@ test("a production-shaped database is a GO, with the exposure reported", async (
     "013_pastor_biography",
     "014_client_role_lockdown",
     "015_programme_promotion_audio",
+    "016_academy_ai_and_best_scores",
   ]);
   assert.equal(report.ledger.length, 9);
   assert.equal(report.roles.length, 3, "the Supabase roles are present");
@@ -134,7 +135,7 @@ test("a partially applied release is a warning, not a silent GO", async (t) => {
     report.findings.some((finding) => finding.code === "already-applied"),
     "the partial state is called out",
   );
-  assert.equal(report.verdict, "GO", "nothing blocks the remaining three");
+  assert.equal(report.verdict, "GO", "nothing blocks the remaining migrations");
 });
 
 test("a ledger entry this codebase does not know stops the release", async (t) => {

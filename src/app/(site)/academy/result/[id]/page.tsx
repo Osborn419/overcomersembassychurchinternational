@@ -54,6 +54,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   const attempt = await queryOne<{
     id: string;
     profile_id: string;
+    quiz_id: string;
     status: string;
     attempt_no: number;
     submitted_at: string | null;
@@ -67,7 +68,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
     teaching_title: string | null;
     pass_mark: number;
   }>(
-    `SELECT a.id, a.profile_id, a.status, a.attempt_no, a.submitted_at, a.score_points,
+    `SELECT a.id, a.profile_id, a.quiz_id, a.status, a.attempt_no, a.submitted_at, a.score_points,
             a.score_possible, a.score_percent, a.passed,
             qz.title AS quiz_title, qz.slug AS quiz_slug, qz.pass_mark,
             t.slug AS teaching_slug, t.title AS teaching_title
@@ -81,30 +82,46 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
   if (!attempt || attempt.profile_id !== actor.id) notFound();
   if (attempt.status === "in_progress") redirect(`/academy/attempt/${attempt.id}`);
 
-  const answers = await q<{
-    question_id: string;
-    prompt: string;
-    options: unknown;
-    correct: unknown;
-    explanation: string | null;
-    selected: unknown;
-    is_correct: boolean;
-    points_awarded: number;
-    points: number;
-    sort_order: number;
-  }>(
-    `SELECT aa.question_id, qs.prompt, qs.options, qs.correct, qs.explanation, aa.selected,
-            aa.is_correct, aa.points_awarded, qs.points, qs.sort_order
-       FROM attempt_answers aa
-       JOIN questions qs ON qs.id = aa.question_id
-      WHERE aa.attempt_id = $1
-      ORDER BY qs.sort_order ASC`,
-    [attempt.id],
-  );
+  const [answers, officialBest] = await Promise.all([
+    q<{
+      question_id: string;
+      prompt: string;
+      options: unknown;
+      correct: unknown;
+      explanation: string | null;
+      selected: unknown;
+      is_correct: boolean;
+      points_awarded: number;
+      points: number;
+      sort_order: number;
+    }>(
+      `SELECT aa.question_id, qs.prompt, qs.options, qs.correct, qs.explanation, aa.selected,
+              aa.is_correct, aa.points_awarded, qs.points, qs.sort_order
+         FROM attempt_answers aa
+         JOIN questions qs ON qs.id = aa.question_id
+        WHERE aa.attempt_id = $1
+        ORDER BY qs.sort_order ASC`,
+      [attempt.id],
+    ),
+    queryOne<{
+      best_attempt_id: string | null;
+      best_score_percent: number;
+      passed: boolean;
+      attempt_count: number;
+    }>(
+      `SELECT best_attempt_id, best_score_percent, passed, attempt_count
+         FROM quiz_best_scores
+        WHERE profile_id = $1 AND quiz_id = $2`,
+      [actor.id, attempt.quiz_id],
+    ),
+  ]);
 
   const percent = attempt.score_percent ?? 0;
   const passed = attempt.passed ?? false;
   const ring = Math.min(100, Math.max(0, percent));
+  const bestPercent = officialBest?.best_score_percent ?? percent;
+  const isOfficialBest = !officialBest || officialBest.best_attempt_id === attempt.id || percent >= bestPercent;
+  const totalAttempts = officialBest?.attempt_count ?? attempt.attempt_no;
 
   return (
     <div className="bg-canvas">
@@ -165,9 +182,24 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
               </ButtonLink>
             </div>
 
-            <div className="mt-6 rounded-xl border border-rule bg-subtle px-4 py-3">
-              <p className="text-[12.5px] leading-relaxed text-muted">
-                Your score has been added to{" "}
+            <div className="mt-6 rounded-xl border border-rule bg-subtle px-4 py-3 space-y-1">
+              <p className="text-[12.5px] leading-relaxed text-fg">
+                {isOfficialBest ? (
+                  <>
+                    Official recorded best score:{" "}
+                    <span className="font-semibold">{bestPercent}%</span>{" "}
+                    (this attempt).
+                  </>
+                ) : (
+                  <>
+                    Official recorded best score remains{" "}
+                    <span className="font-semibold">{bestPercent}%</span>. This lower attempt ({percent}%) is
+                    preserved in your history and does not reduce your official score.
+                  </>
+                )}
+              </p>
+              <p className="text-[12px] leading-relaxed text-muted">
+                Recorded attempts: <span className="font-semibold text-fg">{totalAttempts}</span> (counted separately from your official score). Only your highest score per assessment counts in{" "}
                 <span className="font-semibold text-fg">{periodLabel(periodKey(new Date()))}</span>{" "}
                 participation. Rankings reflect learning effort only — never spiritual worth.
               </p>

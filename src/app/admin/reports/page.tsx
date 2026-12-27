@@ -25,11 +25,20 @@ export default async function ReportsAdminPage({
 
   const [monthly, growth, quizStats, prayerStats, report] = await Promise.all([
     q<{ period: string; members: number; attempts: number; average: number }>(
-      `SELECT period, COUNT(DISTINCT profile_id)::int AS members,
-              COUNT(*)::int AS attempts,
-              COALESCE(ROUND(AVG(score_percent)), 0)::int AS average
-         FROM attempts
-        WHERE status = 'submitted' AND period = ANY($1::text[])
+      `WITH per_quiz_best AS (
+         SELECT period, profile_id, quiz_id, MAX(score_percent)::int AS best_percent,
+                COUNT(*)::int AS attempt_count
+           FROM attempts
+          WHERE status IN ('submitted', 'expired')
+            AND score_percent IS NOT NULL
+            AND period = ANY($1::text[])
+          GROUP BY period, profile_id, quiz_id
+       )
+       SELECT period,
+              COUNT(DISTINCT profile_id)::int AS members,
+              COALESCE(SUM(attempt_count), 0)::int AS attempts,
+              COALESCE(ROUND(AVG(best_percent)), 0)::int AS average
+         FROM per_quiz_best
         GROUP BY period ORDER BY period DESC`,
       [recentPeriods(6)],
     ),
@@ -39,15 +48,23 @@ export default async function ReportsAdminPage({
         WHERE created_at > now() - interval '6 months'
         GROUP BY 1 ORDER BY 1 ASC`,
     ),
-    readRows<{ quiz_title: string; attempts: number; average: number | null; pass_rate: number | null }>(
+    readRows<{
+      quiz_title: string;
+      participants: number;
+      attempts: number;
+      average: number | null;
+      pass_rate: number | null;
+    }>(
       await q(
-        `SELECT qz.title AS quiz_title, COUNT(a.id)::int AS attempts,
-                ROUND(AVG(a.score_percent))::int AS average,
-                ROUND(100.0 * COUNT(*) FILTER (WHERE a.passed) / NULLIF(COUNT(*), 0))::int AS pass_rate
+        `SELECT qz.title AS quiz_title,
+                COUNT(qbs.profile_id)::int AS participants,
+                COALESCE(SUM(qbs.attempt_count), 0)::int AS attempts,
+                ROUND(AVG(qbs.best_score_percent))::int AS average,
+                ROUND(100.0 * COUNT(*) FILTER (WHERE qbs.passed) / NULLIF(COUNT(*), 0))::int AS pass_rate
            FROM quizzes qz
-           JOIN attempts a ON a.quiz_id = qz.id AND a.status = 'submitted'
+           JOIN quiz_best_scores qbs ON qbs.quiz_id = qz.id
           GROUP BY qz.title
-          ORDER BY attempts DESC LIMIT 10`,
+          ORDER BY participants DESC, attempts DESC LIMIT 10`,
       ),
     ),
     q<{ open: number; total: number }>(
@@ -97,7 +114,7 @@ export default async function ReportsAdminPage({
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           { label: "New members", value: String(report.membership.joined), hint: `${report.membership.active} active in total` },
-          { label: "Marked attempts", value: String(report.academy.attempts), hint: `${report.academy.average ?? 0}% average` },
+          { label: "Best-score average", value: `${report.academy.average ?? 0}%`, hint: `${report.academy.participants} participant-quiz · ${report.academy.attempts} attempts` },
           { label: "Programme registrations", value: String(report.programmes.registrations), hint: `${report.programmes.published} programmes published` },
           { label: "Messages received", value: String(report.communication.received), hint: `${report.communication.handled} handled` },
         ].map((item) => (
@@ -159,13 +176,17 @@ export default async function ReportsAdminPage({
         <section className="card overflow-hidden">
           <div className="border-b border-rule px-5 py-4">
             <h2 className="text-[13px] font-semibold text-fg">Most taken assessments</h2>
+            <p className="mt-0.5 text-[11px] text-muted">
+              Average and pass rate count each participant once per assessment using their best score. Attempts are tracked separately.
+            </p>
           </div>
           <table className="data-table">
             <thead>
               <tr>
                 <th>Assessment</th>
+                <th>Participants</th>
                 <th>Attempts</th>
-                <th>Average</th>
+                <th>Best avg</th>
                 <th>Pass</th>
               </tr>
             </thead>
@@ -173,6 +194,7 @@ export default async function ReportsAdminPage({
               {quizStats.map((row) => (
                 <tr key={row.quiz_title}>
                   <td className="text-[12px] text-ink/85">{row.quiz_title}</td>
+                  <td className="text-[12px] text-muted">{row.participants}</td>
                   <td className="text-[12px] text-muted">{row.attempts}</td>
                   <td className="text-[12px] text-muted">{row.average ?? 0}%</td>
                   <td className="text-[12px] text-muted">{row.pass_rate ?? 0}%</td>
@@ -180,7 +202,7 @@ export default async function ReportsAdminPage({
               ))}
               {quizStats.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="py-6 text-center text-[12px] text-muted">
+                  <td colSpan={5} className="py-6 text-center text-[12px] text-muted">
                     No marked attempts yet.
                   </td>
                 </tr>

@@ -39,15 +39,23 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
   const myBest = actor && teaching.quiz
     ? await queryOne<{ best: number; attempts: number }>(
-        `SELECT MAX(score_percent)::int AS best, COUNT(*)::int AS attempts
-           FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status IN ('submitted','expired')`,
+        `SELECT best_score_percent AS best, attempt_count AS attempts
+           FROM quiz_best_scores WHERE profile_id = $1 AND quiz_id = $2`,
+        [actor.id, teaching.quiz.id],
+      )
+    : null;
+
+  const myAttemptsUsed = actor && teaching.quiz
+    ? await queryOne<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM attempts WHERE profile_id = $1 AND quiz_id = $2`,
         [actor.id, teaching.quiz.id],
       )
     : null;
 
   const lastResult = actor && teaching.quiz
     ? await queryOne<{ id: string }>(
-        `SELECT id FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status = 'submitted'
+        `SELECT id FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status IN ('submitted','expired')
+          AND score_percent IS NOT NULL
           ORDER BY submitted_at DESC LIMIT 1`,
         [actor.id, teaching.quiz.id],
       )
@@ -185,7 +193,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
                         quizId={teaching.quiz.id}
                         slug={teaching.slug}
                         maxAttempts={teaching.quiz.max_attempts}
-                        usedAttempts={myBest?.attempts ?? 0}
+                        usedAttempts={myAttemptsUsed?.count ?? 0}
                       />
                     ) : (
                       <div className="flex flex-wrap items-center gap-3">

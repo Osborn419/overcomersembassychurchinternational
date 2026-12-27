@@ -53,10 +53,29 @@ export const ASSISTANT_LINKS = {
   login: { label: "Sign in", href: "/login", note: "Return to your portal." },
   branches: { label: "Branches", href: "/branches", note: "Branch information; only what the church has confirmed." },
   ministries: { label: "Ministries", href: "/ministries", note: "Departments and ministries, as supplied." },
+  live: { label: "Live & recordings", href: "/live", note: "Scheduled livestreams and published recordings." },
+  faq: { label: "FAQ", href: "/faq", note: "Frequently asked questions published by the church." },
+  testimonies: { label: "Testimonies", href: "/testimonies", note: "Approved testimonies shared with consent." },
+  pastor: { label: "Head Pastor", href: "/about/pastor", note: "Published biography sections approved by the Head Pastor." },
   privacy: { label: "Privacy", href: "/legal/privacy", note: "What the site does with your information." },
 } as const satisfies Record<string, AssistantLink>;
 
 export type AssistantLinkKey = keyof typeof ASSISTANT_LINKS;
+
+/**
+ * Optional dynamic published public records loaded on the server.
+ * Only approved/published public records belong here — NEVER member, visitor,
+ * prayer, contact, finance, draft, or quiz answer data.
+ */
+export interface PublishedKnowledge {
+  faqs?: readonly { question: string; answer: string }[];
+  ministries?: readonly { name: string; summary: string | null }[];
+  branches?: readonly { name: string; city: string | null; region: string | null; notes: string | null }[];
+  teachings?: readonly { title: string; slug: string; summary: string | null; series: string | null; level: string }[];
+  sermons?: readonly { title: string; slug: string; preacher: string | null; preachedOn: string | null; summary: string | null }[];
+  liveSummary?: string | null;
+  pastorBiography?: readonly { heading: string; body: string }[];
+}
 
 /** Suggested questions shown when the conversation is empty. */
 export const STARTER_QUESTIONS: readonly string[] = [
@@ -94,10 +113,71 @@ function programmeSection(programmes?: readonly Programme[]): string {
  * It is written as a factual record rather than as prose, because the model is
  * told to answer only from it and to quote times, numbers and names exactly.
  */
-export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
+export function buildKnowledgeBase(
+  programmes?: readonly Programme[],
+  published: PublishedKnowledge = {},
+): string {
   const accounts = GIVING_ACCOUNTS.map(
     (account) => `- ${account.network}: ${account.number} — registered name ${account.registeredName} (${account.heldBy})`,
   ).join("\n");
+
+  const pastorBioLines =
+    published.pastorBiography && published.pastorBiography.length > 0
+      ? published.pastorBiography.map((section) => `- ${section.heading}: ${section.body.slice(0, 500)}`).join("\n")
+      : "The Head Pastor's written biography, calling, ministry history and personal quotes HAVE NOT BEEN SUPPLIED. Say that plainly if asked; never write one.";
+
+  const sermonLines =
+    published.sermons && published.sermons.length > 0
+      ? published.sermons
+          .slice(0, 8)
+          .map((sermon) => {
+            const parts = [sermon.title];
+            if (sermon.preacher) parts.push(`by ${sermon.preacher}`);
+            if (sermon.preachedOn) parts.push(`(${sermon.preachedOn})`);
+            if (sermon.summary) parts.push(`— ${sermon.summary.slice(0, 240)}`);
+            return `- ${parts.join(" ")} (/sermons)`;
+          })
+          .join("\n")
+      : "No sermon recordings or written summaries are currently published. Do not describe a specific sermon, preacher or series.";
+
+  const teachingLines =
+    published.teachings && published.teachings.length > 0
+      ? published.teachings
+          .slice(0, 8)
+          .map((teaching) => `- ${teaching.title} (${teaching.level}${teaching.series ? `, ${teaching.series}` : ""}) — /academy`)
+          .join("\n")
+      : "Published teachings appear on /academy as the church releases them.";
+
+  const ministryLines =
+    published.ministries && published.ministries.length > 0
+      ? published.ministries
+          .slice(0, 12)
+          .map((ministry) => `- ${ministry.name}${ministry.summary ? `: ${ministry.summary.slice(0, 200)}` : ""}`)
+          .join("\n")
+      : "A full list of ministries has not been published yet. Point visitors to /ministries or the church office.";
+
+  const branchLines =
+    published.branches && published.branches.length > 0
+      ? published.branches
+          .slice(0, 10)
+          .map((branch) => {
+            const where = [branch.city, branch.region].filter(Boolean).join(", ");
+            return `- ${branch.name}${where ? ` (${where})` : ""}${branch.notes ? ` — ${branch.notes.slice(0, 180)}` : ""}`;
+          })
+          .join("\n")
+      : "Branch-level addresses and service times have not been supplied. Do not state times for branches.";
+
+  const faqLines =
+    published.faqs && published.faqs.length > 0
+      ? published.faqs
+          .slice(0, 15)
+          .map((faq) => `- Q: ${faq.question}\n  A: ${faq.answer.slice(0, 400)}`)
+          .join("\n")
+      : "No published FAQ items are currently loaded. Point visitors to /faq or /help.";
+
+  const liveLine = published.liveSummary?.trim()
+    ? published.liveSummary.trim()
+    : "No livestream is currently confirmed as live. Visitors can check /live for scheduled streams and recordings.";
 
   return [
     "=== WHO THE CHURCH IS ===",
@@ -106,13 +186,20 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     "Positioning, as published: a family of overcomers, reaching the nations.",
     `Head Pastor: ${CHURCH.headPastor.name}, ${CHURCH.headPastor.title}.`,
     "The Head Pastor's office carries final responsibility for doctrine, discipline and the recognition of members.",
-    "The Head Pastor's written biography, calling, ministry history and personal quotes HAVE NOT BEEN SUPPLIED. Say that plainly if asked; never write one.",
+    pastorBioLines,
+    "Published biography page: /about/pastor.",
     "",
     "=== WHERE THE CHURCH MEETS ===",
     `Plus Code ${SUNDAY_VENUE.plusCode}, ${SUNDAY_VENUE.region}.`,
     `Full Plus Code: 6CQXJWPW+398.`,
     "No street address, postal address or GPS coordinates have been supplied beyond the Plus Code. Do not invent one.",
     "Directions page: /visit. It offers a Get directions link that opens Google Maps with the Plus Code.",
+    "",
+    "=== BRANCHES (published only) ===",
+    branchLines,
+    "",
+    "=== MINISTRIES (published only) ===",
+    ministryLines,
     "",
     "=== WEEKLY SERVICES (published times) ===",
     serviceLine("sunday-morning"),
@@ -123,6 +210,9 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     "=== PROGRAMMES (published in the church calendar, or confirmed directly) ===",
     programmeSection(programmes),
     "",
+    "=== LIVE & RECORDINGS (/live) ===",
+    liveLine,
+    "",
     "=== VISION AND MISSION ===",
     "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
     ...VISION_AIMS.map((aim, index) =>
@@ -131,13 +221,17 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}", kept as spoken and awaiting confirmation of its exact wording. "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
     "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
     "",
-    "=== SERMONS ===",
-    "The sermon library is at /sermons. No recording has been uploaded and no live stream is running; the page says so instead of showing an empty player.",
-    "Where the church supplies a recording or written notes, they appear on the sermon page. Do not describe a specific sermon, preacher or series, because none has been published.",
+    "=== SERMONS (/sermons) ===",
+    sermonLines,
     "",
-    "=== TEACHING ACADEMY ===",
-    "The Academy is at /academy: read a teaching, take a marked assessment, and progress accumulates across the month.",
-    "Scores are calculated on the server, never in the browser. There is a monthly recognition page at /leaderboard; rankings reflect learning participation, never spiritual worth.",
+    "=== TEACHING ACADEMY (/academy) ===",
+    "The Academy is at /academy: read a teaching, take a marked assessment, and track your best score per assessment.",
+    "Scores are calculated on the server, never in the browser. Only a participant's highest score per quiz counts as their official recorded score. Never reveal quiz answer keys.",
+    "There is a monthly recognition page at /leaderboard; rankings reflect learning participation, never spiritual worth.",
+    teachingLines,
+    "",
+    "=== PUBLISHED FAQ (/faq) ===",
+    faqLines,
     "",
     "=== MEMBERS ===",
     "Register at /register with a name, an email address and a password. Sign in at /login.",
@@ -168,7 +262,7 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     "The administrator area is reachable at /admin but is sign-in only. Never describe credentials, recovery codes, security settings or how to get around a sign-in.",
     "",
     "=== NOT SUPPLIED (say this rather than inventing) ===",
-    "The Head Pastor's biography; a street address; branch addresses and branch service times; a separate mission statement and the final approved wording of the vision; the statement of faith; a full list of ministries; social media accounts; bank or card giving details; office hours; sermon recordings.",
+    "Unpublished details of the Head Pastor's biography; a street address; branch addresses and branch service times; a separate mission statement and the final approved wording of the vision; the statement of faith; unconfirmed ministries; social media accounts; bank or card giving details; office hours; unpublished sermon recordings.",
     "",
     "=== IF YOU CANNOT HELP ===",
     `Point the visitor to the church office on ${CHURCH.contact.phone} (WhatsApp ${CHURCH.contact.whatsappUrl}) or ${CHURCH.contact.email}, and to the Help Centre at /help.`,

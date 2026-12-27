@@ -2,6 +2,7 @@
 import { q, queryOne } from "@/lib/db";
 import { readRows } from "@/lib/db/normalise";
 import { periodKey } from "@/lib/academy/periods";
+import { rankScores } from "@/lib/academy/scoring";
 
 export interface PortalProfile {
   id: string;
@@ -192,7 +193,7 @@ export interface MyLearning {
 
 export async function getMyLearning(profileId: string): Promise<MyLearning> {
   const period = periodKey(new Date());
-  const [progress, totals, monthly, rank] = await Promise.all([
+  const [progress, totals, monthly, boardRows] = await Promise.all([
     queryOne<{ completed: number; started: number }>(
       `SELECT COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
               COUNT(*)::int AS started
@@ -205,14 +206,30 @@ export async function getMyLearning(profileId: string): Promise<MyLearning> {
          FROM monthly_scores WHERE period = $1 AND profile_id = $2`,
       [period, profileId],
     ),
-    queryOne<{ position: number; total: number }>(
-      `SELECT (SELECT COUNT(*)::int + 1 FROM monthly_scores
-                WHERE period = $1 AND points > COALESCE((
-                  SELECT points FROM monthly_scores WHERE period = $1 AND profile_id = $2), -1)) AS position,
-              (SELECT COUNT(*)::int FROM monthly_scores WHERE period = $1) AS total`,
-      [period, profileId],
+    q<{
+      profile_id: string;
+      points: number;
+      quizzes_completed: number;
+      perfect_scores: number;
+      best_percent: number;
+      first_completion: string | null;
+    }>(
+      `SELECT ms.profile_id, ms.points, ms.quizzes_completed, ms.perfect_scores, ms.best_percent,
+              MIN(a.submitted_at) AS first_completion
+         FROM monthly_scores ms
+         LEFT JOIN attempts a
+           ON a.profile_id = ms.profile_id
+          AND a.status IN ('submitted', 'expired')
+          AND a.score_percent IS NOT NULL
+          AND a.period = $2
+        WHERE ms.period = $1
+        GROUP BY ms.profile_id, ms.points, ms.quizzes_completed, ms.perfect_scores, ms.best_percent`,
+      [period, period],
     ),
   ]);
+
+  const ranked = rankScores(boardRows);
+  const myRank = ranked.find((row) => row.profile_id === profileId)?.rank ?? null;
 
   return {
     completed: Number(progress?.completed ?? 0),
@@ -221,8 +238,8 @@ export async function getMyLearning(profileId: string): Promise<MyLearning> {
     monthPoints: Number(monthly?.points ?? 0),
     monthQuizzes: Number(monthly?.quizzes ?? 0),
     bestPercent: Number(monthly?.best ?? 0),
-    rank: rank?.position && Number(rank.total) > 0 ? Number(rank.position) : null,
-    totalRanked: Number(rank?.total ?? 0),
+    rank: myRank,
+    totalRanked: ranked.length,
   };
 }
 

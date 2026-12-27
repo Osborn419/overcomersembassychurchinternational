@@ -1427,6 +1427,138 @@ END
 $$;
 `;
 
+const ACADEMY_AI_AND_BEST_SCORES = `
+-- Teaching Academy: AI generation metadata & review workflow on questions --
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS difficulty text NOT NULL DEFAULT 'medium';
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'manual';
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS review_status text NOT NULL DEFAULT 'approved';
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS reviewed_by uuid REFERENCES profiles(id) ON DELETE SET NULL;
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE questions
+  ADD COLUMN IF NOT EXISTS source_excerpt text;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_difficulty_check') THEN
+    ALTER TABLE questions ADD CONSTRAINT questions_difficulty_check
+      CHECK (difficulty IN ('easy', 'medium', 'hard'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_origin_check') THEN
+    ALTER TABLE questions ADD CONSTRAINT questions_origin_check
+      CHECK (origin IN ('manual', 'ai_generated'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_review_status_check') THEN
+    ALTER TABLE questions ADD CONSTRAINT questions_review_status_check
+      CHECK (review_status IN ('draft', 'approved'));
+  END IF;
+END
+$$;
+
+-- Teaching Academy: authoritative best score per (participant, quiz) -------
+CREATE TABLE IF NOT EXISTS quiz_best_scores (
+  profile_id           uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  quiz_id              uuid NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+  best_attempt_id      uuid REFERENCES attempts(id) ON DELETE SET NULL,
+  best_score_points    integer NOT NULL DEFAULT 0 CHECK (best_score_points >= 0),
+  best_score_possible  integer NOT NULL DEFAULT 0 CHECK (best_score_possible >= 0),
+  best_score_percent   integer NOT NULL DEFAULT 0 CHECK (best_score_percent >= 0 AND best_score_percent <= 100),
+  passed               boolean NOT NULL DEFAULT false,
+  best_achieved_at     timestamptz NOT NULL DEFAULT now(),
+  attempt_count        integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  first_attempt_passed boolean NOT NULL DEFAULT false,
+  first_completed_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at           timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (profile_id, quiz_id)
+);
+
+CREATE INDEX IF NOT EXISTS quiz_best_scores_quiz_rank_idx
+  ON quiz_best_scores (quiz_id, best_score_percent DESC, best_achieved_at ASC, profile_id ASC);
+
+-- Idempotent backfill from finalised historical attempts (never deletes attempts).
+INSERT INTO quiz_best_scores (
+  profile_id,
+  quiz_id,
+  best_attempt_id,
+  best_score_points,
+  best_score_possible,
+  best_score_percent,
+  passed,
+  best_achieved_at,
+  attempt_count,
+  first_attempt_passed,
+  first_completed_at,
+  updated_at
+)
+SELECT
+  best.profile_id,
+  best.quiz_id,
+  best.id,
+  GREATEST(0, COALESCE(best.score_points, 0)),
+  GREATEST(0, COALESCE(best.score_possible, 0)),
+  LEAST(100, GREATEST(0, COALESCE(best.score_percent, 0))),
+  agg.any_passed,
+  COALESCE(best.submitted_at, best.created_at),
+  agg.attempt_count,
+  COALESCE(first_att.passed, false),
+  agg.first_completed_at,
+  now()
+FROM (
+  SELECT DISTINCT ON (profile_id, quiz_id)
+    id, profile_id, quiz_id, score_points, score_possible, score_percent,
+    submitted_at, created_at
+  FROM attempts
+  WHERE status IN ('submitted', 'expired')
+    AND score_percent IS NOT NULL
+  ORDER BY profile_id, quiz_id,
+           score_percent DESC,
+           COALESCE(submitted_at, created_at) ASC,
+           attempt_no ASC,
+           id ASC
+) best
+JOIN (
+  SELECT
+    profile_id,
+    quiz_id,
+    COUNT(*)::int AS attempt_count,
+    BOOL_OR(COALESCE(passed, false)) AS any_passed,
+    MIN(COALESCE(submitted_at, created_at)) AS first_completed_at
+  FROM attempts
+  WHERE status IN ('submitted', 'expired')
+    AND score_percent IS NOT NULL
+  GROUP BY profile_id, quiz_id
+) agg
+  ON agg.profile_id = best.profile_id AND agg.quiz_id = best.quiz_id
+LEFT JOIN (
+  SELECT DISTINCT ON (profile_id, quiz_id)
+    profile_id, quiz_id, passed
+  FROM attempts
+  WHERE status IN ('submitted', 'expired')
+    AND score_percent IS NOT NULL
+  ORDER BY profile_id, quiz_id,
+           attempt_no ASC,
+           COALESCE(submitted_at, created_at) ASC,
+           id ASC
+) first_att
+  ON first_att.profile_id = best.profile_id AND first_att.quiz_id = best.quiz_id
+ON CONFLICT (profile_id, quiz_id) DO NOTHING;
+
+ALTER TABLE quiz_best_scores ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON quiz_best_scores FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1442,4 +1574,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "013_pastor_biography", sql: PASTOR_BIOGRAPHY },
   { name: "014_client_role_lockdown", sql: CLIENT_ROLE_LOCKDOWN },
   { name: "015_programme_promotion_audio", sql: PROGRAMME_PROMOTION_AUDIO },
+  { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
 ];

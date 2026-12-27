@@ -95,7 +95,7 @@ test("shuffle is deterministic per seed and preserves items", () => {
   assert.notDeepEqual(shuffleWithSeed(items, "seed-1"), shuffleWithSeed(items, "seed-2"));
 });
 
-test("scoring rewards participation, best attempts and perfect scores", () => {
+test("scoring rewards participation once per quiz, best attempts and perfect scores", () => {
   const rows = computeScores(
     [
       { profile_id: "p1", quiz_id: "z1", attempt_no: 1, score_percent: 100, passed: true, submitted_at: "2026-01-02T10:00:00Z" },
@@ -105,9 +105,11 @@ test("scoring rewards participation, best attempts and perfect scores", () => {
     DEFAULT_SCORING_RULES,
   );
   const p1 = rows.find((row) => row.profile_id === "p1")!;
-  // participation 3x10 = 30, best per quiz 100 + 80 = 180, perfect bonus 50, first-attempt pass 20
-  assert.equal(p1.points, 30 + 180 + 50 + 20);
+  // participation ONCE per distinct quiz: 2x10 = 20, best per quiz 100 + 80 = 180,
+  // perfect bonus ONCE per quiz = 50, first-attempt pass bonus = 20
+  assert.equal(p1.points, 20 + 180 + 50 + 20);
   assert.equal(p1.quizzes_completed, 2);
+  assert.equal(p1.perfect_scores, 1);
   assert.equal(p1.best_percent, 100);
 });
 

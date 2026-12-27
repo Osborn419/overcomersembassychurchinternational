@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { MIGRATIONS, type MigrationStep } from "@/lib/db/schema";
 import { runRoundTrip } from "@/lib/backup/engine";
 
-/** The exact nine-migration baseline. 010, 012, 013 and 014 are deliberately absent. */
+/** The exact nine-migration baseline. Pending migrations are deliberately absent. */
 export const BASELINE_MIGRATIONS = [
   "002_core",
   "003_engagement",
@@ -42,6 +42,7 @@ export const PENDING_MIGRATIONS = [
   "013_pastor_biography",
   "014_client_role_lockdown",
   "015_programme_promotion_audio",
+  "016_academy_ai_and_best_scores",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;

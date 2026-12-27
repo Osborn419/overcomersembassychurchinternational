@@ -156,6 +156,7 @@ export const KNOWN_LEDGER_STATES: string[][] = [
     "013_pastor_biography",
     "014_client_role_lockdown",
     "015_programme_promotion_audio",
+    "016_academy_ai_and_best_scores",
   ],
 ];
 

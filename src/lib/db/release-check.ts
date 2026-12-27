@@ -1,12 +1,14 @@
 /**
  * Release checks for the pending production migrations.
  *
- * The migrations in `MIGRATIONS` are applied as one ordered set. Four of them have
+ * The migrations in `MIGRATIONS` are applied as one ordered set. Five of them have
  * never been applied to production: `010_message_delivery`, `012_church_operations`,
- * `013_pastor_biography` and `014_client_role_lockdown`. Before they are applied,
- * the database has to be inspected for anything that would make a migration fail
- * halfway — a constraint that already exists, a row that would violate a new
- * NOT NULL, a role that `014` revokes from but which does not exist.
+ * `013_pastor_biography`, `014_client_role_lockdown` and `016_academy_ai_and_best_scores`.
+ * (Number `015` is reserved for PR #30's `015_programme_promotion_audio`, which joins
+ * the combined tree without renumbering.)
+ * Before they are applied, the database has to be inspected for anything that would make
+ * a migration fail halfway — a constraint that already exists, a row that would violate a
+ * new NOT NULL, a role that `014` revokes from but which does not exist.
  *
  * Everything here is read-only. The function takes a `query` function rather than a
  * driver, so the checks can be exercised against an in-memory database in tests and
@@ -45,6 +47,7 @@ export const RELEASE_MIGRATIONS = [
   "013_pastor_biography",
   "014_client_role_lockdown",
   "015_programme_promotion_audio",
+  "016_academy_ai_and_best_scores",
 ];
 
 /** Production's ledger before the release (read-only, verified). */
@@ -99,7 +102,7 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
     findings.push({
       code: "unexpected-pending",
       severity: "blocker",
-      message: `${unexpectedPending.join(", ")} would also be applied. This release is the migrations in RELEASE_MIGRATIONS only.`,
+      message: `${unexpectedPending.join(", ")} would also be applied. This release is the ${RELEASE_MIGRATIONS.length} migrations in RELEASE_MIGRATIONS only.`,
     });
   }
 
