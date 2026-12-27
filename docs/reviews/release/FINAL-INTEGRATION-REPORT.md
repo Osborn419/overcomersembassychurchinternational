@@ -16,15 +16,18 @@ backup, migration or deployment was run in this work.
 | --- | --- | --- |
 | `main` | `0f398a96155c26b255c3d86494f53ddad7473c71` | untouched by this session |
 | PR #22 head — `arena/db6a8615-overcomersembassychurchinterna` | `1bb0479a943c60cf1cbee9956160f3518c66632f` | unchanged (§8 explains why, and the one command that updates it) |
-| This session's branch — `arena/0047f015-overcomersembassychurchinterna` | `572c6640a7e8b174964a3ee7c53e1071861915c2` | pushed, CI verified |
+| This session's branch — `arena/0047f015-overcomersembassychurchinterna` | its tip: `9bf7596` + `572c664` + the commit that adds this report | pushed, CI verified |
 
 Commits added on top of PR #22's head:
 
 1. `9bf7596` — reviewed backup integration transferred, Stage 0 restore fixed,
    `.github/workflows/production-backup.yml` implemented, documentation corrected.
-2. `572c664` — the Stage 0 `initdb` defect that the new CI job found on its first run.
+2. `572c664` — the Stage 0 `initdb` defect that the new CI job found on its first run. **The CI
+   evidence in §6 refers to this commit**, being the last one that changes code.
+3. the commit that adds this file — documentation only: this report and the preflight gate table
+   in `docs/runbooks/remote-backup.md`.
 
-`1bb0479a` **is an ancestor of** `572c664`, so updating PR #22 is a plain fast-forward. No
+`1bb0479a` **is an ancestor of** the current tip, so updating PR #22 is a plain fast-forward. No
 force-push, no rebase, no history rewrite, and no merge into `main`.
 
 ## 2. Files changed — 20 files, +2004 / −280
