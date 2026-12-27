@@ -144,6 +144,39 @@ run against production: no backup repository, token or passphrase exists yet, so
 dispatch stops at the preflight that names the missing owner configuration. That refusal is
 the intended behaviour, not a failure — see the next line.
 
+### The refusal gates, and how they were checked
+
+The workflow cannot be dispatched from a branch that is not the default branch — GitHub only
+offers `workflow_dispatch` for a workflow that exists on the default branch, which is the same
+limitation that makes the operations repository necessary. So the gates were checked by
+**executing the step bodies taken out of the YAML** with a stubbed `gh`, on 2026-12-27. Sixteen
+cases, sixteen as specified; every refusal exits **2**, the preflight code, and nothing in these
+steps opens a database connection:
+
+| Situation | Expected | Result |
+| --- | --- | --- |
+| `confirm` not exactly `backup production` | exit 2 | exit 2 |
+| `confirm` typed correctly | proceed | proceed |
+| `target` empty | exit 2 | exit 2 |
+| `target` not shaped like `owner/repo` | exit 2 | exit 2 |
+| `target` names the application repository itself | exit 2 | exit 2 |
+| `target` names a separate repository | proceed | proceed |
+| `production-backup` environment does not exist | exit 2 | exit 2 |
+| environment exists with no required reviewer | exit 2 | exit 2 |
+| environment exists with a required reviewer | proceed | proceed |
+| none of the four mandatory secrets set | exit 2 | exit 2 |
+| `BACKUP_PASSPHRASE` shorter than 20 characters | exit 2 | exit 2 |
+| all four secrets present and the passphrase long enough | proceed | proceed |
+| destination reports `private: false` | exit 2 | exit 2 |
+| destination metadata unreadable (API failure) | exit 2 | exit 2 |
+| destination metadata is not JSON | exit 2 | exit 2 |
+| destination reports `private: true` | proceed | proceed |
+
+The last three are the point of the gate: an unreadable destination is treated as **not
+approved**, never as probably fine. The same privacy question is asked again by
+`scripts/backup/remote-backup.ts` before it uploads, and it verifies the bytes again after
+upload by downloading the asset and comparing SHA-256 and size.
+
 Exit codes from the script: **2** = preflight refusal (nothing was read), **1** =
 failure at any later step (nothing is published unless the verdict was `verified`).
 
