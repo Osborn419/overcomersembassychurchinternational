@@ -846,7 +846,7 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             PGSSLMODE = $(if ($sourceTarget.Remote) { 'verify-full' } else { 'disable' })
         }
         if ($sourceTarget.Remote) { $dumpEnv['PGSSLROOTCERT'] = [string]$sourceTarget.CaPath }
-        $dumpLine = '(' + (ConvertTo-ToolArgument -Value $PgDump) + ' ' + ($dumpQuoted -join ' ') + ' >' + (ConvertTo-ToolArgument -Value $dumpLog) + ' 2>&1 || echo failed>' + (ConvertTo-ToolArgument -Value $dumpFlag) + ') | ' + (ConvertTo-ToolArgument -Value $SevenZip) + ' a -t7z -mhe=on -mx=9 -bd -y ' + (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' -sioeci.dump ' + (ConvertTo-ToolArgument -Value $Archive) + ' 2>' + (ConvertTo-ToolArgument -Value $zipLog)
+        $dumpLine = '(' + (ConvertTo-ToolArgument -Value $PgDump) + ' ' + ($dumpQuoted -join ' ') + ' 2>' + (ConvertTo-ToolArgument -Value $dumpLog) + ' || echo failed>' + (ConvertTo-ToolArgument -Value $dumpFlag) + ') | ' + (ConvertTo-ToolArgument -Value $SevenZip) + ' a -t7z -mhe=on -mx=9 -bd -y ' + (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' -sioeci.dump ' + (ConvertTo-ToolArgument -Value $Archive) + ' 2>' + (ConvertTo-ToolArgument -Value $zipLog)
 
         $streamError = $null
         $zipRun = $null
