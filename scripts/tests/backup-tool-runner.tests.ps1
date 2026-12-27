@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Regression tests for Invoke-ToolToLog and ConvertTo-ToolArgument in
 scripts/backup-verify.ps1.

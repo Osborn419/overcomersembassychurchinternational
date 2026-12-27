@@ -14,9 +14,10 @@
       4. verify      - a deliberately wrong passphrase must be REJECTED, the real
                        passphrase must open the archive, and 7-Zip must pass its
                        integrity test;
-      5. restore     - the archive is decrypted through a pipe into pg_restore on a
-                       disposable local cluster, which is stopped and deleted
-                       afterwards;
+      5. restore     - the archive is decrypted to a dump file in this run's work
+                       folder (owner-only access), checked for the PGDMP signature,
+                       restored into a disposable local cluster, and the dump file is
+                       deleted on every path (see docs/OPERATIONS.md, Residual risks);
       6. compare     - table set, row counts, per-table row digests, RLS flags,
                        client-role privileges, policies, constraints, sequences and
                        the migration ledger, source against restore;
@@ -140,6 +141,29 @@ Set-StrictMode -Version 2.0
 # ------------------------------------------------------------------ exit codes
 $script:ExitCode = 1
 $script:Stage = 'preflight'
+
+function Set-OwnerOnlyFile {
+    <#
+      Creates an empty file that only the current account can read, before any plaintext
+      is written to it. Windows: inheritance is removed and only the current user's SID
+      keeps full control. Other systems: mode 600. Throws if the restriction cannot be
+      applied, so no plaintext is ever written to a file that others can read.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] 0))
+    $quoted = '"' + $Path + '"'
+    if (Test-OnWindowsHost) {
+        $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+        $r = Invoke-CapturedProcess -FilePath $icacls -Arguments @($quoted, '/inheritance:r', '/grant:r', ('*' + $sid + ':F')) -TimeoutSeconds 60
+        if ($r.ExitCode -ne 0) { throw ('icacls could not restrict the decrypted dump (exit ' + $r.ExitCode + ').') }
+    }
+    else {
+        $r = Invoke-CapturedProcess -FilePath '/bin/chmod' -Arguments @('600', $quoted) -TimeoutSeconds 60
+        if ($r.ExitCode -ne 0) { throw ('chmod could not restrict the decrypted dump (exit ' + $r.ExitCode + ').') }
+    }
+}
 
 function Stop-Run {
     param(
@@ -496,6 +520,22 @@ if ($insideRepo) {
     exit 2
 }
 
+# The restore step writes the decrypted dump under WorkRoot, so WorkRoot must not be inside a
+# git repository either: a plaintext dump must never sit in a source tree.
+$workInsideRepo = $false
+$workProbe = $WorkRoot
+for ($i = 0; $i -lt 8; $i++) {
+    if (Test-Path -LiteralPath (Join-Path $workProbe '.git')) { $workInsideRepo = $true }
+    $workParent = Split-Path -Parent $workProbe
+    if ([string]::IsNullOrEmpty($workParent) -or $workParent -eq $workProbe) { break }
+    $workProbe = $workParent
+}
+if ($workInsideRepo) {
+    Write-Host ''
+    Write-Host ("BACKUP REFUSED: the work folder $WorkRoot is inside a git repository. The restore step writes a decrypted dump there, so it must be outside any repository. Choose a -WorkRoot outside it.") -ForegroundColor Red
+    exit 2
+}
+
 $onSystemDrive = $false
 if ($IsWindowsHost) {
     $root = [System.IO.Path]::GetPathRoot($Destination)
@@ -804,6 +844,7 @@ if ($Drill.IsPresent) {
 $dumpExit = -1
 $zipExit = -1
 $streamOk = $false
+$plainDump = ''
 $wrongRejected = $false
 $integrityOk = $false
 
@@ -1018,6 +1059,7 @@ DROP SCHEMA IF EXISTS public CASCADE;
         $pgRestoreLog = Join-Path $ToolLogDir 'restore-pg_restore.log'
         $plainDump = Join-Path $WorkRoot 'restore-dump.custom'
         if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force }
+        Set-OwnerOnlyFile -Path $plainDump
 
         Write-Step 'decrypting: 7-Zip writes the dump into this run''s work folder (deleted after the restore)'
         $line = (ConvertTo-ToolArgument -Value $SevenZip) + ' x -so -y -bd -bso0 ' + (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' ' + (ConvertTo-ToolArgument -Value $Archive) + ' ' + (Get-ShellNullInput) + ' >' + (ConvertTo-ToolArgument -Value $plainDump) + ' 2>' + (ConvertTo-ToolArgument -Value $sevenZipLog)
@@ -1231,7 +1273,7 @@ finally {
         try {
             # The tool logs are evidence of a failed run, so they are kept unless the run succeeded.
             $keepLogs = ($null -ne $failureMessage) -or (@($result.checks | Where-Object { -not $_.ok }).Count -gt 0)
-            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $ToolLogDir -KeepWork:$KeepRestoreCluster.IsPresent -KeepToolLogs:$keepLogs
+            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $ToolLogDir -KeepWork:$KeepRestoreCluster.IsPresent -KeepToolLogs:$keepLogs -PlaintextDump $plainDump
         }
         catch {
             Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)

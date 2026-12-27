@@ -564,6 +564,11 @@ stored in the password manager is the one that opens it.
 
 ### Stage 3 — isolated restore drill, no Docker
 
+> **Use the scripted drill, not the hand-run block below.** `scripts/backup-production.ps1 -Drill`
+> is the procedure the CI workflows run on Windows PowerShell 5.1 and on pwsh. The hand-run block
+> below predates the stdin-pipe fix: its `pg_restore` step reads a .NET-created pipe, which
+> Windows PowerShell 5.1 rejects. Do not run that block on Windows.
+
 The drill restores into its own throwaway cluster on port 55432 and needs `Assert-SupabaseTarget`
 from the preflight block in the same session. It never touches production and it
 does not need Docker or WSL.
@@ -848,9 +853,15 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   it on the owner's own workstation, never in a shared session; use a long random passphrase kept in
   the password manager; the window is the length of the compression run. Do not "fix" this by
   writing the passphrase into a script file.
-* **Shell pipelines are not used anywhere.** Dump, encrypt, decrypt and restore are pairs of native
-  processes joined by .NET streams, so PowerShell 5.1 cannot corrupt the binary data and both exit
-  codes are checked individually. There is no `cmd.exe` step left to swallow one.
+* **Shell pipelines are used in the scripted drill and production backup, and nowhere else.**
+  `scripts/backup-production.ps1` runs `pg_dump` into 7-Zip, and the restore's 7-Zip extraction, through
+  one shell command each, with the passphrase in the environment, never on the command line.
+  `pg_dump` failure is detected by a flag file, because 7-Zip alone would report success. On
+  Windows PowerShell 5.1, `pg_restore` rejected a stdin pipe created by .NET, and the .NET-created
+  dump pipe produced a dump with three bytes before `PGDMP`; both are why these paths changed.
+  The hand-run Stage 0 script still restores through .NET streams and has the same stdin-pipe
+  exposure; see docs/reviews/backup/PR22-INTEGRATION.md (blocker list).
+* **The drill restore holds the decrypted dump in a plaintext file.** See the next entry.
 * **TLS is pinned to a downloaded root CA.** If Supabase rotates its CA, `verify-full` will start
   failing loudly — which is the intended behaviour — and the file must be replaced from the
   dashboard. There is no automatic fallback, no `sslmode=require`, and no plaintext path anywhere in
@@ -862,6 +873,29 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   environment values in `finally` and remove the plaintext variables.
 * **Version drift.** Dump with the PostgreSQL 17 client; a newer client against an older server is
   fine, the reverse is not.
+* **Plaintext dump during the restore (decision, with remaining risk).** `pg_restore` cannot be
+  reliably fed from a stdin pipe on Windows PowerShell 5.1, and a file argument restores correctly.
+  So the production script decrypts the archive to `restore-dump.custom` inside its work folder
+  (default `%TEMP%\oeci-restore-<id>`, or `-WorkRoot`), and restores from that file. What is done
+  about it:
+  - Created empty and then restricted before any plaintext is written: on Windows, inheritance is
+    removed and only the current user's SID keeps full control (`icacls`); elsewhere, mode 600.
+    If the restriction cannot be applied, nothing is decrypted.
+  - The work folder must not be inside a git repository (the run refuses), and the archive
+    passphrase never reaches a file.
+  - The file is deleted right after `pg_restore` returns, whatever its outcome, and cleanup removes
+    it again on every path, including a kept work folder after a failed run.
+  - **Deletion is not secure erasure.** Deleting unlinks the file; the bytes can remain in free
+    space, on an SSD until the controller reuses them, in the NTFS journal, in a volume shadow copy
+    taken during the window, in a hibernation or page file, and in a crash dump.
+  - **Exposure:** any process running as the same account during the window; administrators; any
+    backup, search or anti-malware product that reads the file; and any cloud sync client, if
+    `-WorkRoot` points into a synced folder. The check above covers git repositories only, not
+    sync folders, so **do not point `-WorkRoot` at OneDrive, Dropbox, or any other synced folder.**
+  - **Decision:** this trade-off is accepted for the drill, which uses synthetic data on a disposable
+    runner. For production data, run the restore step only on the owner's own machine with full-disk
+    encryption on, with `-WorkRoot` on a local, unsynced disk, and with no other user sessions open.
+    Whether a production run may restore real data on a given machine is a separate sign-off item.
 * **The drill cluster uses `-A trust`** on `127.0.0.1` port 55432. It is temporary, is deleted
   afterwards, and must never be exposed on a network interface.
 

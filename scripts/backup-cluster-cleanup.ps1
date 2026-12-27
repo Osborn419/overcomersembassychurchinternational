@@ -185,7 +185,10 @@ function Invoke-ClusterCleanup {
         [switch]$KeepWork,
         # Set after a failed run: the tool logs stay in the work root, which is then kept
         # on purpose. That is evidence, not a cleanup failure.
-        [switch]$KeepToolLogs
+        [switch]$KeepToolLogs,
+        # The decrypted dump written by the drill's restore. It is removed on every path,
+        # even when the work root is kept, and a failure to remove it fails cleanup.
+        [string]$PlaintextDump = ''
     )
 
     $ok = $true
@@ -221,6 +224,16 @@ function Invoke-ClusterCleanup {
 
     # The per-run tool logs are removed only when every cluster was proven stopped and
     # removed. A failed run keeps them, because they are the evidence of what happened.
+    if ($PlaintextDump -ne '' -and (Test-Path -LiteralPath $PlaintextDump)) {
+        try {
+            Remove-Item -LiteralPath $PlaintextDump -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Warning ('Could not remove the decrypted dump ' + $PlaintextDump + ': ' + $_.Exception.Message + '. Delete it by hand.')
+            $ok = $false
+            if (-not $preserved.Contains($PlaintextDump)) { [void]$preserved.Add($PlaintextDump) }
+        }
+    }
     if ($KeepToolLogs -and $ToolLogDir -ne '' -and -not $preserved.Contains($ToolLogDir)) {
         [void]$preserved.Add($ToolLogDir)
     }
