@@ -1,21 +1,50 @@
-# Migration release 010, 012, 013, 014
+# Production migration release: 010, 012, 013, 014, 015, 016
 
-**Not yet applied to production.** This is the procedure to apply them, and the
-procedure to undo the release if it goes wrong. Nothing here is a suggestion: every
-step has a fail-closed check, and a step that fails stops the release.
+**Not yet applied to production.** This is the procedure to apply the six pending
+migrations, verify them, and undo the release if it goes wrong. Every step has a
+fail-closed check. A step that fails stops the release.
+
+> The file name still says `010-014` for historical reasons. This document covers the
+> full six-migration release. Use it, not any older copy.
+
+## The rule
+
+**Do not merge PR #22 into `main`, and do not deploy the integrated application, until
+all six migrations have been safely applied and verified against production.**
+
+The application refuses to serve database-backed pages while any migration in the
+inventory is unrecorded (`ensureMigrated` in `src/lib/db/migrate.ts`). Code that reaches
+production before its migrations therefore fails closed. Merging PR #22 into `main`
+is the step that would release that code, so it is the last step, not the first.
+
+## Counts you should expect
+
+| Moment | Ledger entries | Pending migrations |
+|---|---|---|
+| Before the release (production today) | **9** | **6** |
+| After the release | **15** | **0** |
+
+Production today: `002_core` to `009_media_upload_sessions` and `011_programme_confirmation`.
 
 ## What the release contains
 
 | Migration | What it adds | Why it cannot be skipped |
 |---|---|---|
-| `010_message_delivery` | `contact_message_notes`, `contact_message_events`, `message_outbox`, `contact_message_write_failures`; four columns on `contact_messages`; RLS on its own tables | The contact inbox, message notes and delivery queue are built on these tables |
-| `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `live_streams`, `faqs`, `giving_records`; testimony moderation columns and CHECK | Attendance, visitors, giving, live streaming and the FAQ/testimony pages read them |
+| `010_message_delivery` | `contact_message_notes`, `contact_message_events`, `message_outbox`, `contact_message_write_failures`; columns on `contact_messages`; RLS on its own tables | The contact inbox, notes and delivery queue are built on these tables |
+| `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records`; testimony moderation columns and CHECK; backfill of `testimonies` | Attendance, visitors, giving, live streaming and FAQ/testimony pages read them |
 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | `/about/pastor` and the biography approval workflow |
-| `014_client_role_lockdown` | Schema-wide `REVOKE` from `anon` and `authenticated`, default-privilege withdrawal, RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
+| `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon` and `authenticated` on existing tables, sequences and functions; default-privilege withdrawal; RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
+| `015_programme_promotion_audio` | Programme promotion columns on `events`; `audio_recordings`; the 31st Night Service event (`ON CONFLICT (slug) DO NOTHING`) | Audio publishing and promoted programmes read these |
+| `016_academy_ai_and_best_scores` | Question review columns; `quiz_best_scores`; idempotent backfill of best scores from finalised attempts (no attempt is deleted) | The academy leaderboard and official best-score rules read it |
 
-Order is fixed by the `MIGRATIONS` array: `010` before `012` before `013` before `014`.
-`014` must be last, because it is what makes "no table is born exposed" true for
-anything a later migration creates.
+**014 is not the last migration.** It is the whole-schema lockdown for everything that
+exists when it runs. `015` and `016` were written after it, so each creates its own
+tables with RLS enabled and the client-role grants revoked, in the same migration. This
+is why the post-release checks in step 6 cover `audio_recordings` and `quiz_best_scores`
+explicitly, not only "every table".
+
+Order is fixed by the `MIGRATIONS` array and must not be changed:
+`010` → `012` → `013` → `014` → `015` → `016`.
 
 ## 0. Preflight (read-only)
 
@@ -23,14 +52,29 @@ anything a later migration creates.
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect `GO`, with the nine-record ledger, four pending migrations, and a note that
-tables are still exposed. `NO-GO` prints the blocker and the release stops.
+Expect **`GO`**, a **9-entry ledger**, **six pending** migrations
+(`010, 012, 013, 014, 015, 016`), and an informational note that tables are still
+readable through `anon` and `authenticated`.
 
-If it reports `testimonies-null-author`, `testimonies-bad-status` or
-`testimonies-status-exists`, do not edit the migration: fix the data (or remove the
-duplicate constraint from the database after recording why), then re-run the check.
+`NO-GO` prints the blocker and the release stops. Each blocker is handled as follows:
 
-Also confirm the project is not paused, and that the app is currently serving pages.
+- `testimonies-status-conflict`: a `testimonies_status` constraint exists with a
+  different definition. Reconcile it by hand after review. Do not drop it from this
+  check.
+- `testimonies-bad-status`: non-null testimony rows hold a status outside the five
+  allowed values. Correct those rows by hand after review. Do not delete them.
+- `release-set-drift`: the code's release list no longer matches the inventory. Stop;
+  this is a code problem, not a database problem.
+- `unknown-migration` or `unexpected-pending`: the ledger does not match this codebase.
+  Stop and investigate.
+- `missing-role`: `anon`, `authenticated` or `service_role` does not exist. Stop.
+
+Things that are **not** blockers, because the migration repairs them itself:
+
+- Null `author_name` values: 012 fills them from `member_name`, then `'Member'`.
+- Null `status` values: 012 derives them from consent, publication and approval.
+
+Also confirm that the project is not paused and that the application is serving pages.
 
 ## 1. A verified backup, before anything else
 
@@ -45,36 +89,46 @@ proves a wrong passphrase is rejected, restores into a disposable cluster, compa
 tables, row counts, row digests, RLS flags, grants, policies, constraints, sequences
 and the migration ledger, then cleans up and writes a report.
 
-**Do not continue unless the run ends `BACKUP PASSED`.** Then copy the `.7z` and its
-`.sha256` to storage that is not this computer, and sign the report. The report says
-`independent storage: no` until that is done, and it is right.
+**Do not continue unless the run ends `BACKUP PASSED`.**
 
-## 2. Apply the migrations
+Then:
+
+1. Copy the `.7z` and its `.sha256` to storage that is **not this computer**.
+2. Sign the report.
+
+The report says `independent storage: no` until step 1 is done, and it is right to say
+so. The release does not proceed on a backup that exists only on the machine that
+produced it.
+
+## 2. Apply the six migrations
 
 ```bash
 DATABASE_URL='<production URL>' npm run db:migrate
 ```
 
-The runner applies each pending migration in one transaction that also inserts its
-ledger row, so a failure leaves nothing behind and the ledger stays truthful. It
-applies exactly the pending set — no manual SQL, no partial file.
+The runner applies each pending migration in its own transaction that also inserts its
+ledger row, so a failure leaves nothing behind and the ledger stays truthful. It applies
+exactly the pending set. There is no manual SQL and no partial file.
 
-Expected: four migrations applied, each recorded once.
+Expected output: six migrations applied, each recorded once, in the order listed above.
 
-## 3. Verify (read-only)
+If a migration fails, stop. Read the error, fix its cause, and re-run
+`npm run db:migrate`. The failed migration left nothing behind.
+
+## 3. Verify the ledger (read-only)
 
 ```bash
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect `GO`, `pending: (none)`, thirteen ledger entries, and
-`exposed to anon/authenticated: 0`.
+Expect **`GO`**, **`pending: (none)`**, a **15-entry ledger**, a `release-complete`
+note, and **`exposed to anon/authenticated: 0`**.
 
-Then, in SQL, confirm the properties the rehearsal proved:
+## 4. Verify RLS and grants (read-only SQL)
 
 ```sql
 -- every public table has row level security on
-SELECT count(*) FILTER (WHERE NOT relrowsecurity) AS without_rls
+SELECT count(*) FILTER (WHERE NOT c.relrowsecurity) AS without_rls
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind = 'r';
 
@@ -83,37 +137,85 @@ SELECT count(*) AS exposed
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = 'public' AND c.relkind = 'r'
    AND (has_table_privilege('anon', c.oid, 'SELECT')
-     OR has_table_privilege('authenticated', c.oid, 'SELECT'));
+     OR has_table_privilege('authenticated', c.oid, 'SELECT')
+     OR has_table_privilege('anon', c.oid, 'INSERT')
+     OR has_table_privilege('authenticated', c.oid, 'INSERT'));
+
+-- the tables created after 014 by 015 and 016 are closed like the rest
+SELECT c.relname, c.relrowsecurity,
+       has_table_privilege('anon', c.oid, 'SELECT')
+         OR has_table_privilege('authenticated', c.oid, 'SELECT') AS client_readable
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = 'public' AND c.relname IN ('audio_recordings', 'quiz_best_scores');
 
 -- the application's own role still works
 SELECT count(*) FROM public.profiles;
+
+-- the 31st Night event exists exactly once
+SELECT count(*) FROM public.events WHERE slug = '31st-night-service-2026-12-31';
 ```
 
-All three must return 0, 0 and a number.
+Expected: `without_rls` = 0; `exposed` = 0; both 015/016 tables show `relrowsecurity`
+= true and `client_readable` = false; `profiles` returns a number; the 31st Night count
+is 1.
 
-Finally, load the site: `/`, `/about/pastor`, `/faq`, `/live`, `/testimonies`, sign in,
-open `/admin` and one admin workflow. A page that fails here is a real failure: the
-application connects as the table owner, so `014` is not a valid explanation.
+If the 31st Night count is 2, a row with the same title and a different slug already
+existed. Stop and decide with the owner which record is canonical. Do not delete rows
+from this step.
 
-## 4. Rollback
+## 5. Production smoke test
+
+Load these pages as an anonymous visitor: `/`, `/events`, `/about/pastor`, `/faq`,
+`/live`, `/testimonies`, `/sermons`.
+
+Then sign in as an administrator and open one workflow for each area:
+
+- Contact inbox (`/admin`): open a message, add a note.
+- Visitors (`/admin`): open the register.
+- Audio library (`/admin`): open the recordings list.
+- Academy leaderboard: open the leaderboard page.
+
+A page that fails here is a real failure. The application connects as the table owner,
+so `014` is not a valid explanation. Also check the host's logs for
+`permission denied for table`. That message would mean a server-side query is running
+as a client role, which the application never does.
+
+## 6. Approval gate
+
+Only after steps 0 to 5 are complete, with the backup signed and stored off-machine:
+
+- Seek approval to merge PR #22 into `main` and release the application.
+- Do not merge or deploy before that approval.
+
+## 7. Rollback
 
 There are no down-migrations, deliberately. Two honest options:
 
 1. **The release failed part-way.** Each migration is atomic with its ledger row, so
-   nothing from the failed migration exists. Fix the cause, re-run `npm run db:migrate`.
+   nothing from the failed migration exists. Fix the cause and re-run
+   `npm run db:migrate`.
 2. **The release succeeded but must be undone.** Restore the step-1 archive into a new
-   database and point `DATABASE_URL` at it. The restore has been proven to reproduce
-   the source exactly, which is why it is the rollback.
+   database and point `DATABASE_URL` at it. The restore has been proven to reproduce the
+   source exactly, which is why it is the rollback.
 
-Never delete rows from `schema_migrations` to force a re-run: that hides a half-applied
+Never delete rows from `schema_migrations` to force a re-run. That hides a half-applied
 schema rather than undoing it.
 
-## 5. What to watch afterwards
+## 8. What to watch afterwards
 
 - The contact form still creates messages (`contact_messages` gains columns, so an old
   insert path is the most likely breakage).
-- `/about/pastor`, `/faq`, `/live`, `/testimonies` render the empty states rather than
+- `/about/pastor`, `/faq`, `/live`, `/testimonies` render their empty states rather than
   500s, because their tables exist but are empty.
 - The owner can still sign in and the MFA gate still applies.
-- No `permission denied for table` appears in the host's logs: that would mean a
-  server-side query is running as a client role, which the application never does.
+- The 31st Night Service appears on `/events` once, not twice.
+- No `permission denied for table` appears in the host's logs.
+
+## Owner-only actions
+
+- Running the backup script on the owner's machine.
+- Copying the backup off-machine and signing the report.
+- Running `db:release-check` and `db:migrate` against production, with the production
+  connection string held by the owner.
+- Approving the merge of PR #22 into `main` and the release of the application.
+- Confirming Vercel's production-branch and Git-deploy settings before any merge.

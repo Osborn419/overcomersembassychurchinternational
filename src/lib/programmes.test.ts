@@ -90,7 +90,9 @@ test("a programme the church confirmed is not listed twice once published", () =
     from: "2026-12-01",
   });
   assert.equal(list.length, 1);
-  assert.equal(list[0].source, "confirmed", "the church's own wording wins");
+  // The published record is the editable source of truth and wins over the
+  // read-only overlay, so admin edits reach the public site (migration 015).
+  assert.equal(list[0].source, "published");
   assert.equal(list[0].date, "2026-12-13");
 });
 

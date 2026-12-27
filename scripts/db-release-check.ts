@@ -51,7 +51,7 @@ async function main() {
 
   console.log("");
   if (report.verdict === "GO") {
-    console.log("GO: the four migrations can be applied, after a verified backup.");
+    console.log("GO: the pending migrations can be applied, after a verified backup.");
     console.log("    Apply them with: npm run db:migrate   (one command, in order)");
     process.exit(0);
   }

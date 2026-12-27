@@ -1,22 +1,27 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { ContactForm } from "@/components/forms/contact-form";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { AwaitingConfirmation, ButtonLink } from "@/components/ui";
 import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Contact",
   description:
     "Reach the church office of Overcomers Embassy Church International — for enquiries, visits and pastoral care.",
-};
+  path: "/contact",
+});
 
 export const dynamic = "force-dynamic";
 
 export default function ContactPage() {
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Contact", path: "/contact" }]} />
+
       <PageHero
         eyebrow="Get in touch"
         title="We would love to hear from you."

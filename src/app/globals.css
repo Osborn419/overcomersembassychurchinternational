@@ -39,6 +39,8 @@
   --color-fg-soft: var(--t-fg-soft);
   --color-muted: var(--t-muted);
   --color-rule: var(--t-rule);
+  --color-accent: var(--t-accent);
+  --color-accent-fg: var(--t-accent-fg);
 
   /* Raw palette — theme-independent. */
   --color-ink: #070b16;
@@ -53,7 +55,6 @@
   --color-gold-deep: #82622a;
   --color-stone: #616675;
   --color-line: #e2e6eb;
-  --color-accent: var(--t-accent);
   /* Deliberate navy brand bands. Light keeps them navy BY DESIGN; dark lifts
      them one step above the page so the band still reads as a distinct plane. */
   --color-band: var(--t-band);
@@ -65,6 +66,9 @@
   --color-ok-bg: var(--t-ok-bg);
   --color-ok-fg: var(--t-ok-fg);
   --color-ok-bd: var(--t-ok-bd);
+  --color-info-bg: var(--t-info-bg);
+  --color-info-fg: var(--t-info-fg);
+  --color-info-bd: var(--t-info-bd);
   --color-warn-bg: var(--t-warn-bg);
   --color-warn-fg: var(--t-warn-fg);
   --color-warn-bd: var(--t-warn-bd);
@@ -96,6 +100,10 @@
   --t-muted: #616675;
   --t-rule: #e2e6eb;
   --t-accent: #82622a;
+  /* The readable colour to place ON the accent (gold pill buttons, badges,
+     active navigation). White on the deep light-mode gold; near-black ink on
+     the pale dark-mode gold. Both pairs clear WCAG AA comfortably. */
+  --t-accent-fg: #ffffff;
   /* Light mode carries NO large dark surface. The band is a cool near-white
      plane, one step above the canvas, so the masthead reads as a distinct
      architectural layer rather than a colour inversion. Navy lives in type,
@@ -109,6 +117,7 @@
   --t-ok-bg: #eef7f1;  --t-ok-fg: #1c5133;  --t-ok-bd: #c3e2d0;
   --t-warn-bg: #fdf5e6; --t-warn-fg: #6b4a12; --t-warn-bd: #ecd9ae;
   --t-danger-bg: #fdf0f1; --t-danger-fg: #7d2230; --t-danger-bd: #efc9cf;
+  --t-info-bg: #eef5fc; --t-info-fg: #0d4a73; --t-info-bd: #c6def2;
   color-scheme: light;
 }
 
@@ -122,6 +131,7 @@
   --t-muted: #9aa4b8;
   --t-rule: #22304a;
   --t-accent: #e4ce9b;
+  --t-accent-fg: #070b16;
   --t-band: #101b30;        /* one step above canvas, one below raised */
   --t-band-soft: #16243c;
   --t-band-fg: #f2f4f8;
@@ -135,6 +145,7 @@
   --t-ok-bg: #122a20;  --t-ok-fg: #93d9b0;  --t-ok-bd: #23543c;
   --t-warn-bg: #2b2312; --t-warn-fg: #e6c987; --t-warn-bd: #55461f;
   --t-danger-bg: #2c1620; --t-danger-fg: #f0a3b1; --t-danger-bd: #5a2837;
+  --t-info-bg: #102639; --t-info-fg: #a3cdec; --t-info-bd: #2a4a66;
   color-scheme: dark;
 }
 
@@ -149,6 +160,7 @@
     --t-muted: #9aa4b8;
     --t-rule: #22304a;
     --t-accent: #e4ce9b;
+    --t-accent-fg: #070b16;
   --t-band: #101b30;        /* one step above canvas, one below raised */
   --t-band-soft: #16243c;
   --t-band-fg: #f2f4f8;
@@ -162,6 +174,7 @@
   --t-ok-bg: #122a20;  --t-ok-fg: #93d9b0;  --t-ok-bd: #23543c;
   --t-warn-bg: #2b2312; --t-warn-fg: #e6c987; --t-warn-bd: #55461f;
   --t-danger-bg: #2c1620; --t-danger-fg: #f0a3b1; --t-danger-bd: #5a2837;
+  --t-info-bg: #102639; --t-info-fg: #a3cdec; --t-info-bd: #2a4a66;
     color-scheme: dark;
   }
 }
@@ -365,14 +378,16 @@
     min-height: 44px;
     transition: border-color 120ms ease, box-shadow 120ms ease;
   }
-  .field-input::placeholder { color: #9aa0ac; }
+  /* Placeholders follow the theme: the muted token clears AA on the input's
+     surface in both themes, where the old fixed grey went muddy in Dark. */
+  .field-input::placeholder { color: var(--t-muted); }
   .field-input:focus {
     outline: none;
     border-color: var(--color-gold);
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-gold) 22%, transparent);
   }
-  .field-hint { font-size: 0.75rem; color: var(--color-stone); margin-top: 0.375rem; }
-  .field-error { font-size: 0.75rem; color: #b42318; margin-top: 0.375rem; }
+  .field-hint { font-size: 0.75rem; color: var(--t-muted); margin-top: 0.375rem; }
+  .field-error { font-size: 0.75rem; color: var(--t-danger-fg); margin-top: 0.375rem; }
 
   .data-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
   .data-table th {
@@ -380,7 +395,7 @@
     font-size: 0.6875rem;
     letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: var(--color-stone);
+    color: var(--t-muted);
     font-weight: 600;
     padding: 0.75rem 0.875rem;
     border-bottom: 1px solid var(--color-line);
@@ -443,8 +458,10 @@
     left: 1rem;
     top: -100px;
     z-index: 100;
-    background: var(--color-ink);
-    color: #fff;
+    /* Inverts with the theme: a dark pill on the light canvas, a light pill on
+       the dark one. The old fixed-ink pill disappeared on the dark canvas. */
+    background: var(--t-fg);
+    color: var(--t-canvas);
     padding: 0.75rem 1rem;
     border-radius: 10px;
     transition: top 150ms ease;
@@ -452,7 +469,14 @@
   .skip-link:focus { top: 1rem; }
 
   .skeleton {
-    background: linear-gradient(90deg, #efece4 25%, #f7f5f0 50%, #efece4 75%);
+    /* Themed shimmer: surface-to-rule mixes instead of fixed cream, which
+       otherwise rendered as a bright strip across Dark pages. */
+    background: linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--t-rule) 45%, var(--t-surface)) 25%,
+      var(--t-surface) 50%,
+      color-mix(in oklab, var(--t-rule) 45%, var(--t-surface)) 75%
+    );
     background-size: 200% 100%;
     animation: shimmer 1.4s ease-in-out infinite;
     border-radius: 8px;

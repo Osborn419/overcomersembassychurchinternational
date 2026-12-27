@@ -107,7 +107,7 @@ export default async function RecognitionAdminPage({
                 <span
                   key={stage}
                   className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide ${
-                    done ? "bg-ink text-white" : "bg-subtle text-muted"
+                    done ? "bg-accent text-accent-fg" : "bg-subtle text-muted"
                   }`}
                 >
                   {stage.replace("_", " ")}

@@ -73,9 +73,17 @@ test("only the two recognised ledger states are accepted", () => {
   assert.equal(before.length, 9);
   assert.deepEqual(assertLedgerState(before), { ok: true, state: "9 migrations" });
 
-  const after = [...before, "010_message_delivery", "012_church_operations", "013_pastor_biography", "014_client_role_lockdown"];
-  assert.equal(after.length, 13);
-  assert.deepEqual(assertLedgerState(after), { ok: true, state: "13 migrations" });
+  const after = [
+    ...before,
+    "010_message_delivery",
+    "012_church_operations",
+    "013_pastor_biography",
+    "014_client_role_lockdown",
+    "015_programme_promotion_audio",
+    "016_academy_ai_and_best_scores",
+  ];
+  assert.equal(after.length, 15);
+  assert.deepEqual(assertLedgerState(after), { ok: true, state: "15 migrations" });
 
   assert.equal(assertLedgerState([...before].sort()).ok, true, "order does not matter");
 });

@@ -23,9 +23,11 @@ export default async function PortalTeachingPage({ params }: { params: Promise<{
       [actor.id, teaching.id],
     ),
     teaching.quiz
-      ? queryOne<{ best: number; attempts: number }>(
-          `SELECT MAX(score_percent)::int AS best, COUNT(*)::int AS attempts
-             FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status = 'submitted'`,
+      ? queryOne<{ best: number; attempts: number; used: number }>(
+          `SELECT
+             COALESCE((SELECT best_score_percent FROM quiz_best_scores WHERE profile_id = $1 AND quiz_id = $2), 0) AS best,
+             COALESCE((SELECT attempt_count FROM quiz_best_scores WHERE profile_id = $1 AND quiz_id = $2), 0) AS attempts,
+             (SELECT COUNT(*)::int FROM attempts WHERE profile_id = $1 AND quiz_id = $2) AS used`,
           [actor.id, teaching.quiz.id],
         )
       : null,
@@ -74,7 +76,7 @@ export default async function PortalTeachingPage({ params }: { params: Promise<{
                   quizId={teaching.quiz.id}
                   slug={teaching.slug}
                   maxAttempts={teaching.quiz.max_attempts}
-                  usedAttempts={best?.attempts ?? 0}
+                  usedAttempts={best?.used ?? 0}
                 />
               </div>
             </div>
@@ -97,7 +99,7 @@ export default async function PortalTeachingPage({ params }: { params: Promise<{
               </p>
               <ul className="mt-2 space-y-1.5">
                 {teaching.scriptureRefs.map((reference) => (
-                  <li key={reference} className="text-[12.5px] text-ink/80">
+                  <li key={reference} className="text-[12.5px] text-muted">
                     {reference}
                   </li>
                 ))}

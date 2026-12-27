@@ -54,9 +54,11 @@ test("the shell formats through the shared rules and labels the badge", () => {
   assert.match(shell, /tabular-nums/, "the number does not jitter the label");
 });
 
-test("the badge keeps the navy-and-gold palette", () => {
+test("the badge keeps the gold palette in both themes", () => {
   const shell = source(SHELL);
   const block = shell.slice(shell.indexOf("{badgeText(item.badge) ?"), shell.indexOf(") : null}", shell.indexOf("{badgeText(item.badge) ?")));
   assert.match(block, /bg-gold\/20 text-gold-deep/);
-  assert.match(block, /bg-white\/20 text-white/, "readable on the active navy item");
+  // On the active accent pill the badge tints from the theme tokens, so it
+  // stays readable in Light and Dark instead of assuming a navy background.
+  assert.match(block, /text-accent-fg/, "readable on the active accent item");
 });

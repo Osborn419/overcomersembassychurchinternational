@@ -26,6 +26,7 @@ test("migration names are unique, numbered and in ascending order", () => {
   }
 
   const numbers = names.map((name) => Number(name.slice(0, 3)));
+  assert.equal(new Set(numbers).size, numbers.length, "two migrations share a numeric prefix — collision detected");
   const sorted = [...numbers].sort((a, b) => a - b);
   assert.deepEqual(numbers, sorted, "the array must be in ascending numeric order");
   assert.equal(numbers[0], 2, "the ledger starts at 002; 001 never existed");
@@ -40,12 +41,28 @@ test("the inventory document lists every migration, in the same order", () => {
   );
 });
 
-test("the last migration is the whole-schema lockdown", () => {
-  const last = MIGRATIONS.at(-1);
-  assert.equal(last?.name, "014_client_role_lockdown");
-  assert.match(last?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
-  assert.match(last?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
-  assert.match(last?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+test("the whole-schema lockdown is present and later table migrations close themselves", () => {
+  const lockdownIndex = MIGRATIONS.findIndex((migration) => migration.name === "014_client_role_lockdown");
+  assert.notEqual(lockdownIndex, -1, "014_client_role_lockdown must be present");
+  const lockdown = MIGRATIONS[lockdownIndex];
+  assert.match(lockdown?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
+  assert.match(lockdown?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
+  assert.match(lockdown?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+
+  /*
+   * 014 stays the whole-schema lockdown. 015 (programme promotion and audio) and
+   * 016 (academy AI and best scores) were written after it, so each has to close
+   * its own tables the way 012 and 013 do — otherwise they would be born with
+   * Supabase's default grants. Asserted as a rule over every later migration
+   * rather than by name, so the next one cannot quietly skip it.
+   */
+  const later = MIGRATIONS.slice(lockdownIndex + 1);
+  assert.ok(later.length >= 2, "015 and 016 follow the lockdown");
+  for (const migration of later) {
+    if (!/CREATE TABLE/i.test(migration.sql)) continue;
+    assert.match(migration.sql, /ENABLE ROW LEVEL SECURITY/i, `${migration.name} creates a table without RLS`);
+    assert.match(migration.sql, /REVOKE ALL ON [\s\S]{0,400}FROM anon, authenticated/i, `${migration.name} creates a table without revoking client roles`);
+  }
 });
 
 test("the RLS step runs before every migration that creates a table", () => {

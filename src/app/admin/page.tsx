@@ -141,7 +141,7 @@ export default async function AdminOverview() {
           ) : (
             <ul className="mt-3 space-y-1.5">
               {[...permissionGroups.keys()].map((group) => (
-                <li key={group} className="flex items-center gap-2 text-[12px] text-ink/80">
+                <li key={group} className="flex items-center gap-2 text-[12px] text-muted">
                   <span className="h-1 w-1 rounded-full bg-gold" />
                   {group}
                 </li>
@@ -164,7 +164,7 @@ export default async function AdminOverview() {
             {Object.values(PENDING_VERIFICATION)
               .slice(0, 6)
               .map((item) => (
-                <li key={item.subject} className="flex items-start gap-2 text-[12px] text-ink/80">
+                <li key={item.subject} className="flex items-start gap-2 text-[12px] text-muted">
                   <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warn-bg0" />
                   <span>
                     <span className="font-medium">{item.subject}</span>

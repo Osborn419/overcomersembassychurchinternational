@@ -148,7 +148,7 @@ export default async function MessageDetailPage({
               </div>
             </dl>
             <div className="mt-4 rounded-xl border border-rule bg-subtle/40 p-4">
-              <p className="whitespace-pre-line text-[13px] leading-relaxed text-ink/90">
+              <p className="whitespace-pre-line text-[13px] leading-relaxed text-fg-soft">
                 {message.message}
               </p>
             </div>
@@ -166,7 +166,7 @@ export default async function MessageDetailPage({
             <ul className="mt-3 space-y-2">
               {notes.map((note) => (
                 <li key={note.id} className="rounded-lg bg-subtle px-3 py-2 text-[12.5px]">
-                  <p className="whitespace-pre-line text-ink/90">{note.body}</p>
+                  <p className="whitespace-pre-line text-fg-soft">{note.body}</p>
                   <p className="mt-1 text-[10.5px] text-muted">
                     {note.author_name ?? "Administrator"} · {formatInTimezone(note.created_at)}
                   </p>

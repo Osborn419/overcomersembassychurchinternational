@@ -43,25 +43,34 @@ export function FormShell({
 
   const current: FormShellState = state ?? { ok: false };
 
+  /*
+   * Submit feedback is announced: the notice below lives in a polite live
+   * region, so a screen reader reports "Thank you" (or the validation summary)
+   * the moment the server responds, without the visitor having to hunt for it.
+   * While a submit is in flight the form is marked `aria-busy`.
+   */
   return (
     <form
       action={formAction}
       className="space-y-4"
+      aria-busy={pending || undefined}
       key={resetOnSuccess && current.ok ? current.reference ?? "done" : "form"}
     >
-      {current.ok && current.message && (
-        <Notice tone="success" title="Thank you">
-          {current.message}
-          {current.reference && (
-            <span className="mt-1 block text-[11.5px] uppercase tracking-[0.14em] opacity-70">
-              Reference {current.reference}
-            </span>
-          )}
-        </Notice>
-      )}
-      {!current.ok && current.message && (
-        <Notice tone={current.fieldErrors ? "warning" : "error"}>{current.message}</Notice>
-      )}
+      <div aria-live="polite">
+        {current.ok && current.message && (
+          <Notice tone="success" title="Thank you">
+            {current.message}
+            {current.reference && (
+              <span className="mt-1 block text-[11.5px] uppercase tracking-[0.14em] opacity-70">
+                Reference {current.reference}
+              </span>
+            )}
+          </Notice>
+        )}
+        {!current.ok && current.message && (
+          <Notice tone={current.fieldErrors ? "warning" : "error"}>{current.message}</Notice>
+        )}
+      </div>
 
       {children(current)}
 
@@ -175,6 +184,8 @@ export function Check({
           name={name}
           type="checkbox"
           defaultChecked={defaultChecked}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
           className="mt-0.5 h-4 w-4 shrink-0 rounded border-rule accent-[var(--t-accent)]"
         />
         <span className="text-[12.5px] leading-relaxed text-muted">
@@ -182,7 +193,11 @@ export function Check({
           {hint && <span className="mt-0.5 block text-[11.5px] text-muted">{hint}</span>}
         </span>
       </label>
-      {error && <p className="field-error ml-7">{error}</p>}
+      {error && (
+        <p id={`${id}-error`} className="field-error ml-7">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

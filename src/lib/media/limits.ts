@@ -7,12 +7,14 @@
  * mistyped file before sending it, and the server repeats the identical check on
  * the bytes it actually received.
  */
-export type MediaKind = "image" | "video";
+export type MediaKind = "image" | "video" | "audio";
 
 /** Applied identically on the client (`event-media.tsx`) and on the server. */
 export const MEDIA_LIMITS = {
   image: { bytes: 6 * 1024 * 1024, label: "6 MB" },
   video: { bytes: 40 * 1024 * 1024, label: "40 MB" },
+  /** A full recorded message: spoken audio compresses far below video. */
+  audio: { bytes: 60 * 1024 * 1024, label: "60 MB" },
   /** A poster/flyer, plus the photographs on the event page. */
   photosPerEvent: 12,
 } as const;
@@ -45,9 +47,7 @@ export function planChunks(size: number, kind: MediaKind): ChunkPlan {
   if (size > limit.bytes) {
     return {
       ok: false,
-      message: `That file is ${formatBytes(size)}. The limit for ${
-        kind === "image" ? "images" : "videos"
-      } is ${limit.label}.`,
+      message: `That file is ${formatBytes(size)}. The limit for ${kindLabel(kind)} is ${limit.label}.`,
     };
   }
   const totalChunks = Math.ceil(size / UPLOAD_CHUNKS.chunkBytes);
@@ -60,7 +60,17 @@ export function planChunks(size: number, kind: MediaKind): ChunkPlan {
 export const MEDIA_ACCEPT: Record<MediaKind, string> = {
   image: "image/jpeg,image/png,image/webp",
   video: "video/mp4,video/webm",
+  audio: "audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/wave,audio/ogg",
 };
+
+/** Human label for a media kind, used in refusal messages. */
+function kindArticle(kind: MediaKind): string {
+  return kind === "audio" ? "audio" : kind === "video" ? "a video" : "an image";
+}
+
+export function kindLabel(kind: MediaKind): string {
+  return kind === "image" ? "images" : kind === "video" ? "videos" : "audio recordings";
+}
 
 export const EXTENSION_BY_MIME: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -68,6 +78,10 @@ export const EXTENSION_BY_MIME: Record<string, string> = {
   "image/webp": "webp",
   "video/mp4": "mp4",
   "video/webm": "webm",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/wav": "wav",
+  "audio/ogg": "ogg",
 };
 
 export const SUPPORTED_MIME = Object.keys(EXTENSION_BY_MIME);
@@ -96,8 +110,27 @@ export function sniffMediaType(bytes: Uint8Array): { kind: MediaKind; mime: stri
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") {
     return { kind: "image", mime: "image/webp" };
   }
-  // MP4 / M4V: ISO base media file format — size then 'ftyp'.
+  // MP3: an ID3 tag, or an MPEG audio frame sync (11 bits set).
+  if (ascii(0, 3) === "ID3" || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) {
+    return { kind: "audio", mime: "audio/mpeg" };
+  }
+  // WAV: RIFF container with a WAVE brand (checked after WebP above).
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE") {
+    return { kind: "audio", mime: "audio/wav" };
+  }
+  // Ogg container (Vorbis/Opus): the "OggS" capture pattern.
+  if (ascii(0, 4) === "OggS") {
+    return { kind: "audio", mime: "audio/ogg" };
+  }
+  // MP4 / M4V / M4A: ISO base media file format — size then 'ftyp' then a brand.
+  // Audio brands (M4A/M4B/M4P) are recordings; everything else is video. The
+  // generic mp42 brand is treated as video, as before, to avoid reclassifying
+  // existing programme videos.
   if (ascii(4, 8) === "ftyp") {
+    const brand = ascii(8, 12);
+    if (brand === "M4A " || brand === "M4B " || brand === "M4P ") {
+      return { kind: "audio", mime: "audio/mp4" };
+    }
     return { kind: "video", mime: "video/mp4" };
   }
   // WebM: EBML header.
@@ -131,7 +164,7 @@ export function validateUpload(input: {
     return {
       ok: false,
       message:
-        "That file type is not accepted. Use a JPEG, PNG or WebP image, or an MP4 or WebM video.",
+        "That file type is not accepted. Use a JPEG, PNG or WebP image, an MP4 or WebM video, or an MP3, M4A, WAV or Ogg audio recording.",
     };
   }
   if (sniffed.kind !== declaredKind) {
@@ -139,8 +172,10 @@ export function validateUpload(input: {
       ok: false,
       message:
         sniffed.kind === "image"
-          ? "That is an image, not a video. Choose it as a poster or photograph instead."
-          : "That is a video, not an image. Add it as the event video instead.",
+          ? `That is an image, not ${kindArticle(declaredKind)}. Choose it as a poster or photograph instead.`
+          : sniffed.kind === "video"
+            ? `That is a video, not ${kindArticle(declaredKind)}. Add it as the event video instead.`
+            : `That is an audio recording, not ${kindArticle(declaredKind)}. Add it in the audio library instead.`,
     };
   }
 
@@ -148,7 +183,7 @@ export function validateUpload(input: {
   if (bytes.length > limit.bytes) {
     return {
       ok: false,
-      message: `That file is ${formatBytes(bytes.length)}. The limit for ${sniffed.kind === "image" ? "images" : "videos"} is ${limit.label}.`,
+      message: `That file is ${formatBytes(bytes.length)}. The limit for ${kindLabel(sniffed.kind)} is ${limit.label}.`,
     };
   }
 

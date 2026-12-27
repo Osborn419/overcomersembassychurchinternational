@@ -123,14 +123,29 @@ test("the new visitor tables live in migration 012, with RLS, revoked from the c
   assert.match(operations, /visitor_records_contact_preference/);
 });
 
-test("the new tables are created in a migration that already existed, not a new one", () => {
-  /* The release is four migrations (010, 012, 013, 014) and 014 must stay last:
-     it is the whole-schema lockdown, so new tables inside 012 are covered by it
-     and by 012's own revoke. A 015 would have to be added to the release plan. */
+test("014 stays last in the lockdown sense, and every later migration closes its own tables", () => {
+  /* 014 is still the whole-schema lockdown; 015 and 016 come after it only
+     because they were written later, and each one enables RLS and revokes the
+     client roles on the tables it creates, so nothing is born reachable. The
+     visitor tables stay in 012, before the lockdown. */
   const schema = source(SCHEMA);
   const names = [...schema.matchAll(/\{ name: "(\d{3}_[a-z0-9_]+)"/g)].map((match) => match[1]);
-  assert.equal(names.at(-1), "014_client_role_lockdown");
-  assert.equal(names.filter((name) => name.startsWith("015")).length, 0);
+  const operations = names.indexOf("012_church_operations");
+  const lockdown = names.indexOf("014_client_role_lockdown");
+  assert.ok(operations >= 0 && lockdown > operations, "014 must follow the church-operations step");
+  assert.ok(names.indexOf("015_programme_promotion_audio") > lockdown);
+  assert.equal(names.at(-1), "016_academy_ai_and_best_scores");
+
+  // 015 and 016 each close what they create.
+  const fifteen = schema.slice(schema.indexOf("const PROGRAMME_PROMOTION_AUDIO"), schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));
+  assert.match(fifteen, /ALTER TABLE audio_recordings ENABLE ROW LEVEL SECURITY/);
+  assert.match(fifteen, /REVOKE ALL ON[\s\S]{0,400}audio_recordings/);
+
+  const sixteen = schema.slice(schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));
+  for (const table of ["quiz_best_scores"]) {
+    assert.match(sixteen, new RegExp(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`));
+    assert.match(sixteen, new RegExp(`REVOKE ALL ON[\\s\\S]{0,400}${table}`));
+  }
 });
 
 test("the detail screen never renders visitor data as HTML", () => {

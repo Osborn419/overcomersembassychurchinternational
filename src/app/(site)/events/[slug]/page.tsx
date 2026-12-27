@@ -2,6 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { JsonLd } from "@/components/site/json-ld";
+import { publicPageMetadata } from "@/lib/site-metadata";
+import { programmeEventJsonLd } from "@/lib/structured-data";
 import { AwaitingConfirmation, Badge, ButtonLink } from "@/components/ui";
 import { getEvents } from "@/lib/content";
 import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
@@ -16,6 +20,10 @@ import {
 } from "@/lib/confirmed-programmes";
 import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 import { displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
+import { ProgrammeCountdown } from "@/components/site/programme-countdown";
+import { hasValidStart } from "@/lib/countdown";
+import { getAudioForEventId } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 
 export const dynamic = "force-dynamic";
@@ -26,38 +34,63 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const programme = programmeBySlug(slug);
-  if (programme) {
-    return {
-      title: `${programme.title} — ${programmeDateLong(programme.date)}`,
-      description: programme.note,
-    };
-  }
-  // The same read model the list, homepage, calendar, sitemap and the assistant
-  // use: a draft, an unverified record or a programme already represented by the
-  // church's confirmed overlay is not a page.
+  /*
+   * Published records first: an edited, published events row wins over the
+   * read-only confirmed overlay, so metadata always describes the same record
+   * the page renders. `publicPageMetadata` (PR #31) adds the canonical URL and
+   * the Open Graph/Twitter fields on top of both branches.
+   */
   const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
   const entry = findProgramme(list, slug);
-  return entry
-    ? {
-        title: `${entry.title} — ${programmeDateLong(entry.date)}`,
-        description: entry.note,
-      }
+  if (entry) {
+    return publicPageMetadata({
+      title: `${entry.title} — ${programmeDateLong(entry.date)}`,
+      description: entry.note,
+      path: `/events/${slug}`,
+    });
+  }
+  const programme = programmeBySlug(slug);
+  return programme
+    ? publicPageMetadata({
+        title: `${programme.title} — ${programmeDateLong(programme.date)}`,
+        description: programme.note,
+        path: `/events/${slug}`,
+      })
     : { title: "Programme not found" };
 }
 
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const programme = programmeBySlug(slug);
+  const serverNow = new Date().toISOString();
+
+  /*
+   * Published records first. The 31st Night Service is an ordinary editable
+   * events row (migration 015); when it is published, `mergeProgrammes`
+   * returns it — not the read-only overlay — and admin edits (title, times,
+   * venue, poster, featured flag) appear here with no code change. The
+   * overlay branch below is only the fallback for a confirmed programme with
+   * no published record yet, or the no-database preview.
+   */
+  const events = await getEvents().catch(() => []);
+  const merged = mergeProgrammes({ events });
+  const publishedEntry = findProgramme(merged, slug);
+  const programme =
+    publishedEntry?.source === "confirmed" ? programmeBySlug(slug) : undefined;
 
   if (programme) {
-    const others = upcomingProgrammes().filter((p) => p.slug !== slug);
+    const others = merged.filter((p) => p.slug !== slug);
 
     return (
       <>
+        <Breadcrumbs
+          trail={[
+            { name: "Events & Programmes", path: "/events" },
+            { name: displayProgrammeTitle(programme.title), path: `/events/${slug}` },
+          ]}
+        />
         <PageHero
           eyebrow="Programme"
-          title={programme.title}
+          title={displayProgrammeTitle(programme.title)}
           intro={programme.note}
           caption={programmeDateLong(programme.date)}
         />
@@ -88,6 +121,17 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   </div>
                 ))}
               </dl>
+
+              {programme.startsAt && (
+                <div className="mt-6">
+                  <ProgrammeCountdown
+                    title={programme.title}
+                    startsAt={programme.startsAt}
+                    endsAt={programme.endsAt ?? null}
+                    serverNow={serverNow}
+                  />
+                </div>
+              )}
 
               <div className="mt-6 flex flex-wrap gap-2.5">
                 <a
@@ -186,10 +230,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
    * A record that is unpublished, unverified, undated, or already represented by
    * the church's confirmed overlay has no page of its own.
    */
-  const events = await getEvents().catch(() => []);
-  const entry = findProgramme(mergeProgrammes({ events }), slug);
+  const entry = publishedEntry;
   const event = entry?.source === "published" ? events.find((row) => row.slug === entry.slug) : undefined;
   if (!entry || !event) notFound();
+  const programmeAudio = await getAudioForEventId(event.id).catch(() => []);
 
   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
@@ -197,6 +241,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Events & Programmes", path: "/events" },
+          { name: displayProgrammeTitle(entry.title), path: `/events/${slug}` },
+        ]}
+      />
+      <JsonLd data={programmeEventJsonLd(entry)} />
       <PageHero
         eyebrow="Programme"
 title={displayProgrammeTitle(entry.title)}
@@ -214,10 +265,14 @@ title={displayProgrammeTitle(entry.title)}
             {media.poster && (
               /* The stored asset is already sized and compressed; it is served
                  from an immutable URL, so no optimiser pass is needed. */
-              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-5">
+              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-band p-3 sm:p-5">
                 <img
                   src={media.poster.url}
                   alt={`Poster for ${displayProgrammeTitle(event.title)}`}
+                  /* Below the fold on phones and not the page's LCP element:
+                     load it only when the visitor scrolls to it. */
+                  loading="lazy"
+                  decoding="async"
                   className="mx-auto max-h-[70vh] w-auto max-w-full rounded-[10px] object-contain shadow-2xl"
                 />
               </figure>
@@ -250,7 +305,7 @@ title={displayProgrammeTitle(entry.title)}
                     controls
                     playsInline
                     preload="metadata"
-                    className="mt-4 w-full rounded-[14px] border border-rule bg-black"
+                    className="mt-4 w-full rounded-[14px] border border-rule bg-band"
                   >
                     Your browser cannot play this video.
                   </video>
@@ -286,6 +341,19 @@ title={displayProgrammeTitle(entry.title)}
                     </li>
                   ))}
                 </ul>
+              </div>
+            )}
+
+            {programmeAudio.length > 0 && (
+              <div className="mt-10">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">
+                  Listen again
+                </h2>
+                <div className="mt-4 space-y-4">
+                  {programmeAudio.map((recording) => (
+                    <AudioPlayerCard key={recording.id} recording={recording} />
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -329,6 +397,25 @@ title={displayProgrammeTitle(entry.title)}
                 Plan your visit
               </ButtonLink>
             </div>
+
+            {hasValidStart(entry.startsAt) && entry.startsAt && (
+              <div className="rounded-[18px] border border-rule bg-surface p-6">
+                <p className="eyebrow text-[color:var(--t-accent)]">Countdown</p>
+                <div className="mt-3">
+                  <ProgrammeCountdown
+                    title={displayProgrammeTitle(entry.title)}
+                    startsAt={entry.startsAt}
+                    endsAt={entry.endsAt}
+                    serverNow={serverNow}
+                  />
+                </div>
+                {entry.promotionHeadline && (
+                  <p className="mt-3 text-[12.5px] font-medium leading-relaxed text-[color:var(--t-accent)]">
+                    {entry.promotionHeadline}
+                  </p>
+                )}
+              </div>
+            )}
 
             {missing && (
               <AwaitingConfirmation

@@ -6,30 +6,34 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
   return (
     <div className="grid min-h-svh lg:grid-cols-[1fr_1.05fr]">
       {/* Brand panel */}
-      <aside className="relative hidden overflow-hidden bg-ink p-12 text-white lg:flex lg:flex-col lg:justify-between">
+      {/* Brand panel — themed, not fixed navy. The band tokens give this panel
+          a near-white ground with navy-and-gold type in Light mode and the
+          lifted navy plane in Dark mode, so the sign-in page never opens with
+          a dark slab inside a light theme. */}
+      <aside className="relative hidden overflow-hidden bg-band p-12 text-band-fg lg:flex lg:flex-col lg:justify-between">
         <div aria-hidden className="absolute inset-0">
-          <div className="absolute inset-0 bg-[radial-gradient(120%_120%_at_20%_0%,#16233d_0%,#0b1428_55%,#070b16_100%)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(120%_120%_at_20%_0%,var(--t-band-soft)_0%,var(--t-band)_55%,var(--t-band)_100%)]" />
           <div className="grain absolute inset-0" />
           <div className="absolute -bottom-24 -right-16 h-80 w-80 rounded-full bg-gold/10 blur-3xl" />
         </div>
         <Link href="/" className="relative inline-flex items-center gap-3">
-          <LogoMark size={40} className="text-white" />
+          <LogoMark size={40} className="text-band-fg" />
           <span>
-            <span className="block font-display text-[15px] text-white">Overcomers Embassy</span>
-            <span className="mt-0.5 block text-[9px] uppercase tracking-[0.28em] text-white/50">
+            <span className="block font-display text-[15px] text-band-fg">Overcomers Embassy</span>
+            <span className="mt-0.5 block text-[9px] uppercase tracking-[0.28em] text-band-muted">
               Church International
             </span>
           </span>
         </Link>
 
         <div className="relative max-w-sm">
-          <p className="text-[10.5px] font-semibold uppercase tracking-[0.32em] text-gold-soft">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.32em] text-band-accent">
             {CHURCH.motto}
           </p>
-          <h1 className="mt-5 font-display text-[2.1rem] leading-[1.15] text-white">
+          <h1 className="mt-5 font-display text-[2.1rem] leading-[1.15] text-band-fg">
             One account for the whole Embassy.
           </h1>
-          <p className="mt-4 text-[14px] leading-relaxed text-white/60">
+          <p className="mt-4 text-[14px] leading-relaxed text-band-muted">
             Teachings and assessments, your progress, announcements, event registration and private
             prayer requests — all in one secure place.
           </p>
@@ -39,8 +43,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               "Monthly recognition with approved winners",
               "Prayer requests that stay confidential",
             ].map((line) => (
-              <li key={line} className="flex items-start gap-2.5 text-[13px] text-white/65">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#C8A45C" strokeWidth="2.2" className="mt-0.5 shrink-0">
+              <li key={line} className="flex items-start gap-2.5 text-[13px] text-band-muted">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--t-band-accent)" strokeWidth="2.2" className="mt-0.5 shrink-0">
                   <path d="M4 12.5 9 17.5 20 6.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 {line}
@@ -49,7 +53,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </ul>
         </div>
 
-        <p className="relative text-[11px] text-white/55">
+        <p className="relative text-[11px] text-band-muted">
           &copy; {new Date().getFullYear()} {CHURCH.name}
         </p>
       </aside>

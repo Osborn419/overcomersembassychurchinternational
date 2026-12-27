@@ -23,6 +23,10 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending** |
 | 12 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | yes | yes | **pending** |
 | 13 | `014_client_role_lockdown` | — | yes | yes | **pending** |
+| 14 | `015_programme_promotion_audio` | `audio_recordings` | yes | yes | **pending** |
+| 15 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending** |
+
+*Neither `015` nor `016` has been applied to production or any preview database — both remain pending until the combined release.*
 
 ## Order and dependencies
 
@@ -41,6 +45,8 @@ The order below is the order in `MIGRATIONS`; the runner applies it exactly.
 11. `012_church_operations`
 12. `013_pastor_biography`
 13. `014_client_role_lockdown`
+14. `015_programme_promotion_audio`
+15. `016_academy_ai_and_best_scores`
 
 Three dependencies are worth stating because they are the ones an operator could get wrong:
 
@@ -60,9 +66,9 @@ Three dependencies are worth stating because they are the ones an operator could
 ## Production state (read-only, same day as this run)
 
 - Applied: `002_core`, `003_engagement`, `004_addenda`, `005_content_integrity`, `006_prayer_privacy`, `007_owner_recovery`, `008_event_media`, `009_media_upload_sessions`, `011_programme_confirmation`
-- Pending: `010_message_delivery`, `012_church_operations`, `013_pastor_biography`, `014_client_role_lockdown`
+- Pending: `010_message_delivery`, `012_church_operations`, `013_pastor_biography`, `014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`
 - Tables in `public` (ledger excluded): **36**
-- Expected after applying the pending four: **49**
+- Expected after applying the pending five: **50**
 
 The rehearsal rebuilt the production state from the migration history and got the same
 **36** tables, table for table — which is the evidence that the

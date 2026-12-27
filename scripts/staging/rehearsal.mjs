@@ -10,9 +10,9 @@
  *      default privileges Supabase would have in place before our migrations run;
  *   2. **fresh install** — an empty database taken to the full schema by the
  *      application's own `migrateExplicitly()`;
- *   3. **upgrade** — a database built to the exact state production is in today
- *      (002…009 and 011 applied, 010/012/013 pending) and then carried forward by the
- *      same runner;
+ * 3. **upgrade** — a database built to the exact state production is in today
+ *      (002…009 and 011 applied, 010/012/013/014/015 pending) and then carried
+ *      forward by the same runner;
  *   4. **re-run safety** — every migration's SQL executed again against a schema that
  *      already contains it, with history left untouched;
  *   5. **constraints** — foreign keys, checks, uniques and not-nulls, including
@@ -346,9 +346,11 @@ try {
     JSON.stringify(freshRun.ledger) === JSON.stringify([...freshRun.order].sort()),
     `${freshRun.ledger.length} of ${totalMigrations} migrations recorded`,
   );
+  /* 50 = the 49 tables through 014, plus audio_recordings from 015. Keep in step
+     with docs/reviews/staging/MIGRATION-INVENTORY.md. */
   check(
     "fresh install creates the full schema",
-    freshTables.length === 49,
+    freshTables.length === 50,
     `${freshTables.length} application tables + schema_migrations = ${freshTables.length + 1}`,
   );
 
@@ -754,12 +756,13 @@ try {
       "012_church_operations",
       "013_pastor_biography",
       "014_client_role_lockdown",
+      "015_programme_promotion_audio",
     ],
     readOnly: true,
     observedAt: "2026-12-03",
   };
   check(
-    "production is four migrations behind the code",
+    `production is ${results.phases.production.pending.length} migrations behind the code`,
     PRODUCTION_LEDGER.length === 9,
     `${PRODUCTION_LEDGER.length} applied, ${results.phases.production.pending.length} pending`,
   );

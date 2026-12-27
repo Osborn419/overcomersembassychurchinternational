@@ -83,7 +83,7 @@ export default async function PrayerAdminPage() {
               {request.consent_publish && <Badge tone="success">Consented to share anonymously</Badge>}
               <span className="text-[10.5px] text-muted">{formatInTimezone(request.created_at)}</span>
             </div>
-            <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed text-ink/85">{request.body}</p>
+            <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed text-fg-soft">{request.body}</p>
             {request.pastoral_note && (
               <p className="mt-2 rounded-lg bg-subtle px-3 py-2 text-[12px] text-muted">
                 <span className="font-semibold">Note:</span> {request.pastoral_note}

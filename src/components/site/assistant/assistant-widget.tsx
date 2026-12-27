@@ -31,7 +31,7 @@ type Message = {
   tone?: "normal" | "notice" | "refusal";
 };
 
-type Status = "idle" | "loading" | "ready" | "sending" | "unconfigured" | "unavailable";
+type Status = "idle" | "loading" | "ready" | "sending" | "disabled" | "unconfigured" | "unavailable";
 
 const WELCOME =
   "Hello and welcome to Overcomers Embassy Church International. I'm the OECI AI Church Assistant. " +
@@ -90,6 +90,7 @@ export function AssistantWidget() {
       try {
         const response = await fetch("/api/assistant", { headers: { accept: "application/json" } });
         const data = (await response.json()) as {
+          enabled?: boolean;
           configured?: boolean;
           starterQuestions?: string[];
         };
@@ -97,7 +98,11 @@ export function AssistantWidget() {
         if (Array.isArray(data.starterQuestions) && data.starterQuestions.length) {
           setStarters(data.starterQuestions.slice(0, 4));
         }
-        setStatus(data.configured ? "ready" : "unconfigured");
+        if (data.enabled === false) {
+          setStatus("disabled");
+        } else {
+          setStatus(data.configured ? "ready" : "unconfigured");
+        }
       } catch {
         if (!cancelled) setStatus("unavailable");
       }
@@ -179,6 +184,11 @@ export function AssistantWidget() {
             `That is a lot of questions in a short time. Please wait ${data.retryAfterSeconds ?? 60} seconds and try again, or contact the church office.`,
           );
           setStatus("ready");
+          return;
+        }
+
+        if (data.status === "disabled") {
+          setStatus("disabled");
           return;
         }
 
@@ -269,7 +279,7 @@ export function AssistantWidget() {
             "sm:inset-auto sm:bottom-24 sm:right-6 sm:top-auto sm:h-[min(640px,calc(100vh-8rem))] sm:w-[400px] sm:rounded-2xl sm:border",
           ].join(" ")}
         >
-          <header className="relative isolate flex items-start gap-3 bg-[color:var(--color-ink,#0a1224)] px-5 py-4 text-white">
+          <header className="relative isolate flex items-start gap-3 bg-[color:var(--t-band)] px-5 py-4 text-band-fg">
             <span className="mt-0.5 text-[color:var(--color-gold)]">
               <LogoMark size={30} decorative />
             </span>
@@ -277,7 +287,7 @@ export function AssistantWidget() {
               <h2 id={titleId} className="font-display text-[15px] leading-tight tracking-[0.01em]">
                 OECI AI Church Assistant
               </h2>
-              <p className="mt-0.5 text-[11.5px] leading-snug text-white/70">
+              <p className="mt-0.5 text-[11.5px] leading-snug text-band-muted">
                 Answers from the church&rsquo;s published information
               </p>
             </div>
@@ -287,7 +297,7 @@ export function AssistantWidget() {
                 setOpen(false);
                 launcherRef.current?.focus();
               }}
-              className="-mr-1 rounded-full p-2 text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-gold)]"
+              className="-mr-1 rounded-full p-2 text-band-muted transition-colors hover:bg-band-fg/10 hover:text-band-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-gold)]"
               aria-label="Close the assistant"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden focusable="false">
@@ -300,6 +310,16 @@ export function AssistantWidget() {
             <Bubble role="assistant">
               {WELCOME}
             </Bubble>
+
+            {status === "disabled" && (
+              <>
+                <Card tone="warn" title="The assistant is turned off">
+                  The public church assistant is currently disabled on this deployment. The church
+                  office below can help you directly.
+                </Card>
+                <SupportBlock />
+              </>
+            )}
 
             {status === "unconfigured" && (
               <>

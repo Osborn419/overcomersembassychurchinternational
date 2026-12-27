@@ -31,7 +31,7 @@ export function resolveRange(params: { from?: string; to?: string }, today = new
 export type LeadershipReport = {
   range: ReportRange;
   membership: { joined: number; active: number };
-  academy: { attempts: number; average: number | null; passed: number };
+  academy: { participants: number; attempts: number; average: number | null; passed: number };
   programmes: { published: number; registrations: number };
   communication: { received: number; handled: number };
   attendance: { sessions: number; present: number; late: number; guests: number } | null;
@@ -50,13 +50,23 @@ export async function buildLeadershipReport(
         [range.from, range.to],
       ),
       q<{ n: number }>(`SELECT COUNT(*)::int AS n FROM profiles WHERE status = 'active'`),
-      q<{ attempts: number; average: number | null; passed: number }>(
-        `SELECT COUNT(*)::int AS attempts,
-                ROUND(AVG(score_percent))::int AS average,
-                COUNT(*) FILTER (WHERE passed)::int AS passed
-           FROM attempts
-          WHERE status = 'submitted'
-            AND submitted_at::date BETWEEN $1::date AND $2::date`,
+      q<{ participants: number; attempts: number; average: number | null; passed: number }>(
+        `WITH per_quiz_best AS (
+           SELECT profile_id, quiz_id,
+                  MAX(score_percent)::int AS best_percent,
+                  BOOL_OR(COALESCE(passed, false)) AS best_passed,
+                  COUNT(*)::int AS attempt_count
+             FROM attempts
+            WHERE status IN ('submitted', 'expired')
+              AND score_percent IS NOT NULL
+              AND submitted_at::date BETWEEN $1::date AND $2::date
+            GROUP BY profile_id, quiz_id
+         )
+         SELECT COUNT(*)::int AS participants,
+                COALESCE(SUM(attempt_count), 0)::int AS attempts,
+                ROUND(AVG(best_percent))::int AS average,
+                COUNT(*) FILTER (WHERE best_passed)::int AS passed
+           FROM per_quiz_best`,
         [range.from, range.to],
       ),
       q<{ n: number }>(
@@ -103,6 +113,7 @@ export async function buildLeadershipReport(
     range,
     membership: { joined: joined[0]?.n ?? 0, active: active[0]?.n ?? 0 },
     academy: {
+      participants: academy[0]?.participants ?? 0,
       attempts: academy[0]?.attempts ?? 0,
       average: academy[0]?.average ?? null,
       passed: academy[0]?.passed ?? 0,
@@ -130,9 +141,10 @@ export function reportCsv(report: LeadershipReport): string {
     ["Section", "Figure", "Value", "Period"],
     ["Membership", "New members", report.membership.joined, report.range.label],
     ["Membership", "Active members", report.membership.active, report.range.label],
+    ["Academy", "Participants (one per quiz)", report.academy.participants, report.range.label],
     ["Academy", "Marked attempts", report.academy.attempts, report.range.label],
-    ["Academy", "Average score (%)", report.academy.average ?? 0, report.range.label],
-    ["Academy", "Passed attempts", report.academy.passed, report.range.label],
+    ["Academy", "Best-score average (%)", report.academy.average ?? 0, report.range.label],
+    ["Academy", "Passed (best score)", report.academy.passed, report.range.label],
     ["Programmes", "Published programmes", report.programmes.published, report.range.label],
     ["Programmes", "Registrations", report.programmes.registrations, report.range.label],
     ["Communication", "Messages received", report.communication.received, report.range.label],

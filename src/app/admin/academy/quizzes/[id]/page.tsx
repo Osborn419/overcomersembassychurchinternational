@@ -2,10 +2,15 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth/guards";
 import { q, queryOne } from "@/lib/db";
 import { readingRow, readRows } from "@/lib/db/normalise";
+import { providerStatus } from "@/lib/assistant/provider";
 import { QuizForm, QuestionForm, PublishToggle, DeleteQuestionForm } from "@/components/admin/academy-forms";
 import { Badge } from "@/components/ui";
 import { AcademyQuizGenerator } from "@/components/admin/academy-quiz-generator";
-import { AcademyQuestionEditor } from "@/components/admin/academy-question-editor";
+import {
+  AcademyQuestionEditor,
+  ApproveQuestionButton,
+  DraftReviewBar,
+} from "@/components/admin/academy-question-editor";
 
 export const metadata = { title: "Edit quiz" };
 export const dynamic = "force-dynamic";
@@ -57,9 +62,14 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
       explanation: string | null;
       points: number;
       sort_order: number;
+      difficulty: string;
+      origin: string;
+      review_status: string;
     }>(
       await q(
-        "SELECT id, prompt, type, options, correct, explanation, points, sort_order FROM questions WHERE quiz_id = $1 ORDER BY sort_order ASC",
+        `SELECT id, prompt, type, options, correct, explanation, points, sort_order,
+                difficulty, origin, review_status
+           FROM questions WHERE quiz_id = $1 ORDER BY sort_order ASC`,
         [id],
       ),
     ),
@@ -68,6 +78,13 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
   const linkedTeachingTitle =
     teachings.find((teaching) => teaching.id === quiz.teaching_id)?.title ?? null;
 
+  // Read provider configuration state server-side only (never sends any key).
+  const aiProvider = providerStatus();
+  const draftCount = questions.filter((question) => question.review_status === "draft").length;
+  const aiDraftCount = questions.filter(
+    (question) => question.origin === "ai_generated" && question.review_status === "draft",
+  ).length;
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -75,6 +92,7 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
           <h1 className="font-display text-2xl text-fg">{quiz.title}</h1>
           <p className="mt-1 text-[13px] text-muted">
             {questions.length} question{questions.length === 1 ? "" : "s"} · pass mark {quiz.pass_mark}%
+            {draftCount > 0 ? ` · ${draftCount} awaiting review` : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -112,28 +130,57 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
             teachingTitle={linkedTeachingTitle}
             published={quiz.is_published}
             existingQuestionCount={questions.length}
+            providerConfigured={aiProvider.configured}
+            providerMissing={aiProvider.configured ? undefined : aiProvider.missing}
           />
+
+          <DraftReviewBar
+            quizId={quiz.id}
+            draftCount={draftCount}
+            aiDraftCount={aiDraftCount}
+            published={quiz.is_published}
+          />
+
           <div className="card p-5">
             <h2 className="text-[13px] font-semibold text-fg">Questions</h2>
             <ol className="mt-3 space-y-2">
               {questions.map((question, index) => {
                 const options = parseOptions(question.options);
                 const correct = Array.isArray(question.correct)
-                  ? question.correct
+                  ? question.correct.map(String)
                   : typeof question.correct === "string"
                     ? [question.correct]
                     : [];
+                const qType =
+                  question.type === "multiple_choice" || question.type === "true_false"
+                    ? question.type
+                    : "single_choice";
+                const qDifficulty =
+                  question.difficulty === "easy" || question.difficulty === "hard"
+                    ? question.difficulty
+                    : "medium";
+                const qStatus = question.review_status === "draft" ? "draft" : "approved";
+
                 return (
                   <li key={question.id} className="rounded-lg border border-rule bg-surface p-3">
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <p className="text-[12.5px] font-medium text-fg">
                         {index + 1}. {question.prompt}
                       </p>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Badge tone={qStatus === "draft" ? "warn" : "success"}>
+                          {question.origin === "ai_generated"
+                            ? qStatus === "draft" ? "AI draft" : "AI approved"
+                            : "Manual"}
+                        </Badge>
+                        <Badge tone="neutral">{qDifficulty}</Badge>
                         <span className="text-[10px] uppercase tracking-wide text-muted">
                           {question.type.replace("_", " ")}
                         </span>
-                        <DeleteQuestionForm id={question.id} />
+                        {qStatus === "draft" && !quiz.is_published && (
+                          <ApproveQuestionButton id={question.id} />
+                        )}
+                        {!quiz.is_published && <DeleteQuestionForm id={question.id} />}
                       </div>
                     </div>
                     <ul className="mt-1.5 space-y-0.5">
@@ -152,28 +199,30 @@ export default async function EditQuizPage({ params }: { params: Promise<{ id: s
                     {question.explanation && (
                       <p className="mt-1.5 text-[11px] italic text-muted">Explanation: {question.explanation}</p>
                     )}
-                    {question.type === "single_choice" && options.length === 4 && (
-                      <AcademyQuestionEditor
-                        question={{
-                          id: question.id,
-                          prompt: question.prompt,
-                          options: options.map((option) => ({
-                            id: option.id,
-                            label: option.label,
-                            explanation: option.explanation ?? "",
-                          })),
-                          correctId: String(correct[0] ?? ""),
-                          explanation: question.explanation ?? "",
-                          points: question.points,
-                        }}
-                      />
-                    )}
+                    <AcademyQuestionEditor
+                      published={quiz.is_published}
+                      question={{
+                        id: question.id,
+                        type: qType,
+                        difficulty: qDifficulty,
+                        reviewStatus: qStatus,
+                        prompt: question.prompt,
+                        options: options.map((option) => ({
+                          id: option.id,
+                          label: option.label,
+                          explanation: option.explanation ?? "",
+                        })),
+                        correctIds: correct,
+                        explanation: question.explanation ?? "",
+                        points: question.points,
+                      }}
+                    />
                   </li>
                 );
               })}
               {questions.length === 0 && (
                 <li className="rounded-lg border border-dashed border-rule px-3 py-4 text-center text-[12px] text-muted">
-                  No questions yet. Add the first one below.
+                  No questions yet. Add the first one below or generate drafts with AI.
                 </li>
               )}
             </ol>

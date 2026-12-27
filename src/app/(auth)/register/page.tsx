@@ -9,6 +9,7 @@ import { Notice } from "@/components/ui";
 export const metadata: Metadata = {
   title: "Create Your Account",
   description: "Register as a member of Overcomers Embassy Church International.",
+  robots: { index: false, follow: false },
 };
 
 export const dynamic = "force-dynamic";

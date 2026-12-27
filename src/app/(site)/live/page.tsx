@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { bannerFor, currentStream, isAllowedVideoUrl, recentRecordings, upcomingStreams } from "@/lib/ops/live";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { CHURCH, WEEKLY_SERVICES, dayName } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Live",
   description: `Watch ${CHURCH.name} live, see the next scheduled stream, and find recent recordings.`,
-  alternates: { canonical: "/live" },
-};
+  path: "/live",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +36,8 @@ export default async function LivePage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Live", path: "/live" }]} />
+
       <PageHero
         eyebrow="Live"
         title={
@@ -60,11 +64,12 @@ export default async function LivePage() {
       <div className="container-page grid gap-10 py-16 lg:grid-cols-[1fr_360px]">
         <div className="space-y-6">
           {showEmbed ? (
-            <div className="overflow-hidden rounded-2xl border border-rule bg-ink">
+            <div className="overflow-hidden rounded-2xl border border-rule bg-band">
               <div className="aspect-video w-full">
                 <iframe
                   src={stream!.embedUrl!}
                   title={stream!.title}
+                  loading="lazy"
                   className="h-full w-full"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen

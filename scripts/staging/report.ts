@@ -93,7 +93,7 @@ Three dependencies are worth stating because they are the ones an operator could
 - Applied: ${run.phases.production.ledger.map((name: string) => `\`${name}\``).join(", ")}
 - Pending: ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")}
 - Tables in \`public\` (ledger excluded): **${run.phases.production.tables.length}**
-- Expected after applying the pending four: **${run.phases.fresh.tableCount}**
+- Expected after applying the pending ${run.phases.production.pending.length}: **${run.phases.fresh.tableCount}**
 
 The rehearsal rebuilt the production state from the migration history and got the same
 **${run.phases.upgrade.tablesBefore}** tables, table for table — which is the evidence that the
@@ -209,7 +209,7 @@ automated backups) still has to be run against the real database by an operator 
 
 ## 7. Remaining risks and blockers
 
-1. **Production is four migrations behind** — 010, 012, 013 and 014 have never been applied. Until
+1. **Production is ${run.phases.production.pending.length} migrations behind** — ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")} have never been applied. Until
    they are, the Data API roles can potentially reach the church's existing tables exactly as
    described in §4 — the rehearsal measured that state.
 2. **No automated backups on Supabase Free.** The manual \`pg_dump\` procedure in
@@ -238,8 +238,8 @@ to the point the next begins.
 2. **Take a backup first.** Follow \`docs/OPERATIONS.md\` (Windows, \`pg_dump\`, SHA-256, restore into a
    scratch cluster and compare). Do not proceed without a restore that matched.
 3. **Apply migrations once, from one place:** \`npm run db:migrate\` with \`DATABASE_URL\` set to
-   production. The runner applies, in order, exactly the four pending migrations — \`010\`,
-   \`012\`, \`013\`, \`014\` — each in its own transaction with its ledger row.
+   production. The runner applies, in order, exactly the ${run.phases.production.pending.length} pending migrations —
+   ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")} — each in its own transaction with its ledger row.
 4. **Verify immediately, read-only:** ledger has ${run.phases.fresh.tableCount + 1} rows
    (\`${run.phases.fresh.applied.length}\` migrations); \`public\` holds ${run.phases.fresh.tableCount} application
    tables; every table has \`relrowsecurity = true\`; \`anon\`/\`authenticated\` hold no grant on any table;

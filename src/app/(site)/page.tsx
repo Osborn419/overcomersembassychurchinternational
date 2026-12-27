@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { LogoMark } from "@/components/brand/logo";
 import { PastorVisual } from "@/components/brand/pastor-visual";
 import { CongregationPhoto, GalleryGrid } from "@/components/site/gallery-grid";
@@ -18,11 +19,13 @@ import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
 import { getLeaderboard } from "@/lib/academy/scoring";
 import { periodKey, periodLabel } from "@/lib/academy/periods";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: `${CHURCH.name} — ${CHURCH.motto}`,
   description:
     "Worship, the Word and a family of overcomers. Explore sermons, the Overcomers Teaching Academy, service times and members' portal.",
-};
+  path: "/",
+  titleAbsolute: true,
+});
 
 export const revalidate = 60;
 
@@ -188,7 +191,7 @@ export default async function HomePage() {
                 className="card card-hover group flex flex-col p-7 focus-visible:outline-2 focus-visible:outline-offset-4"
               >
                 <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-rule bg-subtle text-gold-deep transition-colors duration-300 group-hover:border-[color:var(--t-accent)]/45 group-hover:bg-[color:var(--t-accent)]/10">
-                  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <svg aria-hidden width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
                     {pillar.icon}
                   </svg>
                 </div>

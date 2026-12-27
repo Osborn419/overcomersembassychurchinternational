@@ -123,8 +123,9 @@ export function assertOeciProject(rawUrl: string, expectedRef: string = OECI_PRO
  * The ledger is identity too: the wrong schema history is the wrong database.
  *
  * Only two states are recognised — the nine migrations production has today, and the
- * thirteen it will have after the pending release. Anything else, including a partially
- * applied release, is refused unless a state is deliberately added here and reviewed.
+ * fourteen it will have after the pending release (010, 012, 013, 014 and the stacked
+ * branch's 015). Anything else, including a partially applied release, is refused
+ * unless a state is deliberately added here and reviewed.
  */
 export const KNOWN_LEDGER_STATES: string[][] = [
   /* Production today: 002-009 plus 011. */
@@ -139,7 +140,7 @@ export const KNOWN_LEDGER_STATES: string[][] = [
     "009_media_upload_sessions",
     "011_programme_confirmation",
   ],
-  /* After the pending release: the same nine plus 010, 012, 013 and 014. */
+  /* After the pending release: the same nine plus 010, 012, 013, 014 and 015. */
   [
     "002_core",
     "003_engagement",
@@ -154,6 +155,8 @@ export const KNOWN_LEDGER_STATES: string[][] = [
     "012_church_operations",
     "013_pastor_biography",
     "014_client_role_lockdown",
+    "015_programme_promotion_audio",
+    "016_academy_ai_and_best_scores",
   ],
 ];
 

@@ -40,7 +40,7 @@ export function PastorPortrait({
       {/* The deep frame is scoped to the image alone. It used to wrap the credit
           as well, so in Light mode the caption sat on a black panel at 2.6:1.
           The frame stays; the credit now sits on the page surface. */}
-      <div className="relative overflow-hidden rounded-[22px] bg-ink">
+      <div className="relative overflow-hidden rounded-[22px] bg-band">
       <div className={`relative ${aspect} w-full`}>
         <Image
           src={portrait.src}

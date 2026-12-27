@@ -81,6 +81,7 @@ export default async function EventsAdminPage({
                     <Badge tone={approvalTone(event.approvalStatus, event.contentStatus)}>
                       {approvalLabel(event.approvalStatus, event.contentStatus)}
                     </Badge>
+                    {event.isFeatured && <Badge tone="gold">featured</Badge>}
                   </div>
                   <p className="mt-1 text-[11px] text-muted">
                     {event.startsAt
@@ -123,6 +124,10 @@ export default async function EventsAdminPage({
                       capacity: editing.capacity,
                       isPublished: editing.contentStatus === "verified",
                       canPublish: canApprove,
+                      isFeatured: editing.isFeatured,
+                      promotionStartsAt: editing.promotionStartsAt ?? null,
+                      promotionEndsAt: editing.promotionEndsAt ?? null,
+                      promotionHeadline: editing.promotionHeadline ?? null,
                       approvalStatus: editing.approvalStatus,
                       submittedAt: editing.submittedAt ?? null,
                       submittedByName: editing.submittedByName ?? null,

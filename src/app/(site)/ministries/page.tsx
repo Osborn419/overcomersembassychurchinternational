@@ -1,15 +1,18 @@
 import { CongregationPhoto } from "@/components/site/gallery-grid";
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { AwaitingConfirmation, ButtonLink, EmptyState } from "@/components/ui";
 import { getMinistries } from "@/lib/content";
 import { PENDING_VERIFICATION } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Ministries & Departments",
   description:
     "The ministries and departments of Overcomers Embassy Church International, published as the church supplies them.",
-};
+  path: "/ministries",
+});
 
 export const revalidate = 300;
 
@@ -18,6 +21,8 @@ export default async function MinistriesPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Ministries & Departments", path: "/ministries" }]} />
+
       <PageHero
         eyebrow="Serve"
         title="Ministries & departments."

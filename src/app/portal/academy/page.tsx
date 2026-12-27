@@ -17,8 +17,8 @@ export default async function PortalAcademyPage() {
       [actor.id],
     ),
     q<{ quiz_id: string; best: number; attempts: number }>(
-      `SELECT quiz_id, MAX(score_percent)::int AS best, COUNT(*)::int AS attempts
-         FROM attempts WHERE profile_id = $1 AND status = 'submitted' GROUP BY quiz_id`,
+      `SELECT quiz_id, best_score_percent AS best, attempt_count AS attempts
+         FROM quiz_best_scores WHERE profile_id = $1`,
       [actor.id],
     ),
     getMyLearning(actor.id),

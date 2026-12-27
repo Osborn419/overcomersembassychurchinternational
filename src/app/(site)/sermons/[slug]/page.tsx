@@ -2,12 +2,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { AwaitingConfirmation, Badge } from "@/components/ui";
 import { getSermonNoteBySlug, getSermons } from "@/lib/content";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { PENDING_VERIFICATION } from "@/lib/church";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
+import { getAudioForSermonSlug } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const revalidate = 300;
 
@@ -19,7 +23,12 @@ export async function generateMetadata({
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug).catch(() => null);
   if (!sermon) return { title: "Message not found" };
-  return { title: sermon.title, description: sermon.summary ?? undefined };
+  return publicPageMetadata({
+    title: sermon.title,
+    description: sermon.summary ?? undefined,
+    path: `/sermons/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function SermonDetailPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -31,6 +40,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
   const embed = resolveVideoEmbed(sermon.videoUrl);
   const watchLink = embed ? null : safeExternalUrl(sermon.videoUrl);
 
+  const linkedAudio = await getAudioForSermonSlug(slug).catch(() => []);
   const related = (await getSermons())
     .filter((item) => item.id !== sermon.id)
     .slice(0, 3);
@@ -49,6 +59,12 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Sermons & Message Notes", path: "/sermons" },
+          { name: sermon.title, path: `/sermons/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={sermon.series ?? "Message"}
         title={sermon.title}
@@ -84,6 +100,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 <iframe
                   src={embed.embedUrl}
                   title={sermon.title}
+                  loading="lazy"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
@@ -114,6 +131,17 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 subject="Recording not yet published"
                 needs={`No ${sermon.mediaStatus === "awaiting_asset" ? "recording" : "media asset"} has been supplied for this message yet.`}
               />
+            )}
+
+            {linkedAudio.length > 0 && (
+              <section className="mt-8" data-testid="sermon-linked-audio">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this message</h2>
+                <div className="mt-4 space-y-4">
+                  {linkedAudio.map((recording) => (
+                    <AudioPlayerCard key={recording.id} recording={recording} />
+                  ))}
+                </div>
+              </section>
             )}
 
             {isSummaryNote && (

@@ -61,12 +61,40 @@ try {
     if (/hydrat/i.test(text)) return;
     consoleErrors.push(text.slice(0, 160));
   });
+  page.on("pageerror", (error) => {
+    consoleErrors.push(`pageerror: ${String(error?.message ?? error).slice(0, 160)}`);
+  });
 
   /* ------------------------------------------------------------ phone width */
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 
+  /*
+   * Warm-up pass. `next dev` compiles each route on its first hit, and that
+   * cold compile is noisy (and slow) on a small CI runner: the server log
+   * fills with ArrayBuffer-transfer and ReadableStream complaints from the
+   * dev toolchain itself while the page still answers 200. Visiting every
+   * page once first separates "the dev server was still compiling" from a
+   * real fault. Warm-up statuses are printed, never hidden — and the
+   * assertion pass below still fails on any non-200, so a genuine 500 in
+   * steady state is never papered over.
+   */
   for (const path of PAGES) {
-    const response = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
+    try {
+      const warmed = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
+      console.log(`::notice::warm-up ${path} → ${warmed ? warmed.status() : "no response"}`);
+    } catch (error) {
+      console.log(`::notice::warm-up ${path} → error: ${String(error?.message ?? error).slice(0, 120)}`);
+    }
+  }
+
+  for (const path of PAGES) {
+    let response;
+    try {
+      response = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle2" });
+    } catch (error) {
+      fail(`${path} did not load at 390 px: ${String(error?.message ?? error).slice(0, 120)}`);
+      continue;
+    }
     const metrics = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       brokenImages: [...document.images].filter((image) => image.currentSrc && image.naturalWidth === 0).length,
@@ -89,17 +117,38 @@ try {
   // `scripts/programme-selectors.mjs` so it cannot drift away from the component
   // again (it did once, and this check failed on a page that was perfectly fine).
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
+  // The countdown hydrates on the client; give the card a moment to appear in
+  // its final shape instead of reading a half-rendered band.
+  await page.waitForSelector(SPOTLIGHT_SELECTOR, { timeout: 30000 }).catch(() => {});
   const band = await page.evaluate(
     ({ bandSelector, spotlightSelector }) => {
       const section = document.querySelector(bandSelector);
       if (!section) return null;
       const spotlight = section.querySelector(spotlightSelector);
       const heading = section.querySelector("h2");
+      const titleEl = spotlight?.querySelector("h3") ?? null;
+      const countdownEl = spotlight?.querySelector('[data-testid="programme-countdown"]') ?? null;
+      const rect = countdownEl?.getBoundingClientRect();
       return {
         spotlight: Boolean(spotlight),
-        text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200),
+        text: (spotlight?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 800),
         slug: spotlight?.getAttribute("data-programme-slug") || "",
+        eyebrow: (spotlight?.querySelector("p.eyebrow")?.textContent || "").replace(/\s+/g, " ").trim(),
+        title: (titleEl?.textContent || "").replace(/\s+/g, " ").trim(),
+        titleFontSize: titleEl ? parseFloat(getComputedStyle(titleEl).fontSize) : 0,
         heading: (heading?.textContent || "").trim(),
+        countdown: countdownEl
+          ? {
+              present: true,
+              state: countdownEl.getAttribute("data-countdown-state") || "",
+              visible: Boolean(rect && rect.width > 0 && rect.height > 0),
+              label:
+                countdownEl.querySelector('[role="timer"]')?.getAttribute("aria-label") ||
+                countdownEl.querySelector("p[aria-label]")?.getAttribute("aria-label") ||
+                "",
+              liveRegion: Boolean(countdownEl.querySelector('[role="status"]')),
+            }
+          : { present: false, state: "", visible: false, label: "", liveRegion: false },
         overflow: section.scrollWidth > section.clientWidth + 1,
         height: Math.round(section.getBoundingClientRect().height),
       };
@@ -108,12 +157,50 @@ try {
   );
   if (!band) {
     fail("the homepage programme band is missing at 390 px");
+  } else if (!band.spotlight) {
+    fail("the homepage band has no featured programme card");
   } else {
-    if (!band.spotlight) fail("the homepage band has no featured next-programme spotlight");
-    else if (!/Next/i.test(band.text)) fail(`the spotlight does not read as the next programme: "${band.text}"`);
-    else if (!/\b(19|20)\d\d\b/.test(band.text)) fail(`the spotlight carries no date: "${band.text}"`);
-    else if (!band.slug) fail("the spotlight does not say which programme it is showing");
-    else pass(`the homepage shows the next programme on a phone: "${band.text.slice(0, 90)}…"`);
+    const failsBefore = failures.length;
+    if (!band.slug) fail("the featured card does not say which programme it is showing");
+    // The eyebrow is honest about which slot this is: the administrator's
+    // featured programme, or simply the next one when nothing is featured.
+    if (!/^(Featured programme|Next at the Embassy)$/i.test(band.eyebrow)) {
+      fail(`the featured card's label is "${band.eyebrow}", not "Featured programme" or "Next at the Embassy"`);
+    }
+    if (!band.title) fail("the featured card shows no programme title at 390 px");
+    if (band.titleFontSize > 0 && band.titleFontSize < 20) {
+      fail(`the featured title is only ${band.titleFontSize}px at 390 px — too small to read comfortably`);
+    }
+    if (!/\b(19|20)\d\d\b/.test(band.text)) fail(`the spotlight carries no date: "${band.text.slice(0, 120)}"`);
+    if (band.slug === "31st-night-service-2026-12-31") {
+      if (!/31st Night/i.test(band.title)) {
+        fail(`the card in the 31st Night slot is titled "${band.title}" instead of the 31st Night Service`);
+      }
+      if (!/31 December 2026/.test(band.text)) {
+        fail(`the 31st Night's date is not displayed on its card: "${band.text.slice(0, 160)}"`);
+      }
+    }
+    const countdown = band.countdown;
+    if (!countdown.present) {
+      fail("the featured card has no countdown at 390 px");
+    } else {
+      if (!countdown.visible) fail("the countdown is in the card but not visible at 390 px");
+      if (!["upcoming", "live", "completed"].includes(countdown.state)) {
+        fail(`the countdown reports an unknown state ("${countdown.state}")`);
+      }
+      if (!countdown.label) {
+        fail("the countdown has no accessible name at 390 px");
+      } else if (band.title && !countdown.label.includes(band.title)) {
+        fail(`the countdown's accessible name does not name the programme: "${countdown.label}"`);
+      }
+      if (!countdown.liveRegion) fail("the countdown is missing its screen-reader live region");
+    }
+    if (failures.length === failsBefore) {
+      pass(
+        `the homepage featured programme is readable at 390 px: "${band.title}" — ${band.eyebrow}, ` +
+          `countdown "${countdown.label.slice(0, 60)}…" (${countdown.state})`,
+      );
+    }
     if (band.overflow) fail("the homepage programme band scrolls sideways at 390 px");
     await shoot(page, "home-programme-band", BAND_SELECTOR);
   }
@@ -288,7 +375,7 @@ try {
   /* ---------------------------------------------------- desktop unchanged */
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
   await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-  const desktop = await page.evaluate(() => {
+  const desktop = await page.evaluate((spotlightSelector) => {
     const links = [...document.querySelectorAll("footer a")].filter(
       (link) => !link.closest("p") && !link.matches("[data-whatsapp-link]"),
     );
@@ -299,14 +386,18 @@ try {
       /Open the OECI AI Church Assistant/i.test(candidate.getAttribute("aria-label") || ""),
     );
     const rect = button ? button.getBoundingClientRect() : null;
+    const featured = document.querySelector(spotlightSelector);
     return {
       smallestLink: heights.length ? Math.min(...heights) : 0,
       launcherWidth: rect ? Math.round(rect.width) : 0,
       launcherText: button ? (button.textContent || "").trim() : "",
       launcherOpacity: button ? Number(getComputedStyle(button).opacity) : 0,
       whatsappHeight,
+      featuredPresent: Boolean(featured),
+      countdownPresent: Boolean(featured?.querySelector('[data-testid="programme-countdown"]')),
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     };
-  });
+  }, SPOTLIGHT_SELECTOR);
   if (desktop.smallestLink > 30) {
     fail(`desktop footer links are ${desktop.smallestLink} px tall; the compact footer was changed`);
   } else {
@@ -316,6 +407,18 @@ try {
     fail(`the desktop WhatsApp pill grew to ${desktop.whatsappHeight} px; it should stay at its compact height`);
   } else {
     pass(`the desktop WhatsApp pill keeps its ${desktop.whatsappHeight} px height`);
+  }
+  if (!desktop.featuredPresent) {
+    fail("the homepage featured programme card is missing at desktop width");
+  } else if (!desktop.countdownPresent) {
+    fail("the featured programme has no countdown at desktop width");
+  } else {
+    pass("the desktop homepage shows the featured programme with its countdown");
+  }
+  if (desktop.overflow) {
+    fail("the desktop homepage scrolls sideways at 1440 px");
+  } else {
+    pass("the desktop homepage fits 1440 px with no sideways scroll");
   }
   await shoot(page, "1440-home");
   await shoot(page, "1440-footer", "footer");
@@ -333,7 +436,9 @@ try {
 
   /* ------------------------------------------------------------- console */
   if (consoleErrors.length) {
-    fail(`the browser reported ${consoleErrors.length} console error(s): ${consoleErrors[0]}`);
+    fail(
+      `the browser reported ${consoleErrors.length} console error(s): ${consoleErrors.slice(0, 3).join(" | ")}`,
+    );
   } else {
     pass("no console errors on any checked page");
   }

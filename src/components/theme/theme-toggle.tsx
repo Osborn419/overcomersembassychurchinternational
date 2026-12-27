@@ -86,7 +86,7 @@ export function ThemeToggle({
       aria-label="Colour theme"
       className={[
         "inline-flex items-center gap-0.5 rounded-full border p-0.5 backdrop-blur",
-        onDark ? "border-white/15 bg-white/[0.06]" : "border-rule bg-surface/80",
+        onDark ? "border-band-rule bg-band-soft" : "border-rule bg-surface/80",
         variant === "stacked" ? "flex-col items-stretch rounded-xl" : "",
         className,
       ].join(" ")}
@@ -107,10 +107,10 @@ export function ThemeToggle({
               "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--t-accent)]",
               active
                 ? onDark
-                  ? "bg-white text-[#0b1428] shadow-sm"
+                  ? "bg-fg text-canvas shadow-sm"
                   : "bg-fg text-surface shadow-sm"
                 : onDark
-                  ? "text-white/60 hover:text-white hover:bg-white/10"
+                  ? "text-band-muted hover:text-band-fg hover:bg-band-fg/10"
                   : "text-muted hover:text-fg hover:bg-subtle",
             ].join(" ")}
           >
