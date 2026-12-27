@@ -19,7 +19,8 @@ import { appStore } from "@/lib/messages/app-store";
 import { bestEffort } from "@/lib/messages/resilience";
 import { configuredEmailTransport } from "@/lib/messages/email";
 import { createContactMessage, deliverDue, recordWriteFailure } from "@/lib/messages/store";
-import { MESSAGE_CATEGORIES, isMessageCategory } from "@/lib/messages/types";
+import { MESSAGE_CATEGORIES, isMessageCategory, newReference } from "@/lib/messages/types";
+import { HONEYPOT_FIELD, STARTED_AT_FIELD, inspectSubmission } from "@/lib/messages/spam";
 
 export interface FormState {
   ok: boolean;
@@ -29,6 +30,20 @@ export interface FormState {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+
+/**
+ * The one reply a saved contact message gets.
+ *
+ * A trapped (bot) submission is given this exact text and a reference that was
+ * never stored, so the two cases are indistinguishable from outside: a bot cannot
+ * tell whether it was blocked, and a visitor is never told anything untrue about
+ * a message that was saved. Keeping it in one constant is what guarantees that
+ * the two paths cannot drift apart.
+ */
+const CONTACT_SAVED_MESSAGE =
+  "Your message has been saved and given the reference below. Nobody has read it yet — " +
+  "the church office picks messages up from its inbox and replies to the email address you " +
+  "gave. Please keep the reference in case you need to follow up.";
 
 async function throttle(scope: string, limit: number, windowSeconds: number): Promise<boolean> {
   const { ipHash } = await requestContext();
@@ -98,6 +113,23 @@ export async function submitContactMessage(
     if (!(await throttle("contact", 4, 60 * 60))) {
       return { ok: false, message: "You have sent several messages already. Please try again later." };
     }
+
+    /*
+     * Bot traps, after the throttle so an automated submission still spends the
+     * sender's hourly allowance — the rate limit is a control here, not a
+     * courtesy. A trapped submission is answered exactly like a saved one and
+     * written nowhere: no row, no notification, no audit entry, no mark on the
+     * visitor's record. The log line carries the reason and nothing else.
+     */
+    const trap = inspectSubmission({
+      honeypot: formData.get(HONEYPOT_FIELD),
+      startedAt: formData.get(STARTED_AT_FIELD),
+    });
+    if (trap.automated) {
+      console.warn(`[contact] discarded an automated submission (${trap.reason})`);
+      return { ok: true, message: CONTACT_SAVED_MESSAGE, reference: newReference() };
+    }
+
     const fullName = String(formData.get("fullName") ?? "").trim();
     const email = String(formData.get("email") ?? "").trim();
     const phone = String(formData.get("phone") ?? "").trim() || null;
@@ -186,12 +218,10 @@ export async function submitContactMessage(
       ok: true,
       /*
        * Honest wording: saved, not delivered, and not yet read. The reference is
-       * what the office will ask for.
+       * what the office will ask for. Shared with the trapped (bot) path above so
+       * the two responses are identical by construction.
        */
-      message:
-        "Your message has been saved and given the reference below. Nobody has read it yet — " +
-        "the church office picks messages up from its inbox and replies to the email address you " +
-        "gave. Please keep the reference in case you need to follow up.",
+      message: CONTACT_SAVED_MESSAGE,
       reference: saved.reference,
     };
   } catch (error) {

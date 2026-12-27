@@ -5,6 +5,7 @@ import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Avatar } from "@/components/ui";
+import { badgeLabel, badgeText } from "@/lib/nav-badge";
 
 export interface NavItem {
   href: string;
@@ -108,13 +109,15 @@ export function AreaShell({
                   >
                     <NavIcon name={item.icon} />
                     <span className="flex-1">{item.label}</span>
-                    {item.badge ? (
+                    {badgeText(item.badge) ? (
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        /* Navy-and-gold: gold on the light sidebar, a lifted white on the active navy item. */
+                        className={`min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold tabular-nums ${
                           active ? "bg-white/20 text-white" : "bg-gold/20 text-gold-deep"
                         }`}
+                        aria-label={badgeLabel(item.badge) ?? undefined}
                       >
-                        {item.badge}
+                        {badgeText(item.badge)}
                       </span>
                     ) : null}
                   </Link>

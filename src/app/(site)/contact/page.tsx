@@ -34,7 +34,7 @@ export default function ContactPage() {
             form so it reaches the pastoral team privately.
           </p>
           <div className="mt-6">
-            <ContactForm />
+            <ContactForm startedAt={Date.now()} />
           </div>
         </div>
 
