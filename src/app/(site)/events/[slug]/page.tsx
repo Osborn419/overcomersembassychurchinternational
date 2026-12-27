@@ -2,6 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { JsonLd } from "@/components/site/json-ld";
+import { publicPageMetadata } from "@/lib/site-metadata";
+import { programmeEventJsonLd } from "@/lib/structured-data";
 import { AwaitingConfirmation, Badge, ButtonLink } from "@/components/ui";
 import { getEvents } from "@/lib/content";
 import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
@@ -28,10 +32,11 @@ export async function generateMetadata({
   const { slug } = await params;
   const programme = programmeBySlug(slug);
   if (programme) {
-    return {
+    return publicPageMetadata({
       title: `${programme.title} — ${programmeDateLong(programme.date)}`,
       description: programme.note,
-    };
+      path: `/events/${slug}`,
+    });
   }
   // The same read model the list, homepage, calendar, sitemap and the assistant
   // use: a draft, an unverified record or a programme already represented by the
@@ -39,10 +44,11 @@ export async function generateMetadata({
   const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
   const entry = findProgramme(list, slug);
   return entry
-    ? {
+    ? publicPageMetadata({
         title: `${entry.title} — ${programmeDateLong(entry.date)}`,
         description: entry.note,
-      }
+        path: `/events/${slug}`,
+      })
     : { title: "Programme not found" };
 }
 
@@ -55,6 +61,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
     return (
       <>
+        <Breadcrumbs
+          trail={[
+            { name: "Events & Programmes", path: "/events" },
+            { name: displayProgrammeTitle(programme.title), path: `/events/${slug}` },
+          ]}
+        />
         <PageHero
           eyebrow="Programme"
           title={programme.title}
@@ -197,6 +209,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Events & Programmes", path: "/events" },
+          { name: displayProgrammeTitle(entry.title), path: `/events/${slug}` },
+        ]}
+      />
+      <JsonLd data={programmeEventJsonLd(entry)} />
       <PageHero
         eyebrow="Programme"
 title={displayProgrammeTitle(entry.title)}
@@ -218,6 +237,10 @@ title={displayProgrammeTitle(entry.title)}
                 <img
                   src={media.poster.url}
                   alt={`Poster for ${displayProgrammeTitle(event.title)}`}
+                  /* Below the fold on phones and not the page's LCP element:
+                     load it only when the visitor scrolls to it. */
+                  loading="lazy"
+                  decoding="async"
                   className="mx-auto max-h-[70vh] w-auto max-w-full rounded-[10px] object-contain shadow-2xl"
                 />
               </figure>

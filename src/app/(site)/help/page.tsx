@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { ButtonLink, Notice } from "@/components/ui";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
@@ -11,12 +13,12 @@ import {
   type HelpTutorial,
 } from "@/lib/help";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Help & Tutorials",
   description:
     "Step-by-step guides for visitors, members and authorised administrators of the Overcomers Embassy Church International website.",
-  alternates: { canonical: "/help" },
-};
+  path: "/help",
+});
 
 export const revalidate = 3600;
 
@@ -124,6 +126,8 @@ function Tutorial({ tutorial, index }: { tutorial: HelpTutorial; index: number }
 export default function HelpPage() {
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Help & Tutorials", path: "/help" }]} />
+
       <PageHero
         eyebrow="Help & Tutorials"
         title="Learn your way around."

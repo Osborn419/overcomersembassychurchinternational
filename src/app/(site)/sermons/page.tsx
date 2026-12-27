@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { CongregationPhoto } from "@/components/site/gallery-grid";
 import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { noteParts } from "@/lib/sermon-notes";
@@ -15,11 +17,12 @@ import { PENDING_VERIFICATION } from "@/lib/church";
 import { safeExternalUrl } from "@/lib/video";
 import { bannerFor, currentStream } from "@/lib/ops/live";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Sermons & Message Notes",
   description:
     "Messages from Overcomers Embassy Church International — recordings, and written summaries of recent services.",
-};
+  path: "/sermons",
+});
 
 export const revalidate = 300;
 
@@ -54,6 +57,8 @@ export default async function SermonsPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Sermons & Message Notes", path: "/sermons" }]} />
+
       <PageHero
         eyebrow="Media library"
         title="Messages that shape a family."

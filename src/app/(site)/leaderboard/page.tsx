@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Badge, ButtonLink, EmptyState } from "@/components/ui";
@@ -7,11 +8,13 @@ import { listCycles } from "@/lib/academy/recognition";
 import { periodKey, periodLabel, recentPeriods } from "@/lib/academy/periods";
 import { getSettings } from "@/lib/content";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Monthly Learning Recognition",
   description:
     "The monthly recognition list for Overcomers Embassy Church International — celebrating members who invest in the Word through the Teaching Academy.",
-};
+  path: "/leaderboard",
+  robots: { index: false, follow: true },
+});
 
 export const dynamic = "force-dynamic";
 

@@ -9,7 +9,7 @@ export function AnnouncementTicker({ announcements }: { announcements: Announcem
     <div className="border-b border-rule bg-surface">
       <div className="container-page flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:gap-5">
         <span className="inline-flex shrink-0 items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.2em] text-gold-deep">
-          <span className="relative flex h-1.5 w-1.5">
+          <span aria-hidden className="relative flex h-1.5 w-1.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-gold opacity-70" />
             <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-gold-deep" />
           </span>

@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { BranchMap } from "@/components/site/branch-map";
 import { AwaitingConfirmation, Badge, ButtonLink, PendingBadge } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { dayName, formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
 
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Branches & Locations",
   description:
     "Find an Overcomers Embassy Church International branch. Addresses and GPS coordinates are published only when verified by the church.",
-};
+  path: "/branches",
+});
 
 export const revalidate = 300;
 
@@ -21,6 +24,8 @@ export default async function BranchesPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Branches & Locations", path: "/branches" }]} />
+
       <PageHero
         eyebrow="Find us"
         title="Branches across Ghana and the nations."

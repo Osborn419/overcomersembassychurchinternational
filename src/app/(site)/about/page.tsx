@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Blocks } from "@/components/content/blocks";
 import { AwaitingConfirmation, Badge, ButtonLink, PendingBadge, SectionHeading } from "@/components/ui";
 import { CongregationPhoto } from "@/components/site/gallery-grid";
@@ -10,11 +12,12 @@ import { PastorVisual } from "@/components/brand/pastor-visual";
 import { VisionStatement } from "@/components/site/vision-statement";
 import { AboutEssentials } from "@/components/site/about-essentials";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "About the Church",
   description:
     "Who Overcomers Embassy Church International is, our vision and mission, what we believe, and the office of the Head Pastor.",
-};
+  path: "/about",
+});
 
 export const revalidate = 300;
 
@@ -35,6 +38,8 @@ export default async function AboutPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "About", path: "/about" }]} />
+
       <PageHero
         eyebrow="About us"
         title="A house of overcomers, built on the Word."

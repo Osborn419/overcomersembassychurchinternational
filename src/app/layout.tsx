@@ -5,6 +5,8 @@ import "./globals.css";
 import { CHURCH } from "@/lib/church";
 import { siteUrl } from "@/lib/env";
 import { ThemeProvider, ThemeScript } from "@/components/theme/theme-provider";
+import { JsonLd } from "@/components/site/json-ld";
+import { churchJsonLd, websiteJsonLd } from "@/lib/structured-data";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
@@ -79,27 +81,6 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const website = {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    name: CHURCH.name,
-    alternateName: [CHURCH.shortName, CHURCH.acronym],
-    url: `${siteUrl()}/`,
-  };
-  const organisation = {
-    "@context": "https://schema.org",
-    "@type": "Church",
-    name: CHURCH.name,
-    alternateName: CHURCH.acronym,
-    slogan: CHURCH.motto,
-    url: siteUrl(),
-    employee: {
-      "@type": "Person",
-      name: CHURCH.headPastor.name,
-      jobTitle: CHURCH.headPastor.title,
-    },
-  };
-
   return (
     <html
       lang="en-GH"
@@ -125,8 +106,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         style={{ ["--preview-bar-h" as string]: "0px" }}
     >
       <head>
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        {/* Applies the stored theme before first paint — prevents a flash. */}
+        {/*
+         * No third-party preconnect. The two typefaces are self-hosted through
+         * `@fontsource-variable`, so a preconnect to fonts.gstatic.com opened a
+         * connection to a host the page never contacted — a wasted round trip on
+         * every first paint and a pointless disclosure of the visitor's address.
+         * Applies the stored theme before first paint — prevents a flash.
+         */}
         <ThemeScript />
       </head>
       <body>
@@ -134,11 +120,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           Skip to main content
         </a>
         <ThemeProvider>{children}</ThemeProvider>
-        <script
-          type="application/ld+json"
-          // Static, developer-authored structured data (no user input).
-          dangerouslySetInnerHTML={{ __html: JSON.stringify([website, organisation]) }}
-        />
+        {/* Static, developer-authored structured data (no user input). */}
+        <JsonLd data={[websiteJsonLd(), churchJsonLd()]} />
       </body>
     </html>
   );

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { PastorVisual } from "@/components/brand/pastor-visual";
 import { Badge, ButtonLink } from "@/components/ui";
 import { groupForPage, stateLabel } from "@/lib/pastor/state";
@@ -45,6 +46,20 @@ export async function generateMetadata(): Promise<Metadata> {
       siteName: CHURCH.name,
       type: "profile",
       locale: "en_GH",
+      images: [
+        {
+          url: "/og-image.jpg",
+          width: 1200,
+          height: 630,
+          alt: `${CHURCH.headPastor.name} — ${CHURCH.headPastor.title}`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${CHURCH.headPastor.name} — ${CHURCH.headPastor.title}`,
+      description,
+      images: ["/og-image.jpg"],
     },
   };
 }
@@ -77,6 +92,8 @@ export default async function PastorBiographyPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "About", path: "/about" }, { name: CHURCH.headPastor.name, path: "/about/pastor" }]} />
+
       <PageHero
         eyebrow="Leadership"
         title={CHURCH.headPastor.name}

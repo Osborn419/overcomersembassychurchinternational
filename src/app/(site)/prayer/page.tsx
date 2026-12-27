@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
 import { PrayerForm } from "@/components/forms/prayer-form";
 import { getActor } from "@/lib/auth/session";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Prayer Request",
   description:
     "Share a prayer request confidentially with the pastoral team of Overcomers Embassy Church International.",
-  robots: { index: true, follow: true },
-};
+  path: "/prayer",
+  robots: { index: false, follow: true },
+});
 
 export const dynamic = "force-dynamic";
 

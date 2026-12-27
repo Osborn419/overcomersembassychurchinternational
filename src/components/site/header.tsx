@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LogoLockup } from "@/components/brand/logo";
 import { NAVIGATION } from "@/lib/church";
@@ -30,6 +30,54 @@ export function SiteHeader({ viewer, overlay = false }: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  /*
+   * The drawer is a modal dialog, not just a panel that appears.
+   *
+   * Opening it moves focus to its first control; Tab wraps inside it (so a
+   * keyboard user can never tab into the page behind it); Escape closes it and
+   * returns focus to the menu button that opened it. Without these three
+   * behaviours the drawer was usable only with a pointer: focus stayed on the
+   * closed-over page, Escape did nothing, and the only way out was to click.
+   */
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const drawer = document.getElementById("mobile-nav");
+    drawer
+      ?.querySelector<HTMLElement>("a[href], button:not([disabled])")
+      ?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !drawer) return;
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const current = document.activeElement;
+      if (event.shiftKey && current === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && current === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      (previouslyFocused ?? menuButtonRef.current)?.focus();
+    };
+  }, [open]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -234,6 +282,7 @@ export function SiteHeader({ viewer, overlay = false }: HeaderProps) {
 
         <button
           type="button"
+          ref={menuButtonRef}
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
           aria-controls="mobile-nav"
@@ -253,6 +302,9 @@ export function SiteHeader({ viewer, overlay = false }: HeaderProps) {
       {open && mounted && createPortal(
         <div
           id="mobile-nav"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Site menu"
           className="fixed inset-x-0 bottom-0 top-0 z-40 overflow-y-auto bg-band px-5 pb-10 pt-[calc(var(--header-h)+var(--preview-bar-h,0px)+1rem)] text-band-fg nav:hidden"
         >
           <div className="mb-5 flex items-center justify-between border-b border-[color:var(--t-band-rule)] pb-5">

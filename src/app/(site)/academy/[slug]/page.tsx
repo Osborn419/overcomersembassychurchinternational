@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { Blocks } from "@/components/content/blocks";
 import { AttemptStarter } from "@/components/academy/attempt-starter";
 import { ReadingProgress } from "@/components/academy/reading-progress";
@@ -21,10 +23,12 @@ export async function generateMetadata({
   const { slug } = await params;
   const teaching = await getTeachingBySlug(slug).catch(() => null);
   if (!teaching) return { title: "Teaching not found" };
-  return {
+  return publicPageMetadata({
     title: teaching.title,
     description: teaching.summary ?? undefined,
-  };
+    path: `/academy/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function TeachingPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -61,6 +65,12 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Teaching Academy", path: "/academy" },
+          { name: teaching.title, path: `/academy/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={teaching.series ?? "Teaching"}
         title={teaching.title}

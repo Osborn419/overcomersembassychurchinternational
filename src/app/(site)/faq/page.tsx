@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { EmptyState } from "@/components/ui";
 import { groupByCategory, listPublishedFaqs } from "@/lib/ops/faq";
 import { CHURCH } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Frequently asked questions",
   description: `Answers about visiting, service times, giving and membership at ${CHURCH.name}.`,
-  alternates: { canonical: "/faq" },
-};
+  path: "/faq",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +40,8 @@ export default async function FaqPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Frequently asked questions", path: "/faq" }]} />
+
       <PageHero
         eyebrow="Questions"
         title="Answers, kept simple."

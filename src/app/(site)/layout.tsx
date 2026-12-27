@@ -1,6 +1,6 @@
 import { SiteHeader } from "@/components/site/header";
 import { SiteFooter } from "@/components/site/footer";
-import { AssistantWidget } from "@/components/site/assistant/assistant-widget";
+import { AssistantLazy } from "@/components/site/assistant/assistant-lazy";
 import { isPublicAssistantEnabled } from "@/lib/assistant/feature";
 import { PwaRegister } from "@/components/site/pwa-register";
 import { PreviewNotice } from "@/components/site/preview-notice";
@@ -35,7 +35,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
       />
       <main id="main">{children}</main>
       <SiteFooter />
-      {isPublicAssistantEnabled() ? <AssistantWidget /> : null}
+      {isPublicAssistantEnabled() ? <AssistantLazy /> : null}
       <PwaRegister />
     </div>
   );
