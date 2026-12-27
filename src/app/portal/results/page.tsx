@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireActor } from "@/lib/auth/guards";
 import { getMyAttempts } from "@/components/portal/data";
+import { getParticipantBestScores } from "@/lib/academy/best-scores";
 import { EmptyState, ButtonLink, Badge } from "@/components/ui";
 import { formatInTimezone } from "@/lib/academy/periods";
 
@@ -9,34 +10,43 @@ export const dynamic = "force-dynamic";
 
 export default async function ResultsPage() {
   const actor = await requireActor("/portal/results");
-  const attempts = await getMyAttempts(actor.id, 50);
-  const submitted = attempts.filter((attempt) => attempt.status === "submitted");
-  const average = submitted.length
-    ? Math.round(submitted.reduce((sum, attempt) => sum + (attempt.scorePercent ?? 0), 0) / submitted.length)
+  const [attempts, bestScores] = await Promise.all([
+    getMyAttempts(actor.id, 50),
+    getParticipantBestScores(actor.id),
+  ]);
+  const submitted = attempts.filter((attempt) => attempt.status === "submitted" || attempt.status === "expired");
+  const officialBestIds = new Set(bestScores.map((row) => row.best_attempt_id));
+  const bestAverage = bestScores.length
+    ? Math.round(
+        bestScores.reduce((sum, row) => sum + Number(row.best_score_percent ?? 0), 0) /
+          bestScores.length,
+      )
     : 0;
-  const passed = submitted.filter((attempt) => attempt.passed).length;
+  const passedQuizzes = bestScores.filter((row) => row.passed).length;
 
   return (
     <div className="space-y-6">
       <header>
         <h1 className="font-display text-2xl text-fg">Quiz results</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Every attempt is marked on the server. Your best attempt per quiz counts toward the monthly ranking.
+          Every attempt is marked on the server and preserved for history. Only your highest score
+          per quiz counts as your official recorded score.
         </p>
       </header>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="card p-5">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Attempts marked</p>
+          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Official best average</p>
+          <p className="mt-1 font-display text-2xl text-fg">{bestAverage}%</p>
+          <p className="mt-1 text-[11px] text-muted">{bestScores.length} quiz{bestScores.length === 1 ? "" : "zes"} recorded</p>
+        </div>
+        <div className="card p-5">
+          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Quizzes passed (best)</p>
+          <p className="mt-1 font-display text-2xl text-fg">{passedQuizzes}</p>
+        </div>
+        <div className="card p-5">
+          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Attempts recorded</p>
           <p className="mt-1 font-display text-2xl text-fg">{submitted.length}</p>
-        </div>
-        <div className="card p-5">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Average score</p>
-          <p className="mt-1 font-display text-2xl text-fg">{average}%</p>
-        </div>
-        <div className="card p-5">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-muted">Passed</p>
-          <p className="mt-1 font-display text-2xl text-fg">{passed}</p>
         </div>
       </div>
 
@@ -72,7 +82,12 @@ export default async function ResultsPage() {
                     <td className="text-muted">#{attempt.attemptNo}</td>
                     <td>
                       {attempt.scorePercent != null ? (
-                        <span className="font-semibold text-fg">{attempt.scorePercent}%</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-fg">{attempt.scorePercent}%</span>
+                          {officialBestIds.has(attempt.id) && (
+                            <Badge tone="gold">Official best</Badge>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-muted">—</span>
                       )}

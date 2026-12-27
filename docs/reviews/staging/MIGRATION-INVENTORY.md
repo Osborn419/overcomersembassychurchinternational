@@ -23,7 +23,9 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending** |
 | 12 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | yes | yes | **pending** |
 | 13 | `014_client_role_lockdown` | — | yes | yes | **pending** |
-| 14 | `015_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending** |
+| 14 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending** |
+
+*(Number `015` is reserved for PR #30's `015_programme_promotion_audio`. Neither `015` nor `016` has been applied to production or preview testing — both remain pending until the combined release.)*
 
 ## Order and dependencies
 
@@ -42,7 +44,7 @@ The order below is the order in `MIGRATIONS`; the runner applies it exactly.
 11. `012_church_operations`
 12. `013_pastor_biography`
 13. `014_client_role_lockdown`
-14. `015_academy_ai_and_best_scores`
+14. `016_academy_ai_and_best_scores` *(slot `015` reserved for PR #30's `015_programme_promotion_audio`)*
 
 Three dependencies are worth stating because they are the ones an operator could get wrong:
 

@@ -302,8 +302,8 @@ test("every real migration re-runs cleanly against an already-present schema", a
     // (012, church operations — the visit log and follow-up log are the two
     // tables the visitor register added), plus pastor_biography_facts,
     // pastor_biography_sections and pastor_biography_revisions (013, the Head
-    // Pastor's biography), plus quiz_best_scores (015, authoritative best
-    // score per participant and quiz).
+    // Pastor's biography), plus quiz_best_scores (016, authoritative best
+    // score per participant and quiz; 015 is reserved for PR #30's audio migration).
     assert.equal(tables[0]?.n, 53, "the full schema is present");
 
     const recorded = await q.query<{ n: number }>(

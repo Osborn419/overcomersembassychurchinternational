@@ -1480,5 +1480,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "012_church_operations", sql: OPERATIONS },
   { name: "013_pastor_biography", sql: PASTOR_BIOGRAPHY },
   { name: "014_client_role_lockdown", sql: CLIENT_ROLE_LOCKDOWN },
-  { name: "015_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
+  { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
 ];

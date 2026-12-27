@@ -26,6 +26,7 @@ test("migration names are unique, numbered and in ascending order", () => {
   }
 
   const numbers = names.map((name) => Number(name.slice(0, 3)));
+  assert.equal(new Set(numbers).size, numbers.length, "two migrations share a numeric prefix — collision detected");
   const sorted = [...numbers].sort((a, b) => a - b);
   assert.deepEqual(numbers, sorted, "the array must be in ascending numeric order");
   assert.equal(numbers[0], 2, "the ledger starts at 002; 001 never existed");

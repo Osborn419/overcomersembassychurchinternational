@@ -287,7 +287,60 @@ test("database integration: preserves attempts, prevents regression, handles sim
   );
 });
 
-test("migration 015 backfill computes quiz_best_scores idempotently from pre-existing attempts", async (t) => {
+test("cross-month retries never inflate monthly or cumulative leaderboard scores", () => {
+  // Case A: First completed in November at 55% (failed), improved in December to 90% (passed).
+  const novA = computeScores(
+    [{ profile_id: "p1", quiz_id: "q1", attempt_no: 1, score_percent: 55, passed: false, submitted_at: "2026-11-15T10:00:00Z" }],
+    DEFAULT_SCORING_RULES,
+  );
+  const decA = computeScores(
+    [{ profile_id: "p1", quiz_id: "q1", attempt_no: 2, score_percent: 90, passed: true, submitted_at: "2026-12-05T10:00:00Z" }],
+    DEFAULT_SCORING_RULES,
+    new Map([["p1::q1", 55]]),
+  );
+  assert.equal(novA[0]?.points, 65); // 10 participation + 55
+  assert.equal(novA[0]?.quizzes_completed, 1);
+  assert.equal(decA[0]?.points, 35); // improvement delta (90 - 55) only
+  assert.equal(decA[0]?.quizzes_completed, 0, "must not recount completed quiz in a new month");
+  assert.equal(novA[0]!.points + decA[0]!.points, 100, "cumulative total equals single 90% completion");
+
+  // Case B: First completed in November at 80% (attempt #1 passed), perfected in December to 100%.
+  const novB = computeScores(
+    [{ profile_id: "p2", quiz_id: "q1", attempt_no: 1, score_percent: 80, passed: true, submitted_at: "2026-11-10T10:00:00Z" }],
+    DEFAULT_SCORING_RULES,
+  );
+  const decB = computeScores(
+    [{ profile_id: "p2", quiz_id: "q1", attempt_no: 2, score_percent: 100, passed: true, submitted_at: "2026-12-10T10:00:00Z" }],
+    DEFAULT_SCORING_RULES,
+    new Map([["p2::q1", 80]]),
+  );
+  assert.equal(novB[0]?.points, 110); // 10 + 80 + 20 first-attempt pass
+  assert.equal(decB[0]?.points, 70); // 20 delta + 50 perfect bonus
+  assert.equal(decB[0]?.perfect_scores, 1);
+  assert.equal(decB[0]?.quizzes_completed, 0);
+  assert.equal(novB[0]!.points + decB[0]!.points, 180, "cumulative total equals single 100% first-attempt pass");
+
+  // Case C: Lower or equal retry in December after 90% in November earns ZERO points.
+  const decEqual = computeScores(
+    [
+      { profile_id: "p3", quiz_id: "q1", attempt_no: 2, score_percent: 90, passed: true, submitted_at: "2026-12-03T10:00:00Z" },
+      { profile_id: "p3", quiz_id: "q1", attempt_no: 3, score_percent: 60, passed: false, submitted_at: "2026-12-04T10:00:00Z" },
+    ],
+    DEFAULT_SCORING_RULES,
+    new Map([["p3::q1", 90]]),
+  );
+  assert.equal(decEqual.length, 0, "equal or lower cross-month retry must earn zero points and zero quizzes");
+
+  // Case D: Cross-month official all-time best stays 90% even after lower December retry.
+  const [bestCrossMonth] = computeOfficialBestByQuiz([
+    att({ id: "m1", profile_id: "p3", quiz_id: "q1", attempt_no: 1, score_percent: 90, passed: true, submitted_at: "2026-11-20T10:00:00Z" }),
+    att({ id: "m2", profile_id: "p3", quiz_id: "q1", attempt_no: 2, score_percent: 60, passed: false, submitted_at: "2026-12-05T10:00:00Z" }),
+  ]);
+  assert.equal(bestCrossMonth?.best_score_percent, 90);
+  assert.equal(bestCrossMonth?.attempt_count, 2);
+});
+
+test("migration 016 backfill computes quiz_best_scores idempotently from pre-existing attempts", async (t) => {
   const db = await PGlite.create();
   t.after(() => db.close());
 
@@ -295,10 +348,10 @@ test("migration 015 backfill computes quiz_best_scores idempotently from pre-exi
     name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
   );`);
 
-  const pre015 = MIGRATIONS.filter((m) => m.name !== "015_academy_ai_and_best_scores");
-  const mig015 = MIGRATIONS.find((m) => m.name === "015_academy_ai_and_best_scores")!;
+  const pre016 = MIGRATIONS.filter((m) => m.name !== "016_academy_ai_and_best_scores");
+  const mig016 = MIGRATIONS.find((m) => m.name === "016_academy_ai_and_best_scores")!;
 
-  for (const step of pre015) {
+  for (const step of pre016) {
     await db.exec(step.sql);
   }
 
@@ -317,15 +370,15 @@ test("migration 015 backfill computes quiz_best_scores idempotently from pre-exi
 
   await db.query(
     `INSERT INTO attempts (profile_id, quiz_id, attempt_no, status, score_points, score_possible, score_percent, passed, period, submitted_at)
-     VALUES ($1, $2, 1, 'submitted', 60, 100, 60, false, '2026-12', '2026-12-01T10:00:00Z'),
+     VALUES ($1, $2, 1, 'submitted', 60, 100, 60, false, '2026-11', '2026-11-28T10:00:00Z'),
             ($1, $2, 2, 'submitted', 92, 100, 92, true, '2026-12', '2026-12-02T10:00:00Z'),
             ($1, $2, 3, 'submitted', 78, 100, 78, true, '2026-12', '2026-12-03T10:00:00Z')`,
     [pid, qid],
   );
 
-  // Run migration 015 twice to verify idempotency.
-  await db.exec(mig015.sql);
-  await db.exec(mig015.sql);
+  // Run migration 016 twice to verify idempotency.
+  await db.exec(mig016.sql);
+  await db.exec(mig016.sql);
 
   const rows = await db.query<{ best_score_percent: number; attempt_count: number; passed: boolean }>(
     "SELECT best_score_percent, attempt_count, passed FROM quiz_best_scores WHERE profile_id = $1 AND quiz_id = $2",

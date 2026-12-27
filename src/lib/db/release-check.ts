@@ -3,7 +3,9 @@
  *
  * The migrations in `MIGRATIONS` are applied as one ordered set. Five of them have
  * never been applied to production: `010_message_delivery`, `012_church_operations`,
- * `013_pastor_biography`, `014_client_role_lockdown` and `015_academy_ai_and_best_scores`.
+ * `013_pastor_biography`, `014_client_role_lockdown` and `016_academy_ai_and_best_scores`.
+ * (Number `015` is reserved for PR #30's `015_programme_promotion_audio`, which joins
+ * the combined tree without renumbering.)
  * Before they are applied, the database has to be inspected for anything that would make
  * a migration fail halfway — a constraint that already exists, a row that would violate a
  * new NOT NULL, a role that `014` revokes from but which does not exist.
@@ -44,7 +46,7 @@ export const RELEASE_MIGRATIONS = [
   "012_church_operations",
   "013_pastor_biography",
   "014_client_role_lockdown",
-  "015_academy_ai_and_best_scores",
+  "016_academy_ai_and_best_scores",
 ];
 
 /** Production's ledger before the release (read-only, verified). */
