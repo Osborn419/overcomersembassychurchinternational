@@ -55,7 +55,7 @@ test("the ledger must hold exactly those nine", () => {
   assert.throws(() => assertLedger([...BASELINE_MIGRATIONS].slice(1)), /nine baseline/);
 });
 
-test("the release check must report exactly the four pending migrations", () => {
+test("the release check must report exactly the pending migrations", () => {
   assert.doesNotThrow(() => assertReleaseCheck([...PENDING_MIGRATIONS]));
   assert.throws(() => assertReleaseCheck(["010_message_delivery"]), /exactly/);
 });
@@ -166,7 +166,7 @@ test("the ledger parser accepts exactly nine and rejects missing, extra and dupl
 const REAL_OUTPUT = [
   "OECI release check",
   "ledger:   9 migration(s) recorded",
-  "pending:  010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown",
+  "pending:  010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio",
   "",
 ].join("\n");
 
@@ -189,7 +189,7 @@ test("missing ledger or pending lines are refused", () => {
 
 test("unexpected, duplicate and malformed pending names are refused", () => {
   assert.throws(
-    () => parseReleaseCheck(REAL_OUTPUT.replace("014_client_role_lockdown", "014_client_role_lockdown, 015_example")),
+    () => parseReleaseCheck(REAL_OUTPUT.replace("014_client_role_lockdown", "014_client_role_lockdown, 016_example")),
     /exactly/,
     "an unexpected migration is not filtered away",
   );
