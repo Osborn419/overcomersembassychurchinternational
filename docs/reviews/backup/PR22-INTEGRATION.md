@@ -113,6 +113,28 @@ drives a native process itself and never builds its own shell runner - and keeps
 safety claim: loopback only, two clusters, two ports, no credential, no Supabase, no TLS keyword, no
 `exit 0` of its own.
 
+### What running it in CI found on the first attempt
+
+The `stage0-windows-51` job failed on its first run, which is the whole reason it was added.
+`initdb` reported:
+
+```
+initdb: error: could not change permissions of directory "D:/a/_temp/oeci-stage0/source": Permission denied
+```
+
+`Start-ScratchCluster` created the data directory with `New-Item` and then handed it to `initdb`.
+Given an existing directory, `initdb` cannot set it up from scratch: it only attempts to *fix* the
+permissions, and on a volume whose ACLs the account may not rewrite — the GitHub Windows runner's
+temp drive — that attempt fails outright. On the owner's `C:\oeci-stage0` the account owns the
+parent, so the same code never showed the problem, and no CI job had ever run it. The function now
+creates only the parent and lets `initdb` own the data directory, and it starts the cluster through
+the bounded `Invoke-ToolToLog` runner instead of an inline `&` call, because `pg_ctl` leaves a server
+running and Windows PowerShell 5.1 waits on an inherited stdout handle. Its logs go under
+`tool-logs`, the directory the cleanup library already owns: anywhere else, a *successful* rehearsal
+would have left the work root non-empty and been reported as a cleanup failure.
+
+All three rules are pinned by section 4 of `scripts/tests/backup-stage0-rehearsal.tests.ps1`.
+
 Still true from the original record: **the owner must run Stage 0 on their own Windows 11 machine.**
 CI proves the procedure on GitHub's runner, not on the owner's 7-Zip build, and the interrupted-run
 (Ctrl-C) case and non-administrator ACL behaviour remain unverified on real Windows - blocker 4

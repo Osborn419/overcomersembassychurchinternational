@@ -101,13 +101,35 @@ Assert-Contains $text '$keepLogs = -not $passed'  'a failed run keeps its eviden
 Assert-Contains $text '.git'                      'the rehearsal refuses a work folder inside a git repository'
 
 Write-Host ''
-Write-Host '4. One shared implementation of the owner-only rule'
+Write-Host '4. The throwaway clusters are created the way initdb requires'
+# CI found this one: when the data directory already exists, initdb only tries to *fix* its
+# permissions, and on a volume whose ACLs the account cannot rewrite - the GitHub Windows
+# runner's temp drive - that fails with "could not change permissions of directory".
+$clusterFn = ''
+$fnStart = $text.IndexOf('function Start-ScratchCluster')
+if ($fnStart -ge 0) {
+    $fnEnd = $text.IndexOf("`n}", $fnStart)
+    if ($fnEnd -gt $fnStart) { $clusterFn = $text.Substring($fnStart, $fnEnd - $fnStart) }
+}
+Assert-True ($clusterFn.Length -gt 0) 'the rehearsal still builds its clusters in one function'
+Assert-Absent $clusterFn 'New-Item -ItemType Directory -Force -Path $Cluster.DataDir' 'initdb is handed a directory it creates itself'
+Assert-Contains $clusterFn 'Invoke-ToolToLog -FilePath $InitDb' 'initdb runs bounded, with its output in a file'
+Assert-Contains $clusterFn 'Invoke-ToolToLog -FilePath $PgCtl' 'pg_ctl runs bounded, so PowerShell cannot wait on the server'
+Assert-Contains $clusterFn '$LogDir' 'the cluster logs live where cleanup will find them'
+Assert-Contains $clusterFn 'listen_addresses=' 'each cluster is bound to the loopback interface'
+Assert-Contains $clusterFn "'-A', 'trust'" 'the throwaway clusters need no password of any kind'
+# A log directory outside $LogDir would leave the work root non-empty, and a successful
+# rehearsal would then be reported as a cleanup failure.
+Assert-True ($text.IndexOf("-ToolLogDir `$LogDir") -gt 0) 'cleanup is told which directory holds those logs'
+
+Write-Host ''
+Write-Host '5. One shared implementation of the owner-only rule'
 Assert-True ((Get-Content -LiteralPath $verifyLib -Raw).Contains('function Set-OwnerOnlyFile')) 'the verification library defines Set-OwnerOnlyFile'
 Assert-True (-not ($prod.Contains('function Set-OwnerOnlyFile'))) 'the production script does not carry a second copy'
 Assert-True ($prod.Contains('backup-verify.ps1')) 'the production script dot-sources the verification library'
 
 Write-Host ''
-Write-Host '5. An interrupted run still removes the plaintext dump'
+Write-Host '6. An interrupted run still removes the plaintext dump'
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ('oeci-stage0-test-' + [System.Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $root
 
@@ -157,7 +179,7 @@ try {
     }
 
     Write-Host ''
-    Write-Host '6. The exit decision never lets cleanup hide the real failure'
+    Write-Host '7. The exit decision never lets cleanup hide the real failure'
     $okRun = Get-Stage0Outcome -Passed $true -CleanupOk $true -FailureMessage ''
     Assert-True ($okRun.ExitCode -eq 0) 'a passed run with a clean cleanup exits 0'
 

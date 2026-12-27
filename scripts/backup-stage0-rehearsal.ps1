@@ -141,10 +141,34 @@ function Start-ScratchCluster {
     if (Test-Path -LiteralPath $Cluster.DataDir) {
         throw "The cluster directory already exists: $($Cluster.DataDir). Remove it, or run without -KeepWork after a previous run."
     }
-    $null = New-Item -ItemType Directory -Force -Path $Cluster.DataDir
-    Invoke-Native -FilePath $InitDb -Arguments @('-D', $Cluster.DataDir, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--locale=C') -What ('initdb for the ' + $Cluster.Name + ' cluster')
+
+    # initdb has to create the data directory itself. If the directory already exists,
+    # initdb cannot set it up from scratch and only tries to *fix* its permissions, which
+    # fails outright on a volume whose ACLs this account may not rewrite - a GitHub
+    # Windows runner's temp drive does exactly that, with "could not change permissions
+    # of directory ...: Permission denied". Only the parent is created here. The CI job
+    # stage0-windows-51 found this; the owner's C:\ run never would.
+    $parent = Split-Path -Parent $Cluster.DataDir
+    if (-not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Force -Path $parent }
+
+    # Bounded, and with the output in a file rather than a pipe: pg_ctl leaves a server
+    # running, and Windows PowerShell 5.1 waits for an inherited stdout handle to close.
+    # The logs go inside $LogDir on purpose: that is the directory the cleanup library
+    # removes after a passing run and keeps after a failed one. Anywhere else and the work
+    # root could never be empty, so a successful rehearsal would report cleanup failure.
+    $initLog = Join-Path $LogDir ($Cluster.Name + '-initdb.log')
+    $ctlLog  = Join-Path $LogDir ($Cluster.Name + '-pgctl-start.log')
+
+    $run = Invoke-ToolToLog -FilePath $InitDb -LogFile $initLog -TimeoutSeconds 180 -Arguments @('-D', $Cluster.DataDir, '-U', 'postgres', '-A', 'trust', '--encoding=UTF8', '--locale=C')
+    if ($run.TimedOut) { throw ('initdb did not finish within 3 minutes for the ' + $Cluster.Name + ' cluster. Log: ' + $initLog) }
+    if ($run.ExitCode -ne 0) { throw ('initdb failed for the ' + $Cluster.Name + ' cluster (exit ' + $run.ExitCode + '). Log: ' + $initLog + ' ' + $run.Output) }
+
+    # Invoke-ToolToLog quotes every argument itself, so the option string is passed plain:
+    # a quote typed here would be refused by the argument quoter on purpose.
     $options = '-p ' + $Cluster.Port + ' -c listen_addresses=' + $Loopback
-    Invoke-Native -FilePath $PgCtl -Arguments @('-D', $Cluster.DataDir, '-o', $options, '-l', $Cluster.LogFile, '-w', 'start') -What ('starting the ' + $Cluster.Name + ' cluster on port ' + $Cluster.Port)
+    $run = Invoke-ToolToLog -FilePath $PgCtl -LogFile $ctlLog -TimeoutSeconds 120 -Arguments @('-D', $Cluster.DataDir, '-o', $options, '-l', $Cluster.LogFile, '-t', '60', '-w', 'start')
+    if ($run.TimedOut) { throw ('pg_ctl did not return within 2 minutes starting the ' + $Cluster.Name + ' cluster on port ' + $Cluster.Port + '. Server log: ' + $Cluster.LogFile) }
+    if ($run.ExitCode -ne 0) { throw ('pg_ctl could not start the ' + $Cluster.Name + ' cluster on port ' + $Cluster.Port + ' (exit ' + $run.ExitCode + '). Log: ' + $ctlLog + '. Server log: ' + $Cluster.LogFile) }
     $Cluster.Started = $true
 }
 
