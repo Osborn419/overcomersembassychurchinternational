@@ -285,9 +285,12 @@ function Invoke-ToolToLog {
         $null = $process.WaitForExit(10000)
     }
 
+    # An empty log (createdb prints nothing on success) reads back as $null, and
+    # calling a method on $null is exactly what broke the first CI run. Check first.
     $text = ''
     if (Test-Path -LiteralPath $LogFile) {
-        $text = ([string](Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue)).Trim()
+        $raw = Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue
+        if ($null -ne $raw) { $text = ([string]$raw).Trim() }
     }
     return [pscustomobject]@{ ExitCode = $exitCode; TimedOut = $timedOut; Output = $text; LogFile = $LogFile }
 }

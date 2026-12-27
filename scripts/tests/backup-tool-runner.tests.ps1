@@ -55,6 +55,9 @@ try {
     # 3. The exit code of the tool is returned.
     $run = Invoke-ToolToLog -FilePath $cmd -Arguments @('/c', 'exit', '3') -LogFile (Join-Path $spaced 'exit3.log') -TimeoutSeconds 60
     Assert-True ($run.ExitCode -eq 3 -and -not $run.TimedOut) 'the exit code of the tool is returned (3), not timed out'
+    # The tool printed nothing, so its log is empty. That must read back as an empty
+    # string, not as a null whose method call throws.
+    Assert-True ($run.Output -eq '') 'an empty log is reported as empty output, without error'
 
     Write-Host ('-- ' + '4')
     # 4. Output lands in the log file, even when the log directory has spaces.
@@ -81,6 +84,7 @@ catch {
     $detail = $_.Exception.Message
     $where = ''
     if ($_.InvocationInfo) { $where = ' at line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.InvocationInfo.Line.Trim() }
+    if ($_.ScriptStackTrace) { $where = $where + ' || ' + (($_.ScriptStackTrace -split "`n") -join ' / ') }
     [void]$failures.Add('Unexpected error: ' + $detail + $where)
     Write-Host ('FAIL  unexpected error: ' + $detail + $where)
     Write-Output ('::error title=tool-runner-fatal::' + $detail + $where)
