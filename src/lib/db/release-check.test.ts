@@ -67,6 +67,7 @@ test("a production-shaped database is a GO, with the exposure reported", async (
     "012_church_operations",
     "013_pastor_biography",
     "014_client_role_lockdown",
+    "015_programme_promotion_audio",
   ]);
   assert.equal(report.ledger.length, 9);
   assert.equal(report.roles.length, 3, "the Supabase roles are present");

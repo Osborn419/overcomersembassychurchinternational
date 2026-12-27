@@ -252,6 +252,16 @@ export async function saveEvent(
     const requiresRegistration = formData.get("requiresRegistration") === "on";
     const capacityRaw = String(formData.get("capacity") ?? "").trim();
     const publish = formData.get("publish") === "on";
+    const isFeatured = formData.get("isFeatured") === "on";
+    const promotionHeadline = String(formData.get("promotionHeadline") ?? "").trim() || null;
+    const promotionStartsAt = String(formData.get("promotionStartsAt") ?? "").trim() || null;
+    const promotionEndsAt = String(formData.get("promotionEndsAt") ?? "").trim() || null;
+    if (promotionStartsAt && promotionEndsAt && Date.parse(promotionEndsAt) <= Date.parse(promotionStartsAt)) {
+      return { ok: false, message: "The promotion end must be after its start." };
+    }
+    if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+      return { ok: false, message: "The programme end must be after its start." };
+    }
 
     if (title.length < 4) return { ok: false, fieldErrors: { title: "Give the event a title." } };
     if (summary.length < 10) return { ok: false, fieldErrors: { summary: "Add a short summary." } };
@@ -370,6 +380,10 @@ export async function saveEvent(
       capacity,
       publish,
       submit,
+      isFeatured,
+      promotionStartsAt,
+      promotionEndsAt,
+      promotionHeadline,
     });
     const eventId = saved.id;
 

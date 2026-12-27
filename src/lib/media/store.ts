@@ -125,10 +125,14 @@ export async function getAsset(id: string): Promise<AssetRow | null> {
   return row ?? null;
 }
 
-/** True when any event still points at this asset. */
+/** True when any event or audio recording still points at this asset. */
 export async function assetInUse(id: string): Promise<boolean> {
   const row = await queryOne<{ n: number }>(
-    `SELECT COUNT(*)::int AS n FROM event_media WHERE asset_id = $1`,
+    `SELECT (
+       (SELECT COUNT(*)::int FROM event_media WHERE asset_id = $1)
+       + (SELECT COUNT(*)::int FROM audio_recordings
+           WHERE asset_id = $1 OR cover_asset_id = $1)
+     ) AS n`,
     [id],
   );
   return Number(row?.n ?? 0) > 0;
@@ -143,6 +147,8 @@ export async function deleteAssetIfUnused(id: string): Promise<boolean> {
     `DELETE FROM media_assets a
       WHERE a.id = $1
         AND NOT EXISTS (SELECT 1 FROM event_media m WHERE m.asset_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM audio_recordings r
+                         WHERE r.asset_id = a.id OR r.cover_asset_id = a.id)
       RETURNING a.id`,
     [id],
   );
@@ -277,6 +283,8 @@ export async function replaceEventMedia(
         `DELETE FROM media_assets a
           WHERE a.id = $1
             AND NOT EXISTS (SELECT 1 FROM event_media m WHERE m.asset_id = a.id)
+            AND NOT EXISTS (SELECT 1 FROM audio_recordings r
+                             WHERE r.asset_id = a.id OR r.cover_asset_id = a.id)
           RETURNING a.id`,
         [assetId],
       );

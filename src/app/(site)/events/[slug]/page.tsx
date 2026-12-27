@@ -16,6 +16,10 @@ import {
 } from "@/lib/confirmed-programmes";
 import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 import { displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
+import { ProgrammeCountdown } from "@/components/site/programme-countdown";
+import { hasValidStart } from "@/lib/countdown";
+import { getAudioForEventId } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 
 export const dynamic = "force-dynamic";
@@ -26,38 +30,48 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const programme = programmeBySlug(slug);
-  if (programme) {
-    return {
-      title: `${programme.title} — ${programmeDateLong(programme.date)}`,
-      description: programme.note,
-    };
-  }
-  // The same read model the list, homepage, calendar, sitemap and the assistant
-  // use: a draft, an unverified record or a programme already represented by the
-  // church's confirmed overlay is not a page.
+  // The canonical read model: a published admin record wins over the
+  // confirmed overlay, so metadata always describes the editable record.
   const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
   const entry = findProgramme(list, slug);
-  return entry
-    ? {
-        title: `${entry.title} — ${programmeDateLong(entry.date)}`,
-        description: entry.note,
-      }
+  if (entry) {
+    return {
+      title: `${entry.title} — ${programmeDateLong(entry.date)}`,
+      description: entry.note,
+    };
+  }
+  const programme = programmeBySlug(slug);
+  return programme
+    ? { title: `${programme.title} — ${programmeDateLong(programme.date)}`, description: programme.note }
     : { title: "Programme not found" };
 }
 
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const programme = programmeBySlug(slug);
+  const serverNow = new Date().toISOString();
+
+  /*
+   * Published records first. The 31st Night Service is an ordinary editable
+   * events row (migration 015); when it is published, `mergeProgrammes`
+   * returns it — not the read-only overlay — and admin edits (title, times,
+   * venue, poster, featured flag) appear here with no code change. The
+   * overlay branch below is only the fallback for a confirmed programme with
+   * no published record yet, or the no-database preview.
+   */
+  const events = await getEvents().catch(() => []);
+  const merged = mergeProgrammes({ events });
+  const publishedEntry = findProgramme(merged, slug);
+  const programme =
+    publishedEntry?.source === "confirmed" ? programmeBySlug(slug) : undefined;
 
   if (programme) {
-    const others = upcomingProgrammes().filter((p) => p.slug !== slug);
+    const others = merged.filter((p) => p.slug !== slug);
 
     return (
       <>
         <PageHero
           eyebrow="Programme"
-          title={programme.title}
+          title={displayProgrammeTitle(programme.title)}
           intro={programme.note}
           caption={programmeDateLong(programme.date)}
         />
@@ -88,6 +102,17 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   </div>
                 ))}
               </dl>
+
+              {programme.startsAt && (
+                <div className="mt-6">
+                  <ProgrammeCountdown
+                    title={programme.title}
+                    startsAt={programme.startsAt}
+                    endsAt={programme.endsAt ?? null}
+                    serverNow={serverNow}
+                  />
+                </div>
+              )}
 
               <div className="mt-6 flex flex-wrap gap-2.5">
                 <a
@@ -186,10 +211,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
    * A record that is unpublished, unverified, undated, or already represented by
    * the church's confirmed overlay has no page of its own.
    */
-  const events = await getEvents().catch(() => []);
-  const entry = findProgramme(mergeProgrammes({ events }), slug);
+  const entry = publishedEntry;
   const event = entry?.source === "published" ? events.find((row) => row.slug === entry.slug) : undefined;
   if (!entry || !event) notFound();
+  const programmeAudio = await getAudioForEventId(event.id).catch(() => []);
 
   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
@@ -288,6 +313,19 @@ title={displayProgrammeTitle(entry.title)}
                 </ul>
               </div>
             )}
+
+            {programmeAudio.length > 0 && (
+              <div className="mt-10">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">
+                  Listen again
+                </h2>
+                <div className="mt-4 space-y-4">
+                  {programmeAudio.map((recording) => (
+                    <AudioPlayerCard key={recording.id} recording={recording} />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <aside className="space-y-5">
@@ -329,6 +367,25 @@ title={displayProgrammeTitle(entry.title)}
                 Plan your visit
               </ButtonLink>
             </div>
+
+            {hasValidStart(entry.startsAt) && entry.startsAt && (
+              <div className="rounded-[18px] border border-rule bg-surface p-6">
+                <p className="eyebrow text-[color:var(--t-accent)]">Countdown</p>
+                <div className="mt-3">
+                  <ProgrammeCountdown
+                    title={displayProgrammeTitle(entry.title)}
+                    startsAt={entry.startsAt}
+                    endsAt={entry.endsAt}
+                    serverNow={serverNow}
+                  />
+                </div>
+                {entry.promotionHeadline && (
+                  <p className="mt-3 text-[12.5px] font-medium leading-relaxed text-[color:var(--t-accent)]">
+                    {entry.promotionHeadline}
+                  </p>
+                )}
+              </div>
+            )}
 
             {missing && (
               <AwaitingConfirmation

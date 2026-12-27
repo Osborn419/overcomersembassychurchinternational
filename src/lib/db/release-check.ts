@@ -44,6 +44,7 @@ export const RELEASE_MIGRATIONS = [
   "012_church_operations",
   "013_pastor_biography",
   "014_client_role_lockdown",
+  "015_programme_promotion_audio",
 ];
 
 /** Production's ledger before the release (read-only, verified). */
@@ -98,7 +99,7 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
     findings.push({
       code: "unexpected-pending",
       severity: "blocker",
-      message: `${unexpectedPending.join(", ")} would also be applied. This release is the four migrations in RELEASE_MIGRATIONS only.`,
+      message: `${unexpectedPending.join(", ")} would also be applied. This release is the migrations in RELEASE_MIGRATIONS only.`,
     });
   }
 

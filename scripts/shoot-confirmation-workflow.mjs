@@ -32,8 +32,11 @@ const PASTOR = (process.env.BROWSER_PASTOR_EMAIL ?? "").trim();
 
 /*
  * The date the site's own proof chose: in the future, clear of the church's
- * confirmed overlay, and the next programme — so after approval the homepage
- * spotlight, the list, the calendar and the sitemap must all show this programme.
+ * confirmed programmes, and the next programme by date — so after approval
+ * the list, the calendar and the sitemap must all show this programme. The
+ * homepage spotlight leads with the featured programme (the seeded 31st
+ * Night), so this script notes rather than fails when the spotlight is
+ * showing that one instead.
  */
 const DATE_ISO = (process.env.BROWSER_PROGRAMME_DATE ?? "").trim();
 const DATE_LONG = (process.env.BROWSER_PROGRAMME_DATE_LONG ?? "").trim();
@@ -466,7 +469,7 @@ try {
   }, SPOTLIGHT_SELECTOR);
   spotlight?.includes(TITLE)
     ? pass("the homepage spotlight is the approved programme, with its date, time and venue")
-    : note(`the spotlight shows an earlier church programme: ${spotlight ?? "none"}`);
+    : note(`the spotlight shows the church's featured (or an earlier) programme instead: ${spotlight ?? "none"}`);
   await shoot(page, "home-1440", { element: '[data-testid="home-programme-band"]' });
 
   await page.goto(`${BASE}/events#calendar`, { waitUntil: "networkidle2" });

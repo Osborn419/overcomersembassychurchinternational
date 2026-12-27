@@ -41,6 +41,7 @@ export const PENDING_MIGRATIONS = [
   "012_church_operations",
   "013_pastor_biography",
   "014_client_role_lockdown",
+  "015_programme_promotion_audio",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;
@@ -170,7 +171,7 @@ export function assertLedger(recorded: string[]): void {
   }
 }
 
-/** Guards for the release check's verdict: nine applied, exactly four pending. */
+/** Guards for the release check's verdict: nine applied, exactly the pending set. */
 export function assertReleaseCheck(pending: string[]): void {
   const expected = PENDING_MIGRATIONS as readonly string[];
   const sorted = [...pending].sort().join(",");
@@ -322,7 +323,7 @@ export function parseReleaseCheck(output: string): { recorded: number; pending: 
   const pendingMatch = output.match(/^\s*pending:\s*(.*)$/im);
   if (!pendingMatch) refuse("the release check did not report a pending line");
   const raw = pendingMatch[1].trim();
-  if (!raw || /^none\.?$/i.test(raw)) refuse("the release check reported no pending migrations, expected four");
+  if (!raw || /^none\.?$/i.test(raw)) refuse("the release check reported no pending migrations, expected the pending set");
 
   /* Every name is kept, including unexpected ones: filtering would let a surprise migration pass. */
   const pending = raw.split(",").map((name) => name.trim()).filter(Boolean);

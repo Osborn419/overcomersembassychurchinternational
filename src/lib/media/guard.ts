@@ -25,7 +25,14 @@ export async function authoriseMediaActor(): Promise<MediaAuthorisation> {
   if (!actor) {
     return { ok: false, status: 401, message: "Sign in to manage programme media." };
   }
-  if (!can(actor, "event.media.manage")) {
+  /*
+   * Uploading bytes is shared by programme media (`event.media.manage`) and
+   * the audio library (`audio.manage`). Holding either lets an administrator
+   * create stored assets; *attaching* them is still checked where it happens
+   * (`saveEvent` re-checks `event.media.manage`, the audio actions re-check
+   * `audio.manage`), so this broader upload gate cannot publish anything.
+   */
+  if (!can(actor, "event.media.manage") && !can(actor, "audio.manage")) {
     return {
       ok: false,
       status: 403,

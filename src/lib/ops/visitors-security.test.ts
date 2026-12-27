@@ -124,13 +124,16 @@ test("the new visitor tables live in migration 012, with RLS, revoked from the c
 });
 
 test("the new tables are created in a migration that already existed, not a new one", () => {
-  /* The release is four migrations (010, 012, 013, 014) and 014 must stay last:
-     it is the whole-schema lockdown, so new tables inside 012 are covered by it
-     and by 012's own revoke. A 015 would have to be added to the release plan. */
+  /* The release was four migrations (010, 012, 013, 014) with 014 last as the
+     whole-schema lockdown. The stacked programme-promotion/audio branch adds
+     015 after it — added to the release plan in release-check.ts — and 015
+     closes its own audio_recordings table (RLS on, client roles revoked),
+     so nothing is born exposed after the lockdown. */
   const schema = source(SCHEMA);
   const names = [...schema.matchAll(/\{ name: "(\d{3}_[a-z0-9_]+)"/g)].map((match) => match[1]);
-  assert.equal(names.at(-1), "014_client_role_lockdown");
-  assert.equal(names.filter((name) => name.startsWith("015")).length, 0);
+  assert.equal(names.at(-1), "015_programme_promotion_audio");
+  assert.ok(names.indexOf("014_client_role_lockdown") < names.indexOf("015_programme_promotion_audio"));
+  assert.match(schema, /ALTER TABLE audio_recordings ENABLE ROW LEVEL SECURITY/);
 });
 
 test("the detail screen never renders visitor data as HTML", () => {

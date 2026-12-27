@@ -40,12 +40,23 @@ test("the inventory document lists every migration, in the same order", () => {
   );
 });
 
-test("the last migration is the whole-schema lockdown", () => {
+test("014 is the whole-schema lockdown and 015 closes what it creates", () => {
+  const lockdown = MIGRATIONS.find((m) => m.name === "014_client_role_lockdown");
+  assert.ok(lockdown, "014_client_role_lockdown exists");
+  assert.match(lockdown.sql, /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
+  assert.match(lockdown.sql, /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
+  assert.match(lockdown.sql, /ENABLE ROW LEVEL SECURITY/);
+  // 015 (programme promotion & audio) arrived after 014 on the stacked
+  // branch, so it must close its own table the way 012/013 do — otherwise
+  // audio_recordings would be born with Supabase's default grants.
   const last = MIGRATIONS.at(-1);
-  assert.equal(last?.name, "014_client_role_lockdown");
-  assert.match(last?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
-  assert.match(last?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
-  assert.match(last?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+  assert.equal(last?.name, "015_programme_promotion_audio");
+  assert.match(last?.sql ?? "", /ALTER TABLE audio_recordings ENABLE ROW LEVEL SECURITY/);
+  assert.match(last?.sql ?? "", /REVOKE ALL ON audio_recordings FROM anon, authenticated/);
+  assert.ok(
+    MIGRATIONS.indexOf(lockdown) < MIGRATIONS.length - 1,
+    "the lockdown precedes 015, which closes its own table",
+  );
 });
 
 test("the RLS step runs before every migration that creates a table", () => {

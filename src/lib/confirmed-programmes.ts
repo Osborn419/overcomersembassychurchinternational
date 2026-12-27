@@ -24,8 +24,11 @@
  * A date is only shown as "upcoming" while it is genuinely in the future; once
  * it passes it drops out of the upcoming list rather than ageing in place.
  *
- * When the church publishes these through the admin, delete the corresponding
- * entry here and the database record becomes the single source of truth.
+ * When the church publishes one of these through the admin, the published
+ * record wins (see `mergeProgrammes` in programmes.ts) and this entry serves
+ * only as the no-database preview fallback. The 31st Night Service is seeded
+ * as a published record by migration 015, so the admin record is the source
+ * of truth and edits there reach the public site without a code change.
  */
 
 export type ConfirmedProgramme = {
@@ -39,6 +42,15 @@ export type ConfirmedProgramme = {
   timeNote: string;
   /** Stated venue, or undefined when none has been given for this programme. */
   venue?: string;
+  /**
+   * Confirmed start/end instants, only where the church supplied clock times.
+   * Present for the 31st Night fallback (no-database preview); a published
+   * events row for the same programme always wins over these.
+   */
+  startsAt?: string;
+  endsAt?: string;
+  /** Featured for homepage promotion in the no-database fallback. */
+  isFeatured?: boolean;
 };
 
 /** The church's timezone. Dates are civil dates, not instants. */
@@ -133,6 +145,11 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
     note: "The church's watch-night service to close the year.",
     timeNote: "7:20 PM – 12:00 AM (midnight at the start of 1 January 2027).",
     venue: SUNDAY_VENUE_FULL,
+    // Africa/Accra is UTC+0, so 19:20 local is 19:20Z. End is midnight at the
+    // start of 1 January 2027.
+    startsAt: "2026-12-31T19:20:00.000Z",
+    endsAt: "2027-01-01T00:00:00.000Z",
+    isFeatured: true,
   },
 ];
 

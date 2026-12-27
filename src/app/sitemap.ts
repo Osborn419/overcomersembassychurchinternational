@@ -63,6 +63,7 @@ const STATIC_ROUTES: ReadonlyArray<{
   { path: "/services", priority: 0.9, changeFrequency: "monthly" },
   { path: "/events", priority: 0.9, changeFrequency: "weekly" },
   { path: "/sermons", priority: 0.9, changeFrequency: "weekly" },
+  { path: "/audio", priority: 0.8, changeFrequency: "weekly" },
   { path: "/live", priority: 0.9, changeFrequency: "weekly" },
   { path: "/faq", priority: 0.6, changeFrequency: "monthly" },
   { path: "/testimonies", priority: 0.5, changeFrequency: "monthly" },

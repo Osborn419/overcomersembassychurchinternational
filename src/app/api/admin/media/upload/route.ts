@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   const filename = body.filename;
   const size = body.size;
 
-  if (kind !== "image" && kind !== "video") {
+  if (kind !== "image" && kind !== "video" && kind !== "audio") {
     return Response.json(
       { ok: false, message: "The upload did not say what kind of file it is." },
       { status: 400 },
