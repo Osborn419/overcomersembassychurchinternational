@@ -31,14 +31,16 @@ export const HONEYPOT_FIELD = "website";
 export const STARTED_AT_FIELD = "formStartedAt";
 
 /**
- * Two seconds.
+ * One second.
  *
- * Scripted posts arrive in tens of milliseconds. The fastest a person can fill
- * this form — autofill, then a click — is longer than this. The window is kept
- * short deliberately: a false positive silently drops a real enquiry, so the trap
- * errs towards letting people through rather than towards losing a message.
+ * Scripted posts arrive in tens of milliseconds; a person typing a name, an email
+ * and a message does not finish in under a second. The window was two seconds in
+ * the first cut and a real browser test submitted a genuine message inside it —
+ * which is the failure this number exists to prevent. A false positive silently
+ * loses a visitor's enquiry, so the trap is set as close to the machine/human
+ * boundary as it can be while still catching the naive bots it is for.
  */
-export const MIN_FILL_MILLISECONDS = 2_000;
+export const MIN_FILL_MILLISECONDS = 1_000;
 
 export type TrapReason = "honeypot" | "missing-timestamp" | "impossible-timestamp" | "too-fast";
 

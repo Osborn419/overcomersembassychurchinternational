@@ -177,6 +177,14 @@ try {
   );
   await shoot(page, "01-contact-form-390");
 
+  /*
+   * A person takes a moment over a form; this script types the whole thing in a
+   * few hundred milliseconds. The public form carries a submission time-trap that
+   * discards anything faster than a human could plausibly write, so the pause is
+   * both realistic and necessary — without it this job tests the bot path and
+   * finds an intentionally empty inbox.
+   */
+  await sleep(1500);
   await page.click('button[type="submit"]');
   await page.waitForFunction(
     () => /has been saved and given the reference/i.test(document.body.innerText || ""),
