@@ -1032,7 +1032,27 @@ DROP SCHEMA IF EXISTS public CASCADE;
         try {
             $null = $pUnzip.Start()
             $null = $pRestore.Start()
-            $pUnzip.StandardOutput.BaseStream.CopyTo($pRestore.StandardInput.BaseStream, 81920)
+
+            # Before anything reaches pg_restore, the decrypted stream must open with the
+            # PostgreSQL custom-format magic. If it does not, say so with the first bytes,
+            # rather than let pg_restore report only that the input is not an archive.
+            $unzipOut = $pUnzip.StandardOutput.BaseStream
+            $magic = New-Object byte[] 5
+            $got = 0
+            while ($got -lt 5) {
+                $read = $unzipOut.Read($magic, $got, 5 - $got)
+                if ($read -le 0) { break }
+                $got = $got + $read
+            }
+            $expectedMagic = [System.Text.Encoding]::ASCII.GetBytes('PGDMP')
+            $magicOk = ($got -eq 5)
+            if ($magicOk) { for ($i = 0; $i -lt 5; $i++) { if ($magic[$i] -ne $expectedMagic[$i]) { $magicOk = $false } } }
+            if (-not $magicOk) {
+                $firstBytes = @(); for ($i = 0; $i -lt $got; $i++) { $firstBytes += ('{0:X2}' -f $magic[$i]) }
+                throw ('The decrypted archive does not open with the PostgreSQL custom-format header PGDMP. First bytes: ' + ($firstBytes -join ' '))
+            }
+            $pRestore.StandardInput.BaseStream.Write($magic, 0, 5)
+            $unzipOut.CopyTo($pRestore.StandardInput.BaseStream, 81920)
             $restoreStreamOk = $true
         }
         catch {
