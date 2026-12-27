@@ -8,9 +8,9 @@ $out    = Join-Path $Root ('probe-' + $Variant + '.txt')
 $port   = 55500 + $Variant
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
 function Note([string]$m) { Add-Content -LiteralPath $out -Value ((Get-Date).ToString('HH:mm:ss') + ' ' + $m) }
-Note ('variant ' + $Variant + ' initdb')
+Note ('variant ' + $Variant + ' pgbin=' + $PgBin + ' initdb exists=' + (Test-Path -LiteralPath $initdb) + ' pg_ctl exists=' + (Test-Path -LiteralPath $pgctl))
 $null = & $initdb -D $data -A trust -U postgres --encoding=UTF8 --locale=C > (Join-Path $Root ('initdb-' + $Variant + '.log')) 2>&1
-Note ('initdb exit ' + $LASTEXITCODE)
+Note ('initdb exit ' + [string]$LASTEXITCODE)
 $opts = '-p ' + $port + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $data
 Note 'pg_ctl start begins'
 $code = -999
@@ -28,7 +28,7 @@ switch ($Variant) {
       $code = $p.ExitCode
     }
 }
-Note ('pg_ctl start returned exit ' + $code)
+Note ('pg_ctl start returned exit ' + [string]$code)
 if (Test-Path -LiteralPath $log) { Note ('server log tail: ' + ((Get-Content -LiteralPath $log -Tail 2) -join ' | ')) }
 & $pgctl -D $data -m fast -w stop > (Join-Path $Root ('stop-' + $Variant + '.out')) 2>&1
-Note ('stop exit ' + $LASTEXITCODE)
+Note ('stop exit ' + [string]$LASTEXITCODE)
