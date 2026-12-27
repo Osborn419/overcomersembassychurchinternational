@@ -79,7 +79,9 @@ jobs:
         env:
           BASE: http://127.0.0.1:3000
           SHOT_DIR: artifacts/visitors
-          ADMIN_EMAIL: content@overcomersembassy.org
+          # membership_admin holds visitors.manage; the content editor does not, and the
+          # register is permission-gated on the server, so it would 404 on permission.
+          ADMIN_EMAIL: membership@overcomersembassy.org
           ADMIN_PASSWORD: ${{ env.DEMO_PASSWORD }}
         run: node scripts/capture-visitor-screenshots.mjs
 
