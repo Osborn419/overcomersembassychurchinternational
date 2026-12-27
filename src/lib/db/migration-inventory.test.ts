@@ -40,12 +40,19 @@ test("the inventory document lists every migration, in the same order", () => {
   );
 });
 
-test("the last migration is the whole-schema lockdown", () => {
-  const last = MIGRATIONS.at(-1);
-  assert.equal(last?.name, "014_client_role_lockdown");
-  assert.match(last?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
-  assert.match(last?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
-  assert.match(last?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+test("the whole-schema lockdown is present and later table migrations close themselves", () => {
+  const lockdownIndex = MIGRATIONS.findIndex((migration) => migration.name === "014_client_role_lockdown");
+  assert.notEqual(lockdownIndex, -1, "014_client_role_lockdown must be present");
+  const lockdown = MIGRATIONS[lockdownIndex];
+  assert.match(lockdown?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
+  assert.match(lockdown?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
+  assert.match(lockdown?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
+
+  for (const migration of MIGRATIONS.slice(lockdownIndex + 1)) {
+    if (!/CREATE TABLE/i.test(migration.sql)) continue;
+    assert.match(migration.sql, /ENABLE ROW LEVEL SECURITY/i, `${migration.name} creates a table without RLS`);
+    assert.match(migration.sql, /REVOKE ALL ON .+ FROM anon, authenticated/i, `${migration.name} creates a table without revoking client roles`);
+  }
 });
 
 test("the RLS step runs before every migration that creates a table", () => {

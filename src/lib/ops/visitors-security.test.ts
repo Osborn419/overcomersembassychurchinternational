@@ -123,14 +123,16 @@ test("the new visitor tables live in migration 012, with RLS, revoked from the c
   assert.match(operations, /visitor_records_contact_preference/);
 });
 
-test("the new tables are created in a migration that already existed, not a new one", () => {
-  /* The release is four migrations (010, 012, 013, 014) and 014 must stay last:
-     it is the whole-schema lockdown, so new tables inside 012 are covered by it
-     and by 012's own revoke. A 015 would have to be added to the release plan. */
+test("the visitor tables are created in 012 before the 014 whole-schema lockdown", () => {
   const schema = source(SCHEMA);
   const names = [...schema.matchAll(/\{ name: "(\d{3}_[a-z0-9_]+)"/g)].map((match) => match[1]);
-  assert.equal(names.at(-1), "014_client_role_lockdown");
-  assert.equal(names.filter((name) => name.startsWith("015")).length, 0);
+  const opsIndex = names.indexOf("012_church_operations");
+  const lockdownIndex = names.indexOf("014_client_role_lockdown");
+  assert.ok(opsIndex >= 0, "012_church_operations must exist");
+  assert.ok(lockdownIndex > opsIndex, "014_client_role_lockdown must follow 012_church_operations");
+  // Visitor tables must stay in 012, not be deferred to a later migration.
+  const after014 = schema.slice(schema.indexOf("014_client_role_lockdown"));
+  assert.doesNotMatch(after014, /CREATE TABLE[^;]*visitor_/i);
 });
 
 test("the detail screen never renders visitor data as HTML", () => {

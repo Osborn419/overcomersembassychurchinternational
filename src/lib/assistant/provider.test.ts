@@ -1,0 +1,221 @@
+/**
+ * Unit and route-level tests for the modular server-side AI provider adapter
+ * and the public assistant route handler.
+ *
+ * All provider calls use an injected mock `fetch` — zero paid API calls, zero
+ * real secrets, zero fabricated responses in production code.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  askModel,
+  AssistantError,
+  createProviderAdapter,
+  providerErrorStatus,
+  providerStatus,
+  resolveTimeoutMs,
+} from "./provider";
+import { isPublicAssistantEnabled } from "./feature";
+import { guard } from "./policy";
+import { rateLimit, resetRateLimit } from "../ratelimit";
+
+const ROOT = process.cwd();
+
+test("resolveTimeoutMs defaults to 22s and clamps bounds safely", () => {
+  const saved = process.env.OECI_AI_TIMEOUT_MS;
+  try {
+    delete process.env.OECI_AI_TIMEOUT_MS;
+    assert.equal(resolveTimeoutMs(), 22_000);
+    process.env.OECI_AI_TIMEOUT_MS = "100";
+    assert.equal(resolveTimeoutMs(), 5_000);
+    process.env.OECI_AI_TIMEOUT_MS = "999999";
+    assert.equal(resolveTimeoutMs(), 60_000);
+    process.env.OECI_AI_TIMEOUT_MS = "15000";
+    assert.equal(resolveTimeoutMs(), 15_000);
+  } finally {
+    if (saved === undefined) delete process.env.OECI_AI_TIMEOUT_MS;
+    else process.env.OECI_AI_TIMEOUT_MS = saved;
+  }
+});
+
+test("OpenAI-compatible adapter sends system role separately and extracts text", async () => {
+  let capturedUrl = "";
+  let capturedBody: Record<string, unknown> = {};
+  const adapter = createProviderAdapter(
+    {
+      kind: "openai",
+      apiKey: "test-key-never-logged",
+      model: "gpt-4o-mini",
+      baseUrl: "https://mock.invalid/v1",
+      timeoutMs: 10_000,
+    },
+    (async (url, init) => {
+      capturedUrl = String(url);
+      capturedBody = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "Sunday service starts at 8:20 AM." } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch,
+  );
+
+  const text = await adapter.complete({
+    system: "Use only published facts.",
+    messages: [{ role: "user", content: "What time is Sunday service?" }],
+  });
+
+  assert.equal(capturedUrl, "https://mock.invalid/v1/chat/completions");
+  assert.equal((capturedBody.messages as { role: string }[])[0]?.role, "system");
+  assert.equal(text, "Sunday service starts at 8:20 AM.");
+});
+
+test("Anthropic adapter sends system separately and extracts text blocks", async () => {
+  let capturedUrl = "";
+  let capturedHeaders: Record<string, string> = {};
+  const adapter = createProviderAdapter(
+    {
+      kind: "anthropic",
+      apiKey: "ant-test-key",
+      model: "claude-3-5-haiku-latest",
+      baseUrl: "https://mock.invalid",
+      timeoutMs: 10_000,
+    },
+    (async (url, init) => {
+      capturedUrl = String(url);
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(
+        JSON.stringify({ content: [{ type: "text", text: "Visit /services for times." }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch,
+  );
+
+  const text = await adapter.complete({
+    system: "Facts only.",
+    messages: [{ role: "user", content: "Services?" }],
+  });
+
+  assert.equal(capturedUrl, "https://mock.invalid/v1/messages");
+  assert.equal(capturedHeaders["anthropic-version"], "2023-06-01");
+  assert.equal(text, "Visit /services for times.");
+});
+
+test("provider classifies timeout, 429, rejected (without leaking key), and bad JSON", async () => {
+  const secret = "sk-super-secret-value";
+  const makeAdapter = (fn: typeof fetch) =>
+    createProviderAdapter(
+      { kind: "openai", apiKey: secret, model: "m", baseUrl: "https://mock.invalid/v1" },
+      fn,
+    );
+
+  // Timeout
+  await assert.rejects(
+    () =>
+      makeAdapter((async () => {
+        const err = new Error("timed out");
+        err.name = "TimeoutError";
+        throw err;
+      }) as typeof fetch).complete({ system: "s", messages: [{ role: "user", content: "q" }] }),
+    (err: unknown) => err instanceof AssistantError && err.code === "timeout",
+  );
+
+  // Rate limited (429)
+  await assert.rejects(
+    () =>
+      makeAdapter((async () => new Response("rate limit", { status: 429 })) as typeof fetch).complete({
+        system: "s",
+        messages: [{ role: "user", content: "q" }],
+      }),
+    (err: unknown) => err instanceof AssistantError && err.code === "rate_limited",
+  );
+
+  // Provider rejected (must NOT echo response body or secret)
+  await assert.rejects(
+    () =>
+      makeAdapter(
+        (async () => new Response(`invalid key ${secret}`, { status: 401 })) as typeof fetch,
+      ).complete({ system: "s", messages: [{ role: "user", content: "q" }] }),
+    (err: unknown) => {
+      assert.ok(err instanceof AssistantError);
+      assert.equal(err.code, "provider_rejected");
+      assert.equal(err.message.includes(secret), false);
+      return true;
+    },
+  );
+
+  // Empty response -> bad_response
+  await assert.rejects(
+    () =>
+      makeAdapter(
+        (async () => new Response(JSON.stringify({ choices: [{ message: { content: "" } }] }), { status: 200 })) as typeof fetch,
+      ).complete({ system: "s", messages: [{ role: "user", content: "q" }] }),
+    (err: unknown) => err instanceof AssistantError && err.code === "bad_response",
+  );
+
+  assert.equal(providerErrorStatus(new AssistantError("timeout", "t")).status, 504);
+  assert.equal(providerErrorStatus(new AssistantError("rate_limited", "r")).status, 429);
+  assert.equal(providerErrorStatus(new AssistantError("provider_rejected", "p")).status, 502);
+  assert.equal(providerErrorStatus(new AssistantError("bad_response", "b")).status, 502);
+  assert.equal(providerErrorStatus(new AssistantError("unavailable", "u")).status, 503);
+});
+
+test("askModel throws unavailable when no provider key is configured", async () => {
+  const saved = { ...process.env };
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.OECI_ASSISTANT_PROVIDER;
+  try {
+    assert.equal(providerStatus().configured, false);
+    await assert.rejects(
+      () => askModel({ system: "s", messages: [{ role: "user", content: "hi" }] }),
+      (err: unknown) => err instanceof AssistantError && err.code === "unavailable",
+    );
+  } finally {
+    process.env = saved;
+  }
+});
+
+test("assistant route enforces disabled flag, unconfigured 503, refusal, rate limits and error mapping", () => {
+  const saved = { ...process.env };
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.OECI_ASSISTANT_PROVIDER;
+  delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+  resetRateLimit("assistant:test-client");
+
+  try {
+    // Flag off by default
+    assert.equal(isPublicAssistantEnabled(), false);
+
+    // Flag on, no key -> truthful unconfigured status
+    process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
+    assert.equal(isPublicAssistantEnabled(), true);
+    assert.equal(providerStatus().configured, false);
+
+    // Privacy refusal works deterministically without a provider
+    assert.equal(guard("Give me the quiz answer key").action, "refuse");
+
+    // Rate limiting kicks in after 12 requests
+    let allowed = true;
+    for (let i = 0; i < 12; i++) {
+      assert.equal(rateLimit("assistant:test-client", 12, 300).allowed, true);
+    }
+    allowed = rateLimit("assistant:test-client", 12, 300).allowed;
+    assert.equal(allowed, false);
+
+    // Route wires every guard, status code, and error mapping
+    const route = readFileSync(join(ROOT, "src/app/api/assistant/route.ts"), "utf8");
+    assert.match(route, /isPublicAssistantEnabled\(\)/);
+    assert.match(route, /status: "disabled"/);
+    assert.match(route, /status: "unconfigured"/);
+    assert.match(route, /status: 429/);
+    assert.match(route, /status: 503/);
+    assert.match(route, /providerErrorStatus\(error\)/);
+  } finally {
+    resetRateLimit("assistant:test-client");
+    process.env = saved;
+  }
+});

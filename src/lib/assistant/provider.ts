@@ -1,20 +1,18 @@
 /**
- * The model call. Server only.
+ * Modular server-side AI provider adapter.
  *
- * The key never leaves this module: it is read from `process.env` inside a route
- * handler, which Next.js never bundles for the browser, and the route is the only
- * importer. There is no `NEXT_PUBLIC_` variable here and no key in any client
- * component — `src/lib/assistant/assistant.test.ts` enforces both.
+ * The key never leaves this module: it is read from `process.env` inside server
+ * route handlers / server modules, never bundled for the browser. There is no
+ * `NEXT_PUBLIC_` variable here and no key in any client component —
+ * `src/lib/assistant/assistant.test.ts` enforces both.
  *
- * Two wire formats are supported, because both are common for a church that does
- * not want to be tied to one vendor:
+ * Two wire formats are supported behind one `AIProviderAdapter` interface:
  *   • OpenAI-compatible chat completions  (OPENAI_API_KEY, optionally OPENAI_BASE_URL
  *     for Azure, OpenRouter, Groq, Together or Gemini's compatibility endpoint)
  *   • Anthropic messages                  (ANTHROPIC_API_KEY)
  *
- * If neither key is present, `providerStatus()` says so, the route answers 503 with
- * an honest message, and the widget shows the church's contact details instead of a
- * fabricated reply.
+ * If neither key is present, `providerStatus()` reports `configured: false`
+ * truthfully. This module never fabricates or simulates a model response.
  */
 export type ProviderKind = "openai" | "anthropic";
 
@@ -23,18 +21,43 @@ export type ProviderConfig = {
   apiKey: string;
   model: string;
   baseUrl: string;
+  timeoutMs?: number;
 };
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export type ModelRequest = {
+  system: string;
+  messages: ChatMessage[];
+  maxTokens?: number;
+};
+
+export interface AIProviderAdapter {
+  readonly kind: ProviderKind;
+  readonly model: string;
+  complete(request: ModelRequest): Promise<string>;
+}
 
 export type ProviderState =
   | { configured: true; provider: ProviderKind; model: string }
   | { configured: false; reason: "missing_api_key"; missing: string };
 
+const DEFAULT_TIMEOUT_MS = 22_000;
+const MIN_TIMEOUT_MS = 5_000;
+const MAX_TIMEOUT_MS = 60_000;
+
 function env(key: string): string | undefined {
   const value = process.env[key];
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+export function resolveTimeoutMs(): number {
+  const raw = env("OECI_AI_TIMEOUT_MS");
+  if (!raw) return DEFAULT_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return DEFAULT_TIMEOUT_MS;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.round(parsed)));
 }
 
 /**
@@ -48,6 +71,7 @@ export function providerConfig(): ProviderConfig | null {
   const requested = env("OECI_ASSISTANT_PROVIDER")?.toLowerCase();
   const openaiKey = env("OPENAI_API_KEY");
   const anthropicKey = env("ANTHROPIC_API_KEY");
+  const timeoutMs = resolveTimeoutMs();
 
   const wantAnthropic = requested === "anthropic" || (!requested && !openaiKey && !!anthropicKey);
   const wantOpenAI = requested === "openai" || (!requested && !!openaiKey);
@@ -58,6 +82,7 @@ export function providerConfig(): ProviderConfig | null {
       apiKey: anthropicKey,
       model: env("ANTHROPIC_MODEL") ?? "claude-3-5-haiku-latest",
       baseUrl: (env("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com").replace(/\/$/, ""),
+      timeoutMs,
     };
   }
   if (wantOpenAI && openaiKey) {
@@ -66,6 +91,7 @@ export function providerConfig(): ProviderConfig | null {
       apiKey: openaiKey,
       model: env("OPENAI_MODEL") ?? "gpt-4o-mini",
       baseUrl: (env("OPENAI_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/$/, ""),
+      timeoutMs,
     };
   }
   return null;
@@ -85,42 +111,55 @@ export function providerStatus(): ProviderState {
 }
 
 export class AssistantError extends Error {
-  readonly code: "unavailable" | "timeout" | "bad_response" | "provider_rejected";
+  readonly code: "unavailable" | "timeout" | "rate_limited" | "bad_response" | "provider_rejected";
+  readonly status?: number;
 
-  constructor(code: AssistantError["code"], message: string) {
+  constructor(code: AssistantError["code"], message: string, status?: number) {
     super(message);
     this.name = "AssistantError";
     this.code = code;
+    this.status = status;
   }
 }
 
-const TIMEOUT_MS = 22_000;
-
-async function postJson(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+async function postJson(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       cache: "no-store",
     });
   } catch (error) {
     if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      throw new AssistantError("timeout", "The assistant took too long to answer.");
+      throw new AssistantError("timeout", "The AI provider took too long to answer.");
     }
-    throw new AssistantError("unavailable", "The assistant service could not be reached.");
+    throw new AssistantError("unavailable", "The AI provider could not be reached.");
   }
 
+  if (response.status === 429) {
+    throw new AssistantError("rate_limited", "The AI provider rate limit was reached.", 429);
+  }
   if (!response.ok) {
-    // The provider's body can contain the key in an error string; never surface it.
-    throw new AssistantError("provider_rejected", `Provider rejected the request (${response.status}).`);
+    // The provider's body can contain sensitive data or echoed keys; never surface it.
+    throw new AssistantError(
+      "provider_rejected",
+      `Provider rejected the request (${response.status}).`,
+      response.status,
+    );
   }
   try {
     return (await response.json()) as unknown;
   } catch {
-    throw new AssistantError("bad_response", "The assistant returned an unreadable response.");
+    throw new AssistantError("bad_response", "The AI provider returned an unreadable response.");
   }
 }
 
@@ -128,7 +167,7 @@ function extractOpenAi(payload: unknown): string {
   const choices = (payload as { choices?: { message?: { content?: unknown } }[] })?.choices;
   const content = choices?.[0]?.message?.content;
   if (typeof content !== "string" || !content.trim()) {
-    throw new AssistantError("bad_response", "The assistant returned an empty answer.");
+    throw new AssistantError("bad_response", "The AI provider returned an empty answer.");
   }
   return content;
 }
@@ -139,55 +178,108 @@ function extractAnthropic(payload: unknown): string {
     ? content.filter((part) => part.type === "text").map((part) => String(part.text ?? "")).join("\n")
     : "";
   if (!text.trim()) {
-    throw new AssistantError("bad_response", "The assistant returned an empty answer.");
+    throw new AssistantError("bad_response", "The AI provider returned an empty answer.");
   }
   return text;
 }
 
 /**
- * Ask the model one question, with the system prompt and the recent conversation.
- *
- * `system` is passed separately rather than as a message, so a visitor cannot
- * promote their own text into the system role.
+ * Create a concrete server-side adapter for the supplied configuration.
+ * `fetchImpl` defaults to global `fetch` and is injectable for unit tests only.
  */
-export async function askModel(input: {
-  system: string;
-  messages: ChatMessage[];
-  maxTokens?: number;
-}): Promise<string> {
-  const maxTokens = Math.min(12000, Math.max(520, Math.floor(input.maxTokens ?? 520)));
-  const config = providerConfig();
-  if (!config) throw new AssistantError("unavailable", "No assistant provider is configured.");
-
-  const history = input.messages.slice(-10);
+export function createProviderAdapter(
+  config: ProviderConfig,
+  fetchImpl: typeof fetch = fetch,
+): AIProviderAdapter {
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   if (config.kind === "openai") {
-    const payload = await postJson(
-      `${config.baseUrl}/chat/completions`,
-      { authorization: `Bearer ${config.apiKey}` },
-      {
-        model: config.model,
-        messages: [{ role: "system", content: input.system }, ...history],
-        temperature: 0.2,
-        max_tokens: maxTokens,
-        top_p: 0.9,
-        presence_penalty: 0,
-        frequency_penalty: 0.2,
+    return {
+      kind: "openai",
+      model: config.model,
+      async complete(input: ModelRequest): Promise<string> {
+        const maxTokens = Math.min(12_000, Math.max(520, Math.floor(input.maxTokens ?? 520)));
+        const history = input.messages.slice(-10);
+        const payload = await postJson(
+          `${config.baseUrl}/chat/completions`,
+          { authorization: `Bearer ${config.apiKey}` },
+          {
+            model: config.model,
+            messages: [{ role: "system", content: input.system }, ...history],
+            temperature: 0.2,
+            max_tokens: maxTokens,
+            top_p: 0.9,
+            presence_penalty: 0,
+            frequency_penalty: 0.2,
+          },
+          timeoutMs,
+          fetchImpl,
+        );
+        return extractOpenAi(payload);
       },
-    );
-    return extractOpenAi(payload);
+    };
   }
 
-  const payload = await postJson(
-    `${config.baseUrl}/v1/messages`,
-    { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" },
-    {
-      model: config.model,
-      system: input.system,
-      messages: history,
-      max_tokens: maxTokens,
-      temperature: 0.2,
+  return {
+    kind: "anthropic",
+    model: config.model,
+    async complete(input: ModelRequest): Promise<string> {
+      const maxTokens = Math.min(12_000, Math.max(520, Math.floor(input.maxTokens ?? 520)));
+      const history = input.messages.slice(-10);
+      const payload = await postJson(
+        `${config.baseUrl}/v1/messages`,
+        { "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" },
+        {
+          model: config.model,
+          system: input.system,
+          messages: history,
+          max_tokens: maxTokens,
+          temperature: 0.2,
+        },
+        timeoutMs,
+        fetchImpl,
+      );
+      return extractAnthropic(payload);
     },
-  );
-  return extractAnthropic(payload);
+  };
+}
+
+/**
+ * Ask the configured model one question, with the system prompt and recent conversation.
+ *
+ * `system` is passed separately rather than as a message, so a visitor or source
+ * transcript cannot promote injected text into the system role.
+ */
+export async function askModel(
+  input: ModelRequest,
+  options?: { adapter?: AIProviderAdapter; fetchImpl?: typeof fetch },
+): Promise<string> {
+  if (options?.adapter) {
+    return options.adapter.complete(input);
+  }
+  const config = providerConfig();
+  if (!config) {
+    throw new AssistantError("unavailable", "No AI provider is configured.");
+  }
+  const adapter = createProviderAdapter(config, options?.fetchImpl);
+  return adapter.complete(input);
+}
+
+/** Convert an `AssistantError` code to an HTTP status code safely. */
+export function providerErrorStatus(error: unknown): { status: number; code: AssistantError["code"] } {
+  if (error instanceof AssistantError) {
+    switch (error.code) {
+      case "timeout":
+        return { status: 504, code: error.code };
+      case "rate_limited":
+        return { status: 429, code: error.code };
+      case "bad_response":
+      case "provider_rejected":
+        return { status: 502, code: error.code };
+      case "unavailable":
+      default:
+        return { status: 503, code: error.code };
+    }
+  }
+  return { status: 503, code: "unavailable" };
 }

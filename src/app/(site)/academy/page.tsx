@@ -36,8 +36,8 @@ export default async function AcademyPage() {
     );
     completed = new Set(progress.map((row) => row.teaching_id));
     const scores = await q<{ quiz_id: string; best: number }>(
-      `SELECT quiz_id, MAX(score_percent)::int AS best FROM attempts
-        WHERE profile_id = $1 AND status = 'submitted' GROUP BY quiz_id`,
+      `SELECT quiz_id, best_score_percent AS best FROM quiz_best_scores
+        WHERE profile_id = $1`,
       [actor.id],
     );
     myScores = new Map(scores.map((row) => [row.quiz_id, Number(row.best)]));

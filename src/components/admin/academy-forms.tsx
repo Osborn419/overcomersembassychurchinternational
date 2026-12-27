@@ -185,7 +185,7 @@ export function QuestionForm({ quizId }: { quizId: string }) {
 
       <Field label="Question" name="prompt" type="textarea" rows={2} required error={state?.fieldErrors?.prompt} />
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label htmlFor="q-type" className="field-label">
             Type
@@ -200,6 +200,16 @@ export function QuestionForm({ quizId }: { quizId: string }) {
             <option value="single_choice">Multiple choice (one answer)</option>
             <option value="multiple_choice">Multiple choice (several answers)</option>
             <option value="true_false">True or false</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="q-difficulty" className="field-label">
+            Difficulty
+          </label>
+          <select id="q-difficulty" name="difficulty" defaultValue="medium" className="field-input">
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
           </select>
         </div>
         <Field label="Points" name="points" type="number" min={1} max={10} defaultValue={1} />

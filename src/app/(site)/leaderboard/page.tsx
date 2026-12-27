@@ -188,8 +188,10 @@ export default async function PublicLeaderboardPage({
         <div className="mt-12 rounded-[16px] border border-rule bg-surface p-6">
           <h2 className="font-display text-lg text-fg">How recognition works</h2>
           <ul className="mt-3 space-y-2 text-[12.5px] leading-relaxed text-muted">
-            <li>· Every completed assessment earns participation points.</li>
-            <li>· Your best score in each assessment, and perfect scores, add to the total.</li>
+            <li>· Each assessment counts once per participant using your highest (best) score only.</li>
+            <li>· Retrying an assessment never adds duplicate points and a lower score never reduces your best score.</li>
+            <li>· Participation points and perfect-score bonuses are awarded once per assessment; attempt history is kept separately.</li>
+            <li>· Ties break by perfect scores, highest single-quiz best score, then earliest achievement time.</li>
             <li>· The month resets automatically in the church&apos;s reporting timezone.</li>
             <li>· The Head Pastor reviews and approves winners before any public announcement.</li>
             <li>· You choose in your profile whether your name appears publicly.</li>

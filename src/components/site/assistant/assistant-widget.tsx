@@ -31,7 +31,7 @@ type Message = {
   tone?: "normal" | "notice" | "refusal";
 };
 
-type Status = "idle" | "loading" | "ready" | "sending" | "unconfigured" | "unavailable";
+type Status = "idle" | "loading" | "ready" | "sending" | "disabled" | "unconfigured" | "unavailable";
 
 const WELCOME =
   "Hello and welcome to Overcomers Embassy Church International. I'm the OECI AI Church Assistant. " +
@@ -90,6 +90,7 @@ export function AssistantWidget() {
       try {
         const response = await fetch("/api/assistant", { headers: { accept: "application/json" } });
         const data = (await response.json()) as {
+          enabled?: boolean;
           configured?: boolean;
           starterQuestions?: string[];
         };
@@ -97,7 +98,11 @@ export function AssistantWidget() {
         if (Array.isArray(data.starterQuestions) && data.starterQuestions.length) {
           setStarters(data.starterQuestions.slice(0, 4));
         }
-        setStatus(data.configured ? "ready" : "unconfigured");
+        if (data.enabled === false) {
+          setStatus("disabled");
+        } else {
+          setStatus(data.configured ? "ready" : "unconfigured");
+        }
       } catch {
         if (!cancelled) setStatus("unavailable");
       }
@@ -179,6 +184,11 @@ export function AssistantWidget() {
             `That is a lot of questions in a short time. Please wait ${data.retryAfterSeconds ?? 60} seconds and try again, or contact the church office.`,
           );
           setStatus("ready");
+          return;
+        }
+
+        if (data.status === "disabled") {
+          setStatus("disabled");
           return;
         }
 
@@ -300,6 +310,16 @@ export function AssistantWidget() {
             <Bubble role="assistant">
               {WELCOME}
             </Bubble>
+
+            {status === "disabled" && (
+              <>
+                <Card tone="warn" title="The assistant is turned off">
+                  The public church assistant is currently disabled on this deployment. The church
+                  office below can help you directly.
+                </Card>
+                <SupportBlock />
+              </>
+            )}
 
             {status === "unconfigured" && (
               <>
