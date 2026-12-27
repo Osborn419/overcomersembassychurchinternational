@@ -1,14 +1,21 @@
 /**
  * Release checks for the pending production migrations.
  *
- * The migrations in `MIGRATIONS` are applied as one ordered set. Five of them have
+ * The migrations in `MIGRATIONS` are applied as one ordered set. Six of them have
  * never been applied to production: `010_message_delivery`, `012_church_operations`,
- * `013_pastor_biography`, `014_client_role_lockdown` and `016_academy_ai_and_best_scores`.
- * (Number `015` is reserved for PR #30's `015_programme_promotion_audio`, which joins
- * the combined tree without renumbering.)
- * Before they are applied, the database has to be inspected for anything that would make
- * a migration fail halfway — a constraint that already exists, a row that would violate a
- * new NOT NULL, a role that `014` revokes from but which does not exist.
+ * `013_pastor_biography`, `014_client_role_lockdown`, `015_programme_promotion_audio`
+ * and `016_academy_ai_and_best_scores`. 014 is the whole-schema lockdown but it is
+ * not last: 015 and 016 create their own tables, born with RLS on and client-role
+ * grants revoked.
+ *
+ * Before they are applied, the database has to be inspected for anything that would
+ * make a migration fail halfway, or silently leave the schema different from what the
+ * migration describes: a constraint that already exists with a conflicting definition,
+ * a non-null value that 012 cannot repair, a role that `014` revokes from but which
+ * does not exist.
+ *
+ * Things a migration repairs itself (for example null testimony authors, which 012
+ * backfills before NOT NULL) are reported as information, not as blockers.
  *
  * Everything here is read-only. The function takes a `query` function rather than a
  * driver, so the checks can be exercised against an in-memory database in tests and
@@ -63,12 +70,46 @@ export const PRODUCTION_LEDGER = [
   "011_programme_confirmation",
 ];
 
-const TESTIMONY_STATUSES = ["submitted", "approved", "published", "private", "rejected"];
+export const TESTIMONY_STATUSES = ["submitted", "approved", "published", "private", "rejected"];
 
 const known = new Set(MIGRATIONS.map((migration) => migration.name));
 
+/**
+ * Does an existing `testimonies_status` definition enforce exactly the five statuses
+ * 012 would create? Accepts only the shape PostgreSQL prints for an IN-list CHECK on
+ * `status`, with no negation, and the same set of literals.
+ */
+export function testimonyStatusDefinitionMatches(definition: string): boolean {
+  const shape = /^CHECK \(\(status = ANY \(ARRAY\[(?:'[a-z]+'::text(?:, )?)+\]\)\)\)$/;
+  if (!shape.test(definition)) return false;
+  const literals = [...definition.matchAll(/'([a-z]+)'::text/g)].map((match) => match[1]!);
+  const expected = [...TESTIMONY_STATUSES].sort();
+  const actual = [...new Set(literals)].sort();
+  return (
+    actual.length === expected.length &&
+    literals.length === expected.length &&
+    actual.every((value, index) => value === expected[index])
+  );
+}
+
 export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> {
   const findings: ReleaseFinding[] = [];
+
+  /*
+   * The expected release set must be the inventory minus production's ledger. If
+   * someone adds or removes a migration without updating RELEASE_MIGRATIONS, the
+   * check says so rather than quietly approving a different release.
+   */
+  const inventoryRelease = MIGRATIONS.map((migration) => migration.name).filter(
+    (name) => !PRODUCTION_LEDGER.includes(name),
+  );
+  if (JSON.stringify(inventoryRelease) !== JSON.stringify(RELEASE_MIGRATIONS)) {
+    findings.push({
+      code: "release-set-drift",
+      severity: "blocker",
+      message: `RELEASE_MIGRATIONS (${RELEASE_MIGRATIONS.join(", ")}) does not match the migration inventory minus production's ledger (${inventoryRelease.join(", ")}). Update the release list before running anything.`,
+    });
+  }
 
   const ledgerRows = await query<{ name: string }>(
     "SELECT name FROM public.schema_migrations ORDER BY name",
@@ -107,7 +148,13 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
   }
 
   const notPending = RELEASE_MIGRATIONS.filter((name) => !pending.includes(name));
-  if (notPending.length > 0) {
+  if (notPending.length === RELEASE_MIGRATIONS.length) {
+    findings.push({
+      code: "release-complete",
+      severity: "info",
+      message: "All six release migrations are recorded. Verify the schema with the post-release checks.",
+    });
+  } else if (notPending.length > 0) {
     findings.push({
       code: "already-applied",
       severity: "warning",
@@ -136,11 +183,9 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
   }
 
   /*
-   * 012 adds a status column and a CHECK to `testimonies`, and adds
-   * `author_name text` then sets it NOT NULL. Pre-012 there is no author_name
-   * column, so the only question that can be answered today is whether the
-   * constraint already exists (which would make ADD CONSTRAINT fail) and, if the
-   * column does exist, whether any row would violate the new rule.
+   * 012 adds testimonies.status, testimonies.author_name and a CHECK on status. In
+   * production none of those columns exist yet, so the checks below only apply when a
+   * partial or hand-edited database already has them.
    */
   const testimoniesColumns = await query<{ column_name: string }>(
     `SELECT column_name FROM information_schema.columns
@@ -149,18 +194,34 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
   const columnNames = testimoniesColumns.map((row) => row.column_name);
 
   if (columnNames.length > 0) {
-    const constraintRows = await query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM pg_constraint con
-         JOIN pg_class c ON c.oid = con.conrelid
-         JOIN pg_namespace n2 ON n2.oid = c.relnamespace
-        WHERE n2.nspname = 'public' AND c.relname = 'testimonies' AND con.conname = 'testimonies_status'`,
+    /*
+     * The constraint is looked up on testimonies only. 012 creates it there only when
+     * absent, using the same scoped test, so a constraint of the same name on another
+     * table is neither a conflict nor a reason to skip.
+     */
+    const existing = await query<{ contype: string; definition: string }>(
+      `SELECT con.contype::text AS contype, pg_get_constraintdef(con.oid) AS definition
+         FROM pg_constraint con
+        WHERE con.conrelid = to_regclass('public.testimonies') AND con.conname = 'testimonies_status'`,
     );
-    if ((constraintRows[0]?.n ?? 0) > 0) {
+    const current = existing[0];
+    if (!current) {
       findings.push({
-        code: "testimonies-status-exists",
+        code: "testimonies-status-absent",
+        severity: "info",
+        message: "testimonies_status is absent on testimonies; 012 adds it.",
+      });
+    } else if (current.contype === "c" && testimonyStatusDefinitionMatches(current.definition)) {
+      findings.push({
+        code: "testimonies-status-present",
+        severity: "info",
+        message: "testimonies_status already exists on testimonies with the definition 012 creates. 012 leaves it in place.",
+      });
+    } else {
+      findings.push({
+        code: "testimonies-status-conflict",
         severity: "blocker",
-        message:
-          "testimonies_status already exists, and 012 adds it with ADD CONSTRAINT (no IF NOT EXISTS). The migration would fail. Remove the duplicate constraint from 012 — never the constraint from the database.",
+        message: `testimonies already has a constraint named testimonies_status with a different definition: ${current.definition}. 012 would skip it, so the table would not enforce the five statuses. Reconcile the definition by hand after review. Do not delete the constraint from this check.`,
       });
     }
 
@@ -170,23 +231,40 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
       );
       if ((nulls[0]?.n ?? 0) > 0) {
         findings.push({
-          code: "testimonies-null-author",
-          severity: "blocker",
-          message: `${nulls[0]?.n} testimon(y|ies) have no author_name. 012 sets that column NOT NULL, so it would fail. Give them an author first — do not delete the rows.`,
+          code: "testimonies-author-backfill",
+          severity: "info",
+          message: `${nulls[0]?.n} testimon(y|ies) have no author_name. 012 fills them from member_name, or 'Member', before setting NOT NULL. Nothing needs editing first.`,
         });
       }
     }
 
     if (columnNames.includes("status")) {
+      const nullStatuses = await query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM public.testimonies WHERE status IS NULL",
+      );
+      if ((nullStatuses[0]?.n ?? 0) > 0) {
+        findings.push({
+          code: "testimonies-status-backfill",
+          severity: "info",
+          message: `${nullStatuses[0]?.n} testimon(y|ies) have no status. 012 derives one from consent, publication and approval before setting NOT NULL.`,
+        });
+      }
+
+      /*
+       * A non-null status outside the five is not repaired by 012 (it only fills NULLs),
+       * so the CHECK would fail. This stays a blocker, and the rows are never changed
+       * automatically.
+       */
       const badStatuses = await query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM public.testimonies WHERE status IS NULL OR status NOT IN (${TESTIMONY_STATUSES.map((_, index) => `$${index + 1}`).join(", ")})`,
+        `SELECT count(*)::int AS n FROM public.testimonies
+          WHERE status IS NOT NULL AND status NOT IN (${TESTIMONY_STATUSES.map((_, index) => `$${index + 1}`).join(", ")})`,
         TESTIMONY_STATUSES,
       );
       if ((badStatuses[0]?.n ?? 0) > 0) {
         findings.push({
           code: "testimonies-bad-status",
           severity: "blocker",
-          message: `${badStatuses[0]?.n} testimon(y|ies) have a status outside ${TESTIMONY_STATUSES.join(", ")}. 012 adds that CHECK, so it would fail.`,
+          message: `${badStatuses[0]?.n} testimon(y|ies) have a status outside ${TESTIMONY_STATUSES.join(", ")}. 012 adds that CHECK and does not repair non-null values, so it would fail. Correct those rows by hand after review; do not delete them.`,
         });
       }
     }
@@ -247,6 +325,19 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
       code: "client-roles-exposed",
       severity: "info",
       message: `${exposedTables} table(s) are still readable through anon or authenticated. 014 closes this; it is the reason the release should not wait.`,
+    });
+  }
+
+  /*
+   * After the release, any table that a client role can still read is a blocker. This
+   * is a security check, not a convenience: a release that leaves exposure behind is
+   * not a GO.
+   */
+  if (notPending.includes("014_client_role_lockdown") && exposedTables > 0) {
+    findings.push({
+      code: "client-roles-still-exposed",
+      severity: "blocker",
+      message: `${exposedTables} table(s) are readable through anon or authenticated although 014 is recorded. Investigate before anything else; do not treat this release as complete.`,
     });
   }
 

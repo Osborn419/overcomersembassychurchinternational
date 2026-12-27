@@ -1104,7 +1104,9 @@ ALTER TABLE visitor_records ADD COLUMN IF NOT EXISTS heard_about text;
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'visitor_records_contact_preference'
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = to_regclass('public.visitor_records')
+       AND conname = 'visitor_records_contact_preference'
   ) THEN
     ALTER TABLE visitor_records ADD CONSTRAINT visitor_records_contact_preference
       CHECK (contact_preference IN ('either', 'call', 'email', 'whatsapp', 'none'));
@@ -1235,7 +1237,13 @@ ALTER TABLE testimonies ALTER COLUMN status SET NOT NULL;
 ALTER TABLE testimonies ALTER COLUMN author_name SET NOT NULL;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'testimonies_status') THEN
+  -- Scoped to testimonies: constraint names are per table, so a same-named
+  -- constraint elsewhere must not make this step silently skip. A conflicting
+  -- definition on testimonies itself is a release-check blocker, not a skip.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = to_regclass('public.testimonies') AND conname = 'testimonies_status'
+  ) THEN
     ALTER TABLE testimonies ADD CONSTRAINT testimonies_status
       CHECK (status IN ('submitted', 'approved', 'published', 'private', 'rejected'));
   END IF;
@@ -1444,15 +1452,18 @@ ALTER TABLE questions
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_difficulty_check') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = to_regclass('public.questions') AND conname = 'questions_difficulty_check') THEN
     ALTER TABLE questions ADD CONSTRAINT questions_difficulty_check
       CHECK (difficulty IN ('easy', 'medium', 'hard'));
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_origin_check') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = to_regclass('public.questions') AND conname = 'questions_origin_check') THEN
     ALTER TABLE questions ADD CONSTRAINT questions_origin_check
       CHECK (origin IN ('manual', 'ai_generated'));
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'questions_review_status_check') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = to_regclass('public.questions') AND conname = 'questions_review_status_check') THEN
     ALTER TABLE questions ADD CONSTRAINT questions_review_status_check
       CHECK (review_status IN ('draft', 'approved'));
   END IF;
