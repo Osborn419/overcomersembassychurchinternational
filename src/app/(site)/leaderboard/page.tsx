@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Badge, ButtonLink, EmptyState } from "@/components/ui";
@@ -7,11 +8,13 @@ import { listCycles } from "@/lib/academy/recognition";
 import { periodKey, periodLabel, recentPeriods } from "@/lib/academy/periods";
 import { getSettings } from "@/lib/content";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Monthly Learning Recognition",
   description:
     "The monthly recognition list for Overcomers Embassy Church International — celebrating members who invest in the Word through the Teaching Academy.",
-};
+  path: "/leaderboard",
+  robots: { index: false, follow: true },
+});
 
 export const dynamic = "force-dynamic";
 
@@ -138,7 +141,7 @@ export default async function PublicLeaderboardPage({
                     {rest.map((entry) => (
                       <tr key={entry.rank}>
                         <td className="text-[12px] font-semibold text-fg">{entry.rank}</td>
-                        <td className="text-[12.5px] text-ink/85">{entry.displayName}</td>
+                        <td className="text-[12.5px] text-fg-soft">{entry.displayName}</td>
                         <td className="text-[12px] text-muted">{entry.points}</td>
                         <td className="text-[12px] text-muted">{entry.quizzesCompleted}</td>
                         <td className="text-[12px] text-muted">{entry.bestPercent}%</td>

@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { AwaitingConfirmation, Badge } from "@/components/ui";
 import { Blocks } from "@/components/content/blocks";
 import { getGivingChannels } from "@/lib/content";
 import { GIVING_ACCOUNTS, GIVING_SAFETY, PENDING_VERIFICATION } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Giving",
   description:
     "Giving to Overcomers Embassy Church International through the church's two approved MTN Mobile Money accounts.",
-};
+  path: "/giving",
+});
 
 export const revalidate = 300;
 
@@ -21,6 +24,8 @@ export default async function GivingPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Giving", path: "/giving" }]} />
+
       <PageHero
         eyebrow="Partnership"
         title="Giving with joy, giving with integrity."

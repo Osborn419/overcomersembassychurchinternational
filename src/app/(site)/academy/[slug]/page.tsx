@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { Blocks } from "@/components/content/blocks";
 import { AttemptStarter } from "@/components/academy/attempt-starter";
 import { ReadingProgress } from "@/components/academy/reading-progress";
@@ -23,10 +25,12 @@ export async function generateMetadata({
   const { slug } = await params;
   const teaching = await getTeachingBySlug(slug).catch(() => null);
   if (!teaching) return { title: "Teaching not found" };
-  return {
+  return publicPageMetadata({
     title: teaching.title,
     description: teaching.summary ?? undefined,
-  };
+    path: `/academy/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function TeachingPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -72,6 +76,12 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Teaching Academy", path: "/academy" },
+          { name: teaching.title, path: `/academy/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={teaching.series ?? "Teaching"}
         title={teaching.title}
@@ -246,7 +256,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
             {teaching.scriptureRefs.length > 0 && (
               <ul className="mt-3 space-y-1.5">
                 {teaching.scriptureRefs.map((reference) => (
-                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-ink/80">
+                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-muted">
                     <span className="h-1 w-1 rounded-full bg-gold" />
                     {reference}
                   </li>

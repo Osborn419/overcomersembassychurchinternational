@@ -1,17 +1,20 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Badge, ButtonLink, ProgressBar, SectionHeading } from "@/components/ui";
 import { getSeries, getTeachings } from "@/lib/content";
 import { getActor } from "@/lib/auth/session";
 import { q } from "@/lib/db";
 import { periodKey, periodLabel } from "@/lib/academy/periods";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Overcomers Teaching Academy",
   description:
     "Study the Word at your own pace, take marked assessments and track your progress in the Overcomers Teaching Academy.",
-};
+  path: "/academy",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +63,8 @@ export default async function AcademyPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Teaching Academy", path: "/academy" }]} />
+
       <PageHero
         eyebrow="Teaching Academy"
         title="Grow in the Word — and be recognised for it."

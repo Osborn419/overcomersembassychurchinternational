@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Badge } from "@/components/ui";
 import { TestimonyForm } from "@/components/site/testimony-form";
 import { listPublicTestimonies } from "@/lib/ops/testimonies";
 import { CHURCH } from "@/lib/church";
 import { formatInTimezone } from "@/lib/academy/periods";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Testimonies",
   description: `Testimonies shared with the consent of their authors at ${CHURCH.name}.`,
-  alternates: { canonical: "/testimonies" },
-};
+  path: "/testimonies",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +25,8 @@ export default async function TestimoniesPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Testimonies", path: "/testimonies" }]} />
+
       <PageHero
         eyebrow="Testimonies"
         title="What God has done."

@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { dayName, formatServiceRange, PENDING_VERIFICATION, WEEKLY_SERVICES } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Services & Schedules",
   description:
     "Service times and weekly gatherings at Overcomers Embassy Church International.",
-};
+  path: "/services",
+});
 
 export const revalidate = 300;
 
@@ -25,6 +28,8 @@ export default async function ServicesPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Services & Schedules", path: "/services" }]} />
+
       <PageHero
         eyebrow="Gather with us"
         title="Services & weekly gatherings."

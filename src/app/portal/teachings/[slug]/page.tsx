@@ -99,7 +99,7 @@ export default async function PortalTeachingPage({ params }: { params: Promise<{
               </p>
               <ul className="mt-2 space-y-1.5">
                 {teaching.scriptureRefs.map((reference) => (
-                  <li key={reference} className="text-[12.5px] text-ink/80">
+                  <li key={reference} className="text-[12.5px] text-muted">
                     {reference}
                   </li>
                 ))}

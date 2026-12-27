@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { AwaitingConfirmation, Badge } from "@/components/ui";
 import { getSermonNoteBySlug, getSermons } from "@/lib/content";
 import { noteParts } from "@/lib/sermon-notes";
@@ -21,7 +23,12 @@ export async function generateMetadata({
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug).catch(() => null);
   if (!sermon) return { title: "Message not found" };
-  return { title: sermon.title, description: sermon.summary ?? undefined };
+  return publicPageMetadata({
+    title: sermon.title,
+    description: sermon.summary ?? undefined,
+    path: `/sermons/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function SermonDetailPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -52,6 +59,12 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Sermons & Message Notes", path: "/sermons" },
+          { name: sermon.title, path: `/sermons/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={sermon.series ?? "Message"}
         title={sermon.title}
@@ -87,6 +100,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 <iframe
                   src={embed.embedUrl}
                   title={sermon.title}
+                  loading="lazy"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function OfflinePage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-ink px-6 py-20">
+    <main className="flex min-h-screen items-center justify-center bg-canvas px-6 py-20">
       <div className="max-w-md text-center">
         <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-gold/40">
           <svg viewBox="0 0 24 24" className="h-7 w-7 text-gold" fill="none" stroke="currentColor" strokeWidth={1.5}>
@@ -17,16 +17,16 @@ export default function OfflinePage() {
             <circle cx="12" cy="20" r="1" fill="currentColor" stroke="none" />
           </svg>
         </div>
-        <p className="eyebrow text-gold">Offline</p>
-        <h1 className="mt-2 font-display text-3xl text-white">You are not connected</h1>
-        <p className="mt-3 text-[13.5px] leading-relaxed text-white/70">
+        <p className="eyebrow">Offline</p>
+        <h1 className="mt-2 font-display text-3xl text-fg">You are not connected</h1>
+        <p className="mt-3 text-[13.5px] leading-relaxed text-muted">
           The connection dropped. Your place is saved — pages you have already visited stay available,
           and everything else returns as soon as you reconnect.
         </p>
         <Link href="/" className="btn btn-primary mt-6 inline-flex">
           Try again
         </Link>
-        <p className="mt-6 text-[11px] uppercase tracking-[0.16em] text-white/60">We are on top</p>
+        <p className="mt-6 text-[11px] uppercase tracking-[0.16em] text-muted">We are on top</p>
       </div>
     </main>
   );

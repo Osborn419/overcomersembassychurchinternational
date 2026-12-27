@@ -1,7 +1,11 @@
 import { CongregationPhoto } from "@/components/site/gallery-grid";
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { JsonLd } from "@/components/site/json-ld";
+import { programmeEventJsonLdList } from "@/lib/structured-data";
 import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { ProgrammeCalendar } from "@/components/site/programme-calendar";
 import { getEvents, type EventRecord } from "@/lib/content";
@@ -18,11 +22,12 @@ import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/s
 import { ProgrammeMedia } from "@/components/site/programme-media";
 import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Events & Programmes",
   description:
-    "Confirmed services and programmes at Overcomers Embassy Church International, including Pastor Appreciation Sunday and the 31st Night Service.",
-};
+    "Confirmed services and programmes at Overcomers Embassy Church International — the published date, time and venue for each.",
+  path: "/events",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +62,9 @@ export default async function EventsPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Events & Programmes", path: "/events" }]} />
+      <JsonLd data={programmeEventJsonLdList(list)} />
+
       <PageHero
         eyebrow="Programmes"
         title="Gather, celebrate, belong."

@@ -180,7 +180,7 @@ export default async function AdministratorsPage() {
               </p>
               <ul className="mt-2 space-y-1.5">
                 {permissions.map((permission) => (
-                  <li key={permission.key} className="text-[11.5px] leading-relaxed text-ink/80">
+                  <li key={permission.key} className="text-[11.5px] leading-relaxed text-muted">
                     <span className="font-medium">{permission.label}</span>
                     {permission.sensitive && (
                       <span className="ml-1.5 rounded bg-danger-bg px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-danger-fg">

@@ -2,6 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { JsonLd } from "@/components/site/json-ld";
+import { publicPageMetadata } from "@/lib/site-metadata";
+import { programmeEventJsonLd } from "@/lib/structured-data";
 import { AwaitingConfirmation, Badge, ButtonLink } from "@/components/ui";
 import { getEvents } from "@/lib/content";
 import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
@@ -30,19 +34,28 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  // The canonical read model: a published admin record wins over the
-  // confirmed overlay, so metadata always describes the editable record.
+  /*
+   * Published records first: an edited, published events row wins over the
+   * read-only confirmed overlay, so metadata always describes the same record
+   * the page renders. `publicPageMetadata` (PR #31) adds the canonical URL and
+   * the Open Graph/Twitter fields on top of both branches.
+   */
   const list = mergeProgrammes({ events: await getEvents().catch(() => []) });
   const entry = findProgramme(list, slug);
   if (entry) {
-    return {
+    return publicPageMetadata({
       title: `${entry.title} — ${programmeDateLong(entry.date)}`,
       description: entry.note,
-    };
+      path: `/events/${slug}`,
+    });
   }
   const programme = programmeBySlug(slug);
   return programme
-    ? { title: `${programme.title} — ${programmeDateLong(programme.date)}`, description: programme.note }
+    ? publicPageMetadata({
+        title: `${programme.title} — ${programmeDateLong(programme.date)}`,
+        description: programme.note,
+        path: `/events/${slug}`,
+      })
     : { title: "Programme not found" };
 }
 
@@ -69,6 +82,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
     return (
       <>
+        <Breadcrumbs
+          trail={[
+            { name: "Events & Programmes", path: "/events" },
+            { name: displayProgrammeTitle(programme.title), path: `/events/${slug}` },
+          ]}
+        />
         <PageHero
           eyebrow="Programme"
           title={displayProgrammeTitle(programme.title)}
@@ -222,6 +241,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Events & Programmes", path: "/events" },
+          { name: displayProgrammeTitle(entry.title), path: `/events/${slug}` },
+        ]}
+      />
+      <JsonLd data={programmeEventJsonLd(entry)} />
       <PageHero
         eyebrow="Programme"
 title={displayProgrammeTitle(entry.title)}
@@ -239,10 +265,14 @@ title={displayProgrammeTitle(entry.title)}
             {media.poster && (
               /* The stored asset is already sized and compressed; it is served
                  from an immutable URL, so no optimiser pass is needed. */
-              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-5">
+              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-band p-3 sm:p-5">
                 <img
                   src={media.poster.url}
                   alt={`Poster for ${displayProgrammeTitle(event.title)}`}
+                  /* Below the fold on phones and not the page's LCP element:
+                     load it only when the visitor scrolls to it. */
+                  loading="lazy"
+                  decoding="async"
                   className="mx-auto max-h-[70vh] w-auto max-w-full rounded-[10px] object-contain shadow-2xl"
                 />
               </figure>
@@ -275,7 +305,7 @@ title={displayProgrammeTitle(entry.title)}
                     controls
                     playsInline
                     preload="metadata"
-                    className="mt-4 w-full rounded-[14px] border border-rule bg-black"
+                    className="mt-4 w-full rounded-[14px] border border-rule bg-band"
                   >
                     Your browser cannot play this video.
                   </video>
