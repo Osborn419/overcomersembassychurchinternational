@@ -878,7 +878,14 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             }
             $reason = 'stream copy failed: ' + $streamError
             if ($streamOk) { $reason = 'pg_dump exit ' + $dumpExit + ', 7-Zip exit ' + $zipExit }
-            Stop-Run -Code 3 -Message ('The backup failed (' + $reason + '). No valid archive exists for this run.')
+            $dumpTail = ''
+            foreach ($logFile in @($dumpLog, $zipLog)) {
+                if (Test-Path -LiteralPath $logFile) {
+                    $lines = @(Get-Content -LiteralPath $logFile -Tail 4 -ErrorAction SilentlyContinue) -join ' | '
+                    if ($lines) { $dumpTail += ' [' + [System.IO.Path]::GetFileName($logFile) + ': ' + $lines + ']' }
+                }
+            }
+            Stop-Run -Code 3 -Message ('The backup failed (' + $reason + ').' + $dumpTail + ' No valid archive exists for this run.')
         }
         if (-not (Test-Path -LiteralPath $Archive)) { Stop-Run -Code 3 -Message ('7-Zip reported success but no archive exists at ' + $Archive + '.') }
 
