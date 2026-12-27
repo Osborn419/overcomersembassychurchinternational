@@ -210,3 +210,172 @@ jobs:
           # assertion above passed. That was the real cause of the earlier
           # "Process completed with exit code 1" failures.
           exit 0
+
+  # Behavioural proof of the migration runner's contract, executed on the real
+  # Windows PowerShell 5.1 interpreter. Every npm and node call inside the runner
+  # is replaced by a shim on the child's PATH, so no package script runs, no
+  # database is contacted and no credential exists anywhere in the job.
+  migrate-runner-tests:
+    name: migrate-supabase.ps1 regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the isolated regression suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          Write-Host "Interpreter: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+          if ($PSVersionTable.PSVersion.Major -ne 5) {
+              throw 'This job must run Windows PowerShell 5.1.'
+          }
+
+          & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\tests\migrate-supabase.tests.ps1
+          $code = $LASTEXITCODE
+
+          Write-Host ''
+          Write-Host "Regression suite exit code: $code"
+          if ($code -ne 0) { throw "migrate-supabase.ps1 regression suite failed with exit $code" }
+          Write-Host 'Every exit-code and environment-restoration test passed.'
+          exit 0
+
+  # The Stage 0 rehearsal's cleanup is the one place that deletes a directory
+  # that may belong to a running server, so it gets behavioural tests of its own.
+  # pg_ctl is replaced by two .cmd stubs and a real loopback listener stands in
+  # for a server that will not die. No PostgreSQL, no 7-Zip, no credentials.
+  backup-cleanup-tests:
+    name: backup cleanup regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the isolated cleanup suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "::notice title=cleanup::step starting, PS $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
+
+          $log = Join-Path $env:RUNNER_TEMP 'cleanup-suite.log'
+          try {
+              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-cleanup.tests.ps1 *>&1 | Tee-Object -FilePath $log
+              $code = $LASTEXITCODE
+              Write-Output "::notice title=cleanup::suite exit code $code"
+
+              if ($code -ne 0) {
+                  if (Test-Path -LiteralPath $log) {
+                      # One annotation, not fifty: GitHub keeps only ten per level,
+                      # which hid the interesting lines. Warnings are folded in.
+                      $interesting = @(Get-Content -LiteralPath $log |
+                          Where-Object { $_ -match '^FAIL|WARNING|Keeping|Could not|may still be running' })
+                      $joined = ($interesting -join ' || ')
+                      if ($joined.Length -gt 6000) { $joined = $joined.Substring(0, 6000) }
+                      if ($joined -eq '') { $joined = ((Get-Content -LiteralPath $log -Tail 20) -join ' || ') }
+                      Write-Output ('::error title=cleanup failures::' + $joined)
+                  }
+                  throw "backup cleanup suite failed with exit $code"
+              }
+
+              Write-Host 'Every cleanup assertion passed.'
+              exit 0
+          }
+          catch {
+              Write-Output ('::error title=cleanup-step::' + $_.Exception.Message)
+              throw
+          }
+
+      # Annotations are capped at ten per level, so a long failure list cannot be
+      # read from the API. The full transcript is attached instead.
+      - name: Attach the cleanup suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleanup-suite-log
+          path: ${{ runner.temp }}/cleanup-suite.log
+          if-no-files-found: warn
+
+  # The owner's Windows 11 rehearsal failed in the content checks because a
+  # one-row psql result arrives as a bare string, so this suite pins the row
+  # shape, the full-length and full-digest comparisons, and the captured
+  # expected failure. No PostgreSQL, no 7-Zip, no credentials.
+  backup-verify-tests:
+    name: backup verification regression tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the query-shape and comparison suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Output "::notice title=verify::step starting, PS $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
+
+          $log = Join-Path $env:RUNNER_TEMP 'verify-suite.log'
+          try {
+              & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-verify.tests.ps1 *>&1 | Tee-Object -FilePath $log
+              $code = $LASTEXITCODE
+              Write-Output "::notice title=verify::suite exit code $code"
+
+              if ($code -ne 0) {
+                  if (Test-Path -LiteralPath $log) {
+                      $interesting = @(Get-Content -LiteralPath $log |
+                          Where-Object { $_ -match '^FAIL|WARNING|Unexpected' })
+                      $joined = ($interesting -join ' || ')
+                      if ($joined.Length -gt 6000) { $joined = $joined.Substring(0, 6000) }
+                      if ($joined -eq '') { $joined = ((Get-Content -LiteralPath $log -Tail 20) -join ' || ') }
+                      Write-Output ('::error title=verify failures::' + $joined)
+                  }
+                  throw "backup verification suite failed with exit $code"
+              }
+
+              Write-Host 'Every verification assertion passed.'
+              exit 0
+          }
+          catch {
+              Write-Output ('::error title=verify-step::' + $_.Exception.Message)
+              throw
+          }
+
+      - name: Attach the verification suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-suite-log
+          path: ${{ runner.temp }}/verify-suite.log
+          if-no-files-found: warn
+
+  # The production backup script's failure paths, on the same interpreter the
+  # operator has. Every case must stop in preflight with exit 2: no certificate,
+  # no password, no database, and above all no partial archive.
+  backup-production-guards:
+    name: backup-production.ps1 failure paths
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the guard suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = Join-Path $env:RUNNER_TEMP 'guards.log'
+          $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-production-guards.tests.ps1 *>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Set-Content -LiteralPath $log -Value $out -Encoding UTF8
+          Write-Host $out
+          Write-Host ''
+          Write-Host "Guard suite exit code: $code"
+          if ($code -ne 0) {
+              $tail = ((Get-Content -LiteralPath $log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -replace '\s+', ' ')
+              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+              Write-Host ("::error title=guards::exit $code :: " + $tail)
+              throw "backup-production guard suite failed with exit $code"
+          }
+          exit 0
+
+      - name: Attach the guard suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-production-guards-log
+          path: ${{ runner.temp }}/guards.log
+          if-no-files-found: warn

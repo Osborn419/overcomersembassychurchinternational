@@ -22,6 +22,7 @@ import { mergeProgrammes, type Programme } from "@/lib/programmes";
 import { ASSISTANT_LINKS, STARTER_QUESTIONS } from "@/lib/assistant/knowledge";
 import { AssistantError, askModel, providerStatus } from "@/lib/assistant/provider";
 import { rateLimit } from "@/lib/ratelimit";
+import { isPublicAssistantEnabled } from "@/lib/assistant/feature";
 
 /**
  * The programme briefing, read from the same published records the pages render.
@@ -60,9 +61,22 @@ const requestSchema = z.object({
 
 /** Feature status for the widget and the smoke test. No secrets, no model details. */
 export async function GET() {
+  if (!isPublicAssistantEnabled()) {
+    return NextResponse.json(
+      {
+        enabled: false,
+        configured: false,
+        starterQuestions: [],
+        support: HUMAN_SUPPORT,
+        guide: ASSISTANT_LINKS.assistantGuide,
+      },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
   const status = providerStatus();
   return NextResponse.json(
     {
+      enabled: true,
       configured: status.configured,
       starterQuestions: STARTER_QUESTIONS,
       support: HUMAN_SUPPORT,
@@ -80,6 +94,16 @@ function clientKey(request: Request): string {
 }
 
 export async function POST(request: Request) {
+  if (!isPublicAssistantEnabled()) {
+    return NextResponse.json(
+      {
+        status: "disabled",
+        message: "The public church assistant is currently turned off.",
+        support: HUMAN_SUPPORT,
+      },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
   const status = providerStatus();
 
   const perClient = rateLimit(clientKey(request), 12, 300);

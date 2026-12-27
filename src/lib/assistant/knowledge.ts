@@ -14,7 +14,7 @@
  *   3. Links are an allow-list. The assistant may only send a visitor to a page
  *      that exists, which is also what keeps a model from inventing a URL.
  */
-import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, DAY_NAMES } from "@/lib/church";
+import { CHURCH, dayName, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES } from "@/lib/church";
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
@@ -70,7 +70,7 @@ export const STARTER_QUESTIONS: readonly string[] = [
 function serviceLine(key: string): string {
   const service = WEEKLY_SERVICES.find((entry) => entry.key === key);
   if (!service) return "";
-  const day = DAY_NAMES[service.dayOfWeek - 1];
+  const day = dayName(service.dayOfWeek);
   return `${service.name}: ${day}, ${service.start}–${service.end} (${service.timezone})`;
 }
 

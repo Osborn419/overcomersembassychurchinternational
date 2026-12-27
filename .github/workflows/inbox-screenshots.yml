@@ -1,0 +1,89 @@
+name: Contact inbox screenshots
+
+# Real screenshots of /admin/messages, with a real submission behind them.
+#
+# The inbox is used on a phone by the church office, and Phase 1b cannot be
+# signed off from a unit test that only reads class names. This job:
+#
+#   • submits a synthetic message through the public contact form;
+#   • signs in as a seeded administrator;
+#   • screenshots the inbox and one message at 390 px and desktop;
+#   • fails if the message never arrives, if the inbox scrolls sideways, or if
+#     it ever claims email delivery that has not happened.
+#
+# It runs against a throwaway local database. No production data, no real
+# message, no credentials beyond a disposable fixture account.
+
+on:
+  pull_request:
+    paths:
+      - "src/app/admin/messages/**"
+      - "src/components/admin/message-forms.tsx"
+      - "src/lib/messages/**"
+      - "scripts/capture-inbox-screenshots.mjs"
+      - ".github/workflows/inbox-screenshots.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Inbox screenshots (390 px and desktop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Inbox"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare a local database with fixture accounts
+        run: npm run db:setup
+
+      - name: Install the browser
+        run: |
+          npm install --no-save puppeteer
+          npx puppeteer browsers install chrome
+
+      - name: Start the site
+        run: |
+          npm run dev > /tmp/dev.log 2>&1 &
+          for attempt in $(seq 1 90); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+              echo "server is up after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the dev server did not start"
+          tail -40 /tmp/dev.log
+          exit 1
+
+      - name: Capture the inbox
+        env:
+          BASE: http://127.0.0.1:3000
+          SHOT_DIR: artifacts/inbox
+          ADMIN_EMAIL: content@overcomersembassy.org
+          ADMIN_PASSWORD: ${{ env.DEMO_PASSWORD }}
+        run: node scripts/capture-inbox-screenshots.mjs
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inbox-screenshots
+          path: artifacts/inbox
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show the server log on failure
+        if: failure()
+        run: tail -60 /tmp/dev.log || true

@@ -142,7 +142,7 @@ public video.
 | CI | Production smoke (weekly and manual, read-only), upload proof (manual, requires a real session), Windows PowerShell parse/DryRun, TypeScript loader on Windows, 390 px layout and touch targets |
 | Release | Merge to `main` → Vercel build → deploy → smoke run |
 | Migrations | Explicit step, never in the build, dump taken first |
-| Backups | Provider daily backups; manual encrypted dump before schema change; quarterly restore drill |
+| Backups | **Supabase Free: no provider backups, no PITR.** Manual encrypted `public`-only export before every schema change and weekly; quarterly restore drill (`docs/OPERATIONS.md` § Backups) |
 | Health | Smoke test failure is treated as a page-down alert |
 | Content safety | Standing rule: nothing invented; no test content published |
 

@@ -3,10 +3,12 @@ import { requireAdmin } from "@/lib/auth/guards";
 import { can, roleLabel } from "@/lib/rbac";
 import { loadDashboardData } from "@/lib/admin/dashboard";
 import { q } from "@/lib/db";
-import { Badge, ButtonLink } from "@/components/ui";
+import { Badge, ButtonLink, Notice } from "@/components/ui";
 import { periodKey, periodLabel, formatInTimezone } from "@/lib/academy/periods";
 import { getCycle } from "@/lib/academy/recognition";
 import { PENDING_VERIFICATION } from "@/lib/church";
+import { appStore } from "@/lib/messages/app-store";
+import { deliveryHealth } from "@/lib/messages/store";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +33,16 @@ export default async function AdminOverview() {
     // is never queried, so nothing can reach this component or the RSC payload.
   ].filter((card): card is { label: string; value: number; href: string | null } => Boolean(card));
 
+  /*
+   * Delivery alert (MSG8). Shown only to administrators who handle messages, and
+   * only when a notification has actually failed — an open X15 decision is not a
+   * failure, so an unconfigured provider alone raises nothing here.
+   */
+  const delivery = can(actor, "messages.manage")
+    ? await deliveryHealth(appStore).catch(() => null)
+    : null;
+  const brokenNotifications = (delivery?.failed ?? 0) + (delivery?.abandoned ?? 0);
+
   const recentActivity = data.recentActivity;
 
   const permissionGroups = new Map<string, typeof actor.permissions>();
@@ -42,6 +54,16 @@ export default async function AdminOverview() {
 
   return (
     <div className="space-y-6">
+      {brokenNotifications > 0 && (
+        <Notice tone="error" title="Contact message email needs attention">
+          {brokenNotifications} notification{brokenNotifications === 1 ? "" : "s"} could not be
+          delivered. The messages themselves are saved —{" "}
+          <Link href="/admin/messages" className="underline">
+            open the contact message inbox
+          </Link>{" "}
+          to read them and see what happened.
+        </Notice>
+      )}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl text-fg">Administration overview</h1>

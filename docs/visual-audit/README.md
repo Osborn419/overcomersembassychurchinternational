@@ -60,13 +60,16 @@ mechanism at all, only hard-coded colours. This pass adds one.
 | System is the default | Absent `localStorage["oeci.theme"]` resolves to `system` |
 | Persistent manual selection | Written to `localStorage["oeci.theme"]`; survives navigation and reload |
 | Applies everywhere | One provider at the root layout; public, auth, Academy, portal and admin all inherit it |
-| No flash of wrong theme | CSP-nonced inline bootstrap runs before paint |
+| No flash of wrong theme | CSP-allowed inline bootstrap runs before paint |
 
-The pre-paint script is served through `ThemeScript({ nonce })`, fed by
-`(await headers()).get("x-nonce")`. This matters: the site ships a strict CSP
-(`script-src 'self' 'nonce-…' 'strict-dynamic'`, no `unsafe-inline`), so a naive
-inline `<script>` would have been **blocked** and every load would have flashed white
-before switching to dark.
+**Corrected 3 Dec 2026 (Phase 1b).** The pre-paint script was served through
+`ThemeScript({ nonce })`, fed by `(await headers()).get("x-nonce")`. That worked — the strict CSP
+(`script-src 'self' 'nonce-…' 'strict-dynamic'`, no `unsafe-inline`) would otherwise have blocked a
+naive inline `<script>` and every load would have flashed white — but it also caused a genuine
+hydration failure: a browser hides the `nonce` attribute after parsing, so the client never agreed
+with the server and React warned on every page. The script is now a constant in
+`src/lib/theme-bootstrap.ts`, allowed by **SHA-256 hash**, with no `nonce` attribute at all. The CSP
+is no weaker: it still carries a per-request nonce for everything Next.js generates.
 
 **Verified:** Chrome, both `prefers-color-scheme` values, `data-theme` present on
 `<html>` before first paint.

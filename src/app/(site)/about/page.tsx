@@ -178,6 +178,11 @@ export default async function AboutPage() {
                 </div>
               <div className="min-w-0">
                 {pastor && <Blocks blocks={pastor.body} />}
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <ButtonLink href="/about/pastor" variant="outline">
+                    Read his biography
+                  </ButtonLink>
+                </div>
                 <div className="mt-5">
                   <AwaitingConfirmation
                     subject={PENDING_VERIFICATION.pastorProfile.subject}
