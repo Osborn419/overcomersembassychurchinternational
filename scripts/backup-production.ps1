@@ -576,10 +576,34 @@ $SevenZip   = Resolve-Tool -Path $SevenZip -What '7-Zip'
 
 # The versions belong in the report: a restore that worked with one client and not
 # another is a question the operator should be able to answer later.
-$pgDumpVersion = ((& $PgDump --version) | Out-String).Trim()
-$pgRestoreVersion = ((& $PgRestorePath --version) | Out-String).Trim()
-$psqlVersion = ((& $Psql --version) | Out-String).Trim()
-$sevenZipVersion = (((& $SevenZip i | Select-Object -First 1) -join ' ') | Out-String).Trim()
+function Get-ToolVersion {
+    <#
+      The first non-blank line of a tool's own version output. 7-Zip's 'i' output
+      opens with a blank line, so taking the first line returned an empty version.
+      The run is bounded, and an unreadable answer is reported as such.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][string]$Pattern
+    )
+    try {
+        $probe = Invoke-CapturedProcess -FilePath $FilePath -Arguments $Arguments -TimeoutSeconds 30
+    }
+    catch {
+        return ('not reported (' + $_.Exception.Message + ')')
+    }
+    $lines = @(([string]$probe.Output) -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    $match = @($lines | Where-Object { $_ -match $Pattern })
+    if ($match.Count -gt 0) { return [string]$match[0] }
+    if ($lines.Count -gt 0) { return [string]$lines[0] }
+    return 'not reported (no output)'
+}
+
+$pgDumpVersion = Get-ToolVersion -FilePath $PgDump -Arguments @('--version') -Pattern 'pg_dump'
+$pgRestoreVersion = Get-ToolVersion -FilePath $PgRestorePath -Arguments @('--version') -Pattern 'pg_restore'
+$psqlVersion = Get-ToolVersion -FilePath $Psql -Arguments @('--version') -Pattern 'psql'
+$sevenZipVersion = Get-ToolVersion -FilePath $SevenZip -Arguments @('i') -Pattern '7-Zip'
 $result.tools = [pscustomobject]@{
     pgDump = $pgDumpVersion; pgRestore = $pgRestoreVersion; psql = $psqlVersion; sevenZip = $sevenZipVersion
 }
@@ -604,17 +628,32 @@ if ($Drill.IsPresent) {
     $sourceCluster = [pscustomobject]@{ Name = 'source'; DataDir = $sourceData; Port = $sourcePort; LogFile = (Join-Path $sourceData 'postgres.log'); Started = $false }
     $clusters = @($sourceCluster)
 
-    $null = & $InitDb -D $sourceData -A trust -U postgres --encoding=UTF8 --locale=C
-    if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'initdb failed for the drill source cluster.' }
+    $toolLogs = Join-Path $WorkRoot 'tool-logs'
+
+    # Every step runs through Invoke-ToolToLog: bounded, with its output in a file
+    # under the run's own work directory. A step that does not finish says so and
+    # names its log, instead of the script waiting in silence.
+    Write-Step '[1/4] initdb: creating the synthetic source cluster (up to 3 minutes)'
+    $run = Invoke-ToolToLog -FilePath $InitDb -LogFile (Join-Path $toolLogs 'initdb-source.log') -TimeoutSeconds 180 -Arguments @('-D', $sourceData, '-A', 'trust', '-U', 'postgres', '--encoding=UTF8', '--locale=C')
+    if ($run.TimedOut) { Stop-Run -Code 2 -Message ('initdb did not finish within 180 seconds. Log: ' + $run.LogFile) }
+    if ($run.ExitCode -ne 0) { Stop-Run -Code 2 -Message ('initdb failed for the drill source cluster (exit ' + $run.ExitCode + '). ' + $run.Output) }
+
     $sourceOptions = '-p ' + $sourcePort + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $sourceData
-    $null = & $PgCtl -D $sourceData -l $sourceCluster.LogFile -o $sourceOptions -w start
-    if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'pg_ctl could not start the drill source cluster.' }
+    Write-Step ('[2/4] pg_ctl: starting the synthetic source on 127.0.0.1:' + $sourcePort + ' (up to 60 seconds for ready)')
+    $run = Invoke-ToolToLog -FilePath $PgCtl -LogFile (Join-Path $toolLogs 'pgctl-start-source.log') -TimeoutSeconds 150 -Arguments @('-D', $sourceData, '-l', $sourceCluster.LogFile, '-o', $sourceOptions, '-t', '60', '-w', 'start')
+    if ($run.TimedOut) { Stop-Run -Code 2 -Message ('pg_ctl did not return within 150 seconds starting the drill source cluster. Its server log: ' + $sourceCluster.LogFile + '. Cleanup will check and remove it.') }
+    if ($run.ExitCode -ne 0) { Stop-Run -Code 2 -Message ('pg_ctl could not start the drill source cluster (exit ' + $run.ExitCode + '). Server log: ' + $sourceCluster.LogFile + '. ' + $run.Output) }
     $sourceCluster.Started = $true
 
-    & $CreateDb -h 127.0.0.1 -p $sourcePort -U postgres drill_source
-    if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'createdb failed for the drill source database.' }
-    $null = & $Psql -h 127.0.0.1 -p $sourcePort -U postgres -d drill_source -X -q -v ON_ERROR_STOP=1 -f $fixture
-    if ($LASTEXITCODE -ne 0) { Stop-Run -Code 2 -Message 'The drill fixture SQL failed.' }
+    Write-Step '[3/4] createdb: creating the drill_source database'
+    $run = Invoke-ToolToLog -FilePath $CreateDb -LogFile (Join-Path $toolLogs 'createdb-source.log') -TimeoutSeconds 60 -Arguments @('-h', '127.0.0.1', '-p', [string]$sourcePort, '-U', 'postgres', 'drill_source')
+    if ($run.TimedOut) { Stop-Run -Code 2 -Message ('createdb did not finish within 60 seconds. Log: ' + $run.LogFile) }
+    if ($run.ExitCode -ne 0) { Stop-Run -Code 2 -Message ('createdb failed for the drill source database (exit ' + $run.ExitCode + '). ' + $run.Output) }
+
+    Write-Step '[4/4] psql: loading the synthetic fixture (up to 3 minutes)'
+    $run = Invoke-ToolToLog -FilePath $Psql -LogFile (Join-Path $toolLogs 'psql-fixture.log') -TimeoutSeconds 180 -Arguments @('-h', '127.0.0.1', '-p', [string]$sourcePort, '-U', 'postgres', '-d', 'drill_source', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', $fixture)
+    if ($run.TimedOut) { Stop-Run -Code 2 -Message ('The drill fixture did not load within 180 seconds. Log: ' + $run.LogFile) }
+    if ($run.ExitCode -ne 0) { Stop-Run -Code 2 -Message ('The drill fixture SQL failed (exit ' + $run.ExitCode + '). ' + $run.Output) }
 
     $sourceTarget = [pscustomobject]@{
         Host = '127.0.0.1'; Port = $sourcePort; User = 'postgres'; Database = 'drill_source'
@@ -929,16 +968,23 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             $null = New-Item -ItemType Directory -Path $WorkRoot -Force
         }
 
-        $null = & $InitDb -D $RestoreData -A trust -U postgres --encoding=UTF8 --locale=C
-        if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message 'initdb failed for the disposable restore cluster.' }
+        $toolLogs = Join-Path $WorkRoot 'tool-logs'
+        Write-Step '[1/3] initdb: creating the disposable restore cluster (up to 3 minutes)'
+        $run = Invoke-ToolToLog -FilePath $InitDb -LogFile (Join-Path $toolLogs 'initdb-restore.log') -TimeoutSeconds 180 -Arguments @('-D', $RestoreData, '-A', 'trust', '-U', 'postgres', '--encoding=UTF8', '--locale=C')
+        if ($run.TimedOut) { Stop-Run -Code 5 -Message ('initdb did not finish within 180 seconds for the restore cluster. Log: ' + $run.LogFile) }
+        if ($run.ExitCode -ne 0) { Stop-Run -Code 5 -Message ('initdb failed for the disposable restore cluster (exit ' + $run.ExitCode + '). ' + $run.Output) }
 
         $restoreOptions = '-p ' + $RestorePort + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $RestoreData
-        $null = & $PgCtl -D $RestoreData -l $RestoreLog -o $restoreOptions -w start
-        if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message ('pg_ctl could not start the restore cluster on port ' + $RestorePort + '. Another server may be using it; pass -RestorePort.') }
+        Write-Step ('[2/3] pg_ctl: starting the restore cluster on 127.0.0.1:' + $RestorePort + ' (up to 60 seconds for ready)')
+        $run = Invoke-ToolToLog -FilePath $PgCtl -LogFile (Join-Path $toolLogs 'pgctl-start-restore.log') -TimeoutSeconds 150 -Arguments @('-D', $RestoreData, '-l', $RestoreLog, '-o', $restoreOptions, '-t', '60', '-w', 'start')
+        if ($run.TimedOut) { Stop-Run -Code 5 -Message ('pg_ctl did not return within 150 seconds starting the restore cluster on port ' + $RestorePort + '. Its server log: ' + $RestoreLog + '. Cleanup will check and remove it.') }
+        if ($run.ExitCode -ne 0) { Stop-Run -Code 5 -Message ('pg_ctl could not start the restore cluster on port ' + $RestorePort + ' (exit ' + $run.ExitCode + '). Another server may be using it; pass -RestorePort. Server log: ' + $RestoreLog) }
         $restoreCluster.Started = $true
 
-        & $CreateDb -h 127.0.0.1 -p $RestorePort -U postgres $RestoreDatabase
-        if ($LASTEXITCODE -ne 0) { Stop-Run -Code 5 -Message 'createdb failed for the restore database.' }
+        Write-Step '[3/3] createdb: creating the restore database'
+        $run = Invoke-ToolToLog -FilePath $CreateDb -LogFile (Join-Path $toolLogs 'createdb-restore.log') -TimeoutSeconds 60 -Arguments @('-h', '127.0.0.1', '-p', [string]$RestorePort, '-U', 'postgres', [string]$RestoreDatabase)
+        if ($run.TimedOut) { Stop-Run -Code 5 -Message ('createdb did not finish within 60 seconds for the restore database. Log: ' + $run.LogFile) }
+        if ($run.ExitCode -ne 0) { Stop-Run -Code 5 -Message ('createdb failed for the restore database (exit ' + $run.ExitCode + '). ' + $run.Output) }
 
         $restoreTarget = [pscustomobject]@{
             Host = '127.0.0.1'; Port = $RestorePort; User = 'postgres'; Database = $RestoreDatabase

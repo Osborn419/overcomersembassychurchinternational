@@ -193,3 +193,86 @@ function Invoke-CapturedProcess {
         StdErr   = ([string]$stderr).Trim()
     }
 }
+
+function ConvertTo-ToolArgument {
+    <#
+      Quotes one argument for cmd.exe and the Windows C runtime. A value holding a
+      cmd metacharacter or a double quote is refused, not escaped: nothing that
+      reaches this helper may be interpreted by the shell. Values are never echoed
+      into the error, because some of them are paths a user may not want shown.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Value)
+
+    if ($Value -match '[&|<>^%"]') {
+        throw 'Refusing to pass an argument containing a shell metacharacter to a PostgreSQL or 7-Zip tool.'
+    }
+    if ($Value -eq '' -or $Value -match '[ \t]') { return ('"' + $Value + '"') }
+    return $Value
+}
+
+function Invoke-ToolToLog {
+    <#
+      Runs one PostgreSQL or 7-Zip tool for a step that must never wait forever,
+      and returns its exit code, whether it timed out, and its output.
+
+      Why it exists. The tools' stdout and stderr go straight to a log file, not
+      through a pipe back to PowerShell. A server started by pg_ctl inherits the
+      handles it was given. When those handles are pipes, the parent can wait for
+      the server to close them, and a running server never does, so the script
+      appears to hang with no output. With file handles there is nothing for
+      PowerShell to wait on except the tool itself, and that wait is bounded by
+      -TimeoutSeconds. stdin comes from nul, so a prompt cannot wait for a keyboard.
+
+      On timeout the process tree of the tool is killed. Whether a server it
+      started is still running is for the caller's cleanup to establish, using
+      the data directory and port, never assumed here.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$Arguments = @(),
+        [Parameter(Mandatory)][string]$LogFile,
+        [int]$TimeoutSeconds = 120
+    )
+
+    $logDir = Split-Path -Parent $LogFile
+    if (-not (Test-Path -LiteralPath $logDir)) { $null = New-Item -ItemType Directory -Path $logDir -Force }
+    if (Test-Path -LiteralPath $LogFile) { Remove-Item -LiteralPath $LogFile -Force }
+
+    $parts = New-Object System.Collections.ArrayList
+    [void]$parts.Add((ConvertTo-ToolArgument -Value $FilePath))
+    foreach ($argument in $Arguments) { [void]$parts.Add((ConvertTo-ToolArgument -Value ([string]$argument))) }
+    $command = (@($parts) -join ' ') + ' <nul >' + (ConvertTo-ToolArgument -Value $LogFile) + ' 2>&1'
+
+    $comspec = $env:ComSpec
+    if ([string]::IsNullOrEmpty($comspec)) { $comspec = Join-Path $env:SystemRoot 'System32\cmd.exe' }
+
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $comspec
+    $start.Arguments = '/d /s /c "' + $command + '"'
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $start
+    $null = $process.Start()
+
+    $timedOut = $false
+    $exitCode = -1
+    if ($process.WaitForExit($TimeoutSeconds * 1000)) {
+        $exitCode = $process.ExitCode
+    }
+    else {
+        $timedOut = $true
+        try { $null = & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $process.Id /T /F 2>$null } catch { }
+        try { $process.Kill() } catch { }
+        $null = $process.WaitForExit(10000)
+    }
+
+    $text = ''
+    if (Test-Path -LiteralPath $LogFile) {
+        $text = ([string](Get-Content -LiteralPath $LogFile -Raw -ErrorAction SilentlyContinue)).Trim()
+    }
+    return [pscustomobject]@{ ExitCode = $exitCode; TimedOut = $timedOut; Output = $text; LogFile = $LogFile }
+}
