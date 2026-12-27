@@ -1,0 +1,21 @@
+name: Probe pg_ctl under Windows PowerShell 5.1 (temporary diagnostic)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        shell: powershell
+        run: |
+          $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $pgBin 'pg_ctl.exe'))) {
+              choco install postgresql17 --params '/Password:ci-only-throwaway' --no-progress -y | Out-Host
+          }
+          & (Join-Path $pgBin 'pg_ctl.exe') --version
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.github\probe\pgctl-probe.ps1 -PgBin $pgBin -Root (Join-Path $env:RUNNER_TEMP 'probe')
+          Write-Host 'probe finished'
