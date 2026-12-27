@@ -1,0 +1,64 @@
+param([string]$PgBin, [string]$Root)
+$ErrorActionPreference = 'Continue'
+. (Join-Path $env:GITHUB_WORKSPACE 'scripts\backup-verify.ps1')
+$port = 55600
+$data = Join-Path $Root 'src'
+$logs = Join-Path $Root 'logs'
+New-Item -ItemType Directory -Path $logs -Force | Out-Null
+$psql = Join-Path $PgBin 'psql.exe'; $pgctl = Join-Path $PgBin 'pg_ctl.exe'; $initdb = Join-Path $PgBin 'initdb.exe'
+$createdb = Join-Path $PgBin 'createdb.exe'; $pgdump = Join-Path $PgBin 'pg_dump.exe'; $pgrestore = Join-Path $PgBin 'pg_restore.exe'
+function Say([string]$m) { Write-Output ('::notice title=stdin-probe::' + $m) }
+
+$r = Invoke-ToolToLog -FilePath $initdb -LogFile (Join-Path $logs 'initdb.log') -TimeoutSeconds 180 -Arguments @('-D', $data, '-A', 'trust', '-U', 'postgres', '--encoding=UTF8', '--locale=C')
+Say ('initdb exit ' + $r.ExitCode)
+$opts = '-p ' + $port + ' -c listen_addresses=127.0.0.1 -c unix_socket_directories=' + $data
+$cmdline = '"' + $pgctl + '" -D "' + $data + '" -l "' + (Join-Path $logs 'server.log') + '" -o "' + $opts + '" -t 60 -w start'
+$p = New-Object System.Diagnostics.Process
+$p.StartInfo.FileName = $env:ComSpec
+$p.StartInfo.Arguments = '/d /s /c "' + $cmdline + ' <nul >"' + (Join-Path $logs 'pgctl.out') + '" 2>&1"'
+$p.StartInfo.UseShellExecute = $false
+$null = $p.Start(); $null = $p.WaitForExit(150000)
+Say ('pg_ctl start exit ' + $p.ExitCode)
+
+foreach ($db in @('src', 'dst_file', 'dst_net', 'dst_cmd')) {
+    $r = Invoke-ToolToLog -FilePath $createdb -LogFile (Join-Path $logs ('createdb-' + $db + '.log')) -TimeoutSeconds 60 -Arguments @('-h', '127.0.0.1', '-p', [string]$port, '-U', 'postgres', $db)
+    Say ('createdb ' + $db + ' exit ' + $r.ExitCode)
+}
+$r = Invoke-ToolToLog -FilePath $psql -LogFile (Join-Path $logs 'psql-fill.log') -TimeoutSeconds 120 -Arguments @('-h', '127.0.0.1', '-p', [string]$port, '-U', 'postgres', '-d', 'src', '-X', '-q', '-c', 'create table t as select g as n from generate_series(1,500) g')
+Say ('fill exit ' + $r.ExitCode + ' ' + $r.Output)
+
+$dump = Join-Path $Root 'probe.dump'
+$r = Invoke-ToolToLog -FilePath $pgdump -LogFile (Join-Path $logs 'pgdump.log') -TimeoutSeconds 180 -Arguments @('-h', '127.0.0.1', '-p', [string]$port, '-U', 'postgres', '-d', 'src', '-Fc', '-f', $dump)
+Say ('pg_dump exit ' + $r.ExitCode + ' ' + $r.Output)
+$bytes = [System.IO.File]::ReadAllBytes($dump)
+$head = @(); for ($i = 0; $i -lt [Math]::Min(16, $bytes.Length); $i++) { $head += ('{0:X2}' -f $bytes[$i]) }
+Say ('dump size ' + $bytes.Length + ' head ' + ($head -join ' '))
+
+# A: pg_restore reads a named file.
+$r = Invoke-ToolToLog -FilePath $pgrestore -LogFile (Join-Path $logs 'restore-file.log') -TimeoutSeconds 180 -Arguments @('-h', '127.0.0.1', '-p', [string]$port, '-U', 'postgres', '-d', 'dst_file', '--no-owner', '--exit-on-error', $dump)
+Say ('A file-argument: exit ' + $r.ExitCode + ' ' + $r.Output)
+
+# B: .NET pipe, the same way the production restore feeds pg_restore.
+$pr = New-Object System.Diagnostics.Process
+$pr.StartInfo.FileName = $pgrestore
+$pr.StartInfo.Arguments = '-h 127.0.0.1 -p ' + $port + ' -U postgres -d dst_net --no-owner --exit-on-error'
+$pr.StartInfo.UseShellExecute = $false
+$pr.StartInfo.RedirectStandardInput = $true
+$pr.StartInfo.RedirectStandardError = $true
+$pr.StartInfo.CreateNoWindow = $true
+$null = $pr.Start()
+$errTask = $pr.StandardError.ReadToEndAsync()
+$pr.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+$pr.StandardInput.BaseStream.Close()
+$null = $pr.WaitForExit(120000)
+$err = $errTask.Result
+Say ('B dotnet-pipe: exit ' + $pr.ExitCode + ' ' + (($err -replace "`r?`n", ' | ')))
+
+# C: cmd pipeline through a .cmd file.
+$pipe = Join-Path $Root 'pipe.cmd'
+Set-Content -LiteralPath $pipe -Encoding ASCII -Value @('@echo off', ('"' + $pgrestore + '" -h 127.0.0.1 -p ' + $port + ' -U postgres -d dst_cmd --no-owner --exit-on-error < "' + $dump + '"'))
+$r = Invoke-ToolToLog -FilePath $pipe -LogFile (Join-Path $logs 'restore-cmd.log') -TimeoutSeconds 180
+Say ('C cmd-redirect: exit ' + $r.ExitCode + ' ' + $r.Output)
+
+$r = Invoke-ToolToLog -FilePath $pgctl -LogFile (Join-Path $logs 'stop.log') -TimeoutSeconds 120 -Arguments @('-D', $data, '-m', 'fast', '-w', 'stop')
+Say ('stop exit ' + $r.ExitCode)
