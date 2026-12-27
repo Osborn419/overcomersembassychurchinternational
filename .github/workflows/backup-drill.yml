@@ -66,7 +66,7 @@ jobs:
           Write-Host "drill exit code: $code"
           if ($code -ne 0) {
               $tail = ((Get-Content -LiteralPath $log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -replace '\s+', ' ')
-              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+              if ($tail.Length -gt 3800) { $tail = $tail.Substring($tail.Length - 3800) }
               # The run log and artifacts are not reachable from every environment
               # that needs to read this failure, so the evidence rides in the
               # annotation itself.

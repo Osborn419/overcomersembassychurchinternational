@@ -20,13 +20,48 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 8 | `009_media_upload_sessions` | `media_upload_sessions`, `media_upload_chunks` | no | no | applied |
 | 9 | `010_message_delivery` | `contact_message_notes`, `contact_message_events`, `message_outbox`, `contact_message_write_failures` | yes | yes | **pending** |
 | 10 | `011_programme_confirmation` | — | no | no | applied |
-| 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending** |
+| 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending** |
 | 12 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | yes | yes | **pending** |
 | 13 | `014_client_role_lockdown` | — | yes | yes | **pending** |
 | 14 | `015_programme_promotion_audio` | `audio_recordings` | yes | yes | **pending** |
 | 15 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending** |
 
 *Neither `015` nor `016` has been applied to production or any preview database — both remain pending until the combined release.*
+
+## Re-checked against the code (2026-12-27, release integration)
+
+The six pending names were re-derived from `MIGRATIONS` in `src/lib/db/schema.ts` and match this
+table exactly: `010_message_delivery`, `012_church_operations`, `013_pastor_biography`,
+`014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`.
+Nothing was applied, and production was not contacted for this check — it reads the repository.
+
+One row above was wrong, and is corrected here: **`012_church_operations` creates eight tables, not
+six.** `visitor_visits` (the visit history, with its `UNIQUE (visitor_id, visited_on)` one-visit-per-day
+constraint) and `visitor_follow_ups` (the follow-up task list) were missing from the original row.
+`docs/runbooks/migration-release-010-014.md` listed all eight correctly, so the two documents had
+drifted apart. The omission matters operationally: the visitor register workflows
+(`scripts/prove-visitors.ts`, `visitor-screenshots.yml`) exercise both tables, and a release run
+that expected six would have treated two created tables as unexpected drift.
+
+Statement counts re-read from each migration's SQL, for the record:
+
+| Migration | `CREATE TABLE` | `ENABLE ROW LEVEL SECURITY` | `REVOKE` |
+|---|---|---|---|
+| `010_message_delivery` | 4 | 5 | 4 |
+| `012_church_operations` | 8 | 9 | 1 |
+| `013_pastor_biography` | 3 | 3 | 1 |
+| `014_client_role_lockdown` | 0 | 1 | 5 |
+| `015_programme_promotion_audio` | 1 | 1 | 1 |
+| `016_academy_ai_and_best_scores` | 1 | 1 | 1 |
+
+`012` also carries the `testimonies` tightening described below (`author_name`, the status CHECK and
+the backfill), which is why its preflight row count must be read before it is applied anywhere:
+production's `testimonies` held 0 rows on the day this inventory was generated, and that is the only
+reason the `NOT NULL` steps are safe.
+
+The read-only go/no-go procedure for these six is `DATABASE_URL=... npm run db:release-check`
+(`docs/runbooks/migration-release-010-014.md`); it never writes, never migrates, and exits 0 for GO,
+1 for NO-GO and 2 when the ledger cannot be read.
 
 ## Order and dependencies
 

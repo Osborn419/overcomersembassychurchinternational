@@ -171,13 +171,24 @@ It runs the complete chain, end to end:
    on two, `anon` revoked, a 20,000-character message and non-ASCII text);
 3. creates a **separate restore** cluster on `127.0.0.1:55433`, database `drill`, creates the three
    Supabase role names and drops the template's `public` schema;
-4. runs `pg_dump --schema=public` against the source and forwards its bytes into `7z.exe`
-   (`-t7z -mhe=on`, AES-256 with encrypted headers) through .NET streams — no plaintext dump, ever;
+4. runs `pg_dump --schema=public` against the source and joins its bytes straight into `7z.exe`
+   (`-t7z -mhe=on`, AES-256 with encrypted headers) **in one shell pipeline** — no plaintext dump
+   file is created for this step. The shell builds the pipe, not .NET: on Windows PowerShell 5.1 a
+   .NET-created pipe put three bytes in front of the `PGDMP` signature, so the archive it produced
+   could never be restored. A failing `pg_dump` writes a flag file and stops the run, because
+   7-Zip reports success even on truncated input;
 5. verifies the archive: SHA-256 recomputed, a deliberately wrong passphrase **must** fail (its
    output is captured and reported as `Wrong passphrase rejected (expected)`, so the run does not
    look broken when it is behaving correctly), the real passphrase must list `oeci.dump`, and
    `7z t` must pass;
-6. restores by forwarding `7z x -so` into `pg_restore --exit-on-error` on the 55433 cluster;
+6. restores from a **file**, not a pipe: the archive is decrypted into `restore-dump.custom` inside
+   the work folder. That file is created owner-only first (`icacls` with inheritance removed and one
+   SID granted, `chmod 600` elsewhere), checked for the `PGDMP` signature, and only then handed to
+   `pg_restore --exit-on-error` on the 55433 cluster. `pg_restore` rejects a stdin pipe created by
+   .NET on Windows PowerShell 5.1, which is why the drill in `scripts/backup-production.ps1` and this
+   rehearsal both use a file argument. The decrypted dump is deleted as soon as the restore has been
+   attempted, whatever its outcome, and the cleanup library removes it again on any path that never
+   reaches that point;
 7. compares the **table-name sets** and then the **exact `count(*)` for every table** between the two
    local databases, and spot-checks that the 20,000-character message is still 20,000 characters
    with an identical `md5`, the non-ASCII message is byte-identical, RLS is still enabled on
@@ -194,7 +205,11 @@ It runs the complete chain, end to end:
    Each cluster's PostgreSQL log is written inside that cluster's own data directory, so the log
    disappears with the directory it belongs to. A clean run therefore leaves **no**
    `C:\oeci-stage0`, and the next run's leftover-directory preflight passes on the same default
-   path. If either cluster cannot be proven stopped and removed, cleanup reports failure, the
+   path. The `pg_dump`, 7-Zip and `pg_restore` output of the run goes to `C:\oeci-stage0\tool-logs`
+   instead: a run that **passed** has it removed with the work folder, and a run that failed or was
+   interrupted keeps it, because those logs are the evidence of what went wrong. Keeping them is
+   recorded as a deliberate preservation, not as a cleanup failure.
+   If either cluster cannot be proven stopped and removed, cleanup reports failure, the
    directories are kept, and the run ends with `STAGE 0 FAILED: cleanup incomplete - kept: <dirs>`
    and exit code `1`: success is only ever reported when the dump, the restore **and** the cleanup
    all succeeded.
@@ -564,6 +579,15 @@ stored in the password manager is the one that opens it.
 
 ### Stage 3 — isolated restore drill, no Docker
 
+> **Prefer the scripted drill.** `scripts/backup-production.ps1 -Drill` is the procedure the CI
+> workflows run, on Windows PowerShell 5.1 with PostgreSQL 17 and on pwsh with PostgreSQL 16, and it
+> is the one whose failure paths are tested. The hand-run block below is the fallback for an operator
+> who wants to see each step; it was written when its `pg_restore` step read a .NET-created stdin
+> pipe, which Windows PowerShell 5.1 rejects, and it has since been corrected to the same file-based
+> restore the scripts use. If you find a .NET stream (`RedirectStandardInput`,
+> `StandardOutput.BaseStream.CopyTo`) in any restore step here, that text is stale — report it rather
+> than running it.
+
 The drill restores into its own throwaway cluster on port 55432 and needs `Assert-SupabaseTarget`
 from the preflight block in the same session. It never touches production and it
 does not need Docker or WSL.
@@ -633,49 +657,39 @@ $$;
 DROP SCHEMA public CASCADE;
 '@
 
-  # Decrypt straight into pg_restore, again through .NET streams: no shell
-  # pipeline, no plaintext on disk, and both exit codes readable on their own.
-  $pUnzip = New-Object System.Diagnostics.Process
-  $pUnzip.StartInfo.FileName               = $SevenZip
-  $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -p"' + $arcPass + '" "' + $archive + '"'
-  $pUnzip.StartInfo.UseShellExecute        = $false
-  $pUnzip.StartInfo.RedirectStandardOutput = $true
-  $pUnzip.StartInfo.CreateNoWindow         = $true
+  # Decrypt to a file and restore from that file. On Windows PowerShell 5.1 `pg_restore`
+  # rejects a stdin pipe that .NET creates for it, which is exactly the mistake an earlier
+  # version of this block made. A file argument restores correctly, lets the PGDMP signature
+  # be checked before anything is written to the cluster, and gives a readable exit code.
+  $plainDump = Join-Path $Drill 'restore-dump.custom'
+  if (Test-Path $plainDump) { Remove-Item $plainDump -Force }
+  $null = New-Item -ItemType File -Path $plainDump -Force
+  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  & "$env:SystemRoot\System32\icacls.exe" "$plainDump" /inheritance:r /grant:r "*${sid}:F"
+  if ($LASTEXITCODE -ne 0) { throw 'icacls could not restrict the decrypted dump. No plaintext is written.' }
 
-  $pRestore = New-Object System.Diagnostics.Process
-  $pRestore.StartInfo.FileName              = Join-Path $PgBin 'pg_restore.exe'
-  $pRestore.StartInfo.Arguments             = '-h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error'
-  $pRestore.StartInfo.UseShellExecute       = $false
-  $pRestore.StartInfo.RedirectStandardInput = $true
-  $pRestore.StartInfo.CreateNoWindow        = $true
-
-  $restoreStreamOk = $false
-  try {
-    $null = $pUnzip.Start()
-    $null = $pRestore.Start()
-    $pUnzip.StandardOutput.BaseStream.CopyTo($pRestore.StandardInput.BaseStream, 81920)
-    $restoreStreamOk = $true
-  }
-  finally {
-    if ($pRestore -and $pRestore.StartInfo.RedirectStandardInput) {
-      try { $pRestore.StandardInput.BaseStream.Close() } catch { }
-    }
-    foreach ($proc in @($pUnzip, $pRestore)) {
-      if (-not $proc) { continue }
-      try {
-        if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
-        $null = $proc.WaitForExit(10000)
-      }
-      catch { }
-    }
-    Remove-Variable arcPass -ErrorAction SilentlyContinue
+  # The shell writes the file: -so sends the member to stdout, -bso0 keeps the 7-Zip banner
+  # out of it, and <nul gives 7-Zip no stdin to wait on. The passphrase reaches 7-Zip on
+  # this command line, so this form is for a throwaway drill on your own machine.
+  & cmd.exe /d /s /c "`"$SevenZip`" x -so -y -bd -bso0 `"-p$arcPass`" `"$archive`" <nul >`"$plainDump`""
+  $unzipExit = $LASTEXITCODE
+  Remove-Variable arcPass -ErrorAction SilentlyContinue
+  if ($unzipExit -ne 0) {
+    Remove-Item $plainDump -Force -ErrorAction SilentlyContinue
+    throw "7-Zip could not decrypt the archive (exit $unzipExit). The archive is not restorable."
   }
 
-  $unzipExit   = if ($pUnzip   -and $pUnzip.HasExited)   { $pUnzip.ExitCode }   else { -1 }
-  $restoreExit = if ($pRestore -and $pRestore.HasExited) { $pRestore.ExitCode } else { -1 }
-  if (-not $restoreStreamOk -or $unzipExit -ne 0 -or $restoreExit -ne 0) {
-    throw "pg_restore failed (7-Zip $unzipExit, pg_restore $restoreExit). The archive is not restorable."
+  $head = @(Get-Content -Path $plainDump -Encoding Byte -TotalCount 5)
+  if (($head.Count -ne 5) -or ((($head | ForEach-Object { [char]$_ }) -join '') -ne 'PGDMP')) {
+    Remove-Item $plainDump -Force -ErrorAction SilentlyContinue
+    throw 'The decrypted data is not a PostgreSQL custom-format dump. The archive is not restorable.'
   }
+
+  & "$PgBin\pg_restore.exe" -h 127.0.0.1 -p 55432 -U postgres -d drill --no-owner --exit-on-error "$plainDump"
+  $restoreExit = $LASTEXITCODE
+  Remove-Item $plainDump -Force -ErrorAction SilentlyContinue
+  if (Test-Path $plainDump) { throw 'The decrypted dump could not be removed. Delete it by hand: it is plaintext.' }
+  if ($restoreExit -ne 0) { throw "pg_restore failed (exit $restoreExit). The archive is not restorable." }
 
   # Exact row counts for EVERY table in public, on both sides.
   $gen = @'
@@ -848,9 +862,20 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   it on the owner's own workstation, never in a shared session; use a long random passphrase kept in
   the password manager; the window is the length of the compression run. Do not "fix" this by
   writing the passphrase into a script file.
-* **Shell pipelines are not used anywhere.** Dump, encrypt, decrypt and restore are pairs of native
-  processes joined by .NET streams, so PowerShell 5.1 cannot corrupt the binary data and both exit
-  codes are checked individually. There is no `cmd.exe` step left to swallow one.
+* **Shell pipelines are used in the scripted drill and production backup, and nowhere else.**
+  `scripts/backup-production.ps1` runs `pg_dump` into 7-Zip, and the restore's 7-Zip extraction, through
+  one shell command each, with the passphrase in the environment, never on the command line.
+  `pg_dump` failure is detected by a flag file, because 7-Zip alone would report success. On
+  Windows PowerShell 5.1, `pg_restore` rejected a stdin pipe created by .NET, and the .NET-created
+  dump pipe produced a dump with three bytes before `PGDMP`; both are why these paths changed.
+  `scripts/backup-stage0-rehearsal.ps1` now uses the same two forms - one shell pipeline for the
+  dump, a file for the restore - so no restore step in this repository depends on a .NET pipe.
+  The hand-run Stage 3 block above is the one place a passphrase still appears on a command line
+  (`7z x -p`), because it is written to be pasted into a console; the scripts pass it through the
+  environment instead. `scripts/tests/backup-stage0-rehearsal.tests.ps1` fails if a .NET stream
+  returns to either script, and the `stage0-windows-51` job in
+  `.github/workflows/backup-drill-windows.yml` runs the rehearsal for real on PostgreSQL 17.
+* **The drill restore holds the decrypted dump in a plaintext file.** See the next entry.
 * **TLS is pinned to a downloaded root CA.** If Supabase rotates its CA, `verify-full` will start
   failing loudly — which is the intended behaviour — and the file must be replaced from the
   dashboard. There is no automatic fallback, no `sslmode=require`, and no plaintext path anywhere in
@@ -862,6 +887,29 @@ statements from `docs/security/contact-message-rls.md` and confirm that `relacl`
   environment values in `finally` and remove the plaintext variables.
 * **Version drift.** Dump with the PostgreSQL 17 client; a newer client against an older server is
   fine, the reverse is not.
+* **Plaintext dump during the restore (decision, with remaining risk).** `pg_restore` cannot be
+  reliably fed from a stdin pipe on Windows PowerShell 5.1, and a file argument restores correctly.
+  So the production script decrypts the archive to `restore-dump.custom` inside its work folder
+  (default `%TEMP%\oeci-restore-<id>`, or `-WorkRoot`), and restores from that file. What is done
+  about it:
+  - Created empty and then restricted before any plaintext is written: on Windows, inheritance is
+    removed and only the current user's SID keeps full control (`icacls`); elsewhere, mode 600.
+    If the restriction cannot be applied, nothing is decrypted.
+  - The work folder must not be inside a git repository (the run refuses), and the archive
+    passphrase never reaches a file.
+  - The file is deleted right after `pg_restore` returns, whatever its outcome, and cleanup removes
+    it again on every path, including a kept work folder after a failed run.
+  - **Deletion is not secure erasure.** Deleting unlinks the file; the bytes can remain in free
+    space, on an SSD until the controller reuses them, in the NTFS journal, in a volume shadow copy
+    taken during the window, in a hibernation or page file, and in a crash dump.
+  - **Exposure:** any process running as the same account during the window; administrators; any
+    backup, search or anti-malware product that reads the file; and any cloud sync client, if
+    `-WorkRoot` points into a synced folder. The check above covers git repositories only, not
+    sync folders, so **do not point `-WorkRoot` at OneDrive, Dropbox, or any other synced folder.**
+  - **Decision:** this trade-off is accepted for the drill, which uses synthetic data on a disposable
+    runner. For production data, run the restore step only on the owner's own machine with full-disk
+    encryption on, with `-WorkRoot` on a local, unsynced disk, and with no other user sessions open.
+    Whether a production run may restore real data on a given machine is a separate sign-off item.
 * **The drill cluster uses `-A trust`** on `127.0.0.1` port 55432. It is temporary, is deleted
   afterwards, and must never be exposed on a network interface.
 
@@ -895,10 +943,17 @@ in place of 7-Zip:
 
 Not executed in that environment: `7z.exe`, Windows PowerShell 5.1 and Windows 11 itself, and any
 connection to Supabase (so `verify-full`, `PGSSLROOTCERT` and the pooler profile are unproven here).
-The Stage 0 script has been parsed (not run) by the repository's Windows PowerShell 5.1 CI job.
-**The owner must run Stage 0 on the target machine, and the result must be `STAGE 0 PASSED`, before
-the first production backup.** Until then, Windows 11, the owner's own 7-Zip build and the real
-Supabase connection remain unverified.
+The Stage 0 script is now both parsed **and run** by the repository's Windows PowerShell 5.1 CI:
+the `stage0-windows-51` job of `.github/workflows/backup-drill-windows.yml` starts a child
+`powershell.exe` on `windows-latest` with the real `pg_ctl.exe`/`pg_restore.exe` of PostgreSQL 17 and
+the real `7z.exe`, runs the rehearsal end to end, and then proves that the transcript says
+`STAGE 0 PASSED` and that no decrypted dump, cluster, port or work folder survived.
+
+That proves the procedure works on Windows PowerShell 5.1. It does not prove this particular laptop:
+GitHub's runner is not the owner's Windows 11 machine, and its 7-Zip build is not the one the owner
+installed. **The owner must still run Stage 0 on the target machine, and the result must be
+`STAGE 0 PASSED`, before the first production backup.** Until then the owner's own 7-Zip build and
+any connection to Supabase (`verify-full`, `PGSSLROOTCERT`, the pooler profile) remain unverified.
 
 ## Migrations — explicit, never automatic
 

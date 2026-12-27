@@ -10,6 +10,7 @@ import { join } from "node:path";
 
 const read = (name: string) => readFileSync(join(process.cwd(), ".github", "workflows", name), "utf8");
 const backup = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "production-backup.yml"), "utf8");
+const appBackup = () => read("production-backup.yml");
 const evidence = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "security-evidence.yml"), "utf8");
 const backupScript = () => readFileSync(join(process.cwd(), "scripts", "backup", "remote-backup.ts"), "utf8");
 
@@ -141,4 +142,79 @@ test("the evidence script cannot write to the database", () => {
       `the evidence snapshot must not run ${statement}`,
     );
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * The same envelope, on the application repository's own copy.
+ * docs/runbooks/remote-backup.md names this path, and after PR #22 merges it is the one
+ * the owner will dispatch. Before the merge the operations repository runs the copy
+ * above, because GitHub only offers workflow_dispatch for a workflow that exists on the
+ * default branch. Both copies have to hold the line, so both are asserted here.
+ * ------------------------------------------------------------------ */
+
+test("the application copy is manual dispatch only", () => {
+  const on = triggers(appBackup());
+  assert.match(on, /workflow_dispatch:/);
+  for (const trigger of ["push", "pull_request", "schedule", "release", "workflow_run", "repository_dispatch"]) {
+    assert.doesNotMatch(on, new RegExp(`^\\s+${trigger}:`, "m"), `${trigger} must not trigger a production dump`);
+  }
+});
+
+test("the application copy sits behind the protected environment and a typed confirmation", () => {
+  const yaml = appBackup();
+  assert.match(yaml, /environment:\s*\n\s+name: production-backup/, "the dump job must run in the protected environment");
+  assert.match(yaml, /confirm:/, "a real dump must need a typed confirmation");
+  assert.match(yaml, /if: inputs\.confirm == 'backup production'/, "the dump job must be conditional on that confirmation");
+});
+
+test("the application copy refuses when mandatory owner configuration is missing", () => {
+  const yaml = appBackup();
+  assert.match(yaml, /Refuse when a mandatory secret is missing/, "the run must name the missing secret instead of failing later");
+  for (const secret of ["BACKUP_DATABASE_URL", "BACKUP_PASSPHRASE", "BACKUP_SSL_CA", "BACKUP_PUBLISH_TOKEN"]) {
+    assert.match(yaml, new RegExp(secret), `${secret} must be part of the mandatory set`);
+  }
+  assert.match(yaml, /exit 2/, "a preflight refusal exits 2, the code the runbook documents");
+  assert.match(yaml, /Require the protected environment/, "a named environment that nobody has protected approves nothing");
+});
+
+test("the application copy publishes only to a named private destination", () => {
+  const yaml = appBackup();
+  assert.match(yaml, /BACKUP_TARGET: \$\{\{ inputs\.target \}\}/, "the destination comes from the operator, never from the repository");
+  assert.match(yaml, /options: \[github-release\]/, "only the adapter that is implemented end to end may be offered");
+  assert.doesNotMatch(yaml, /storage: s3|storage: sftp/);
+  assert.match(yaml, /Require the destination repository to be private/, "privacy is established before the dump, not after");
+  assert.match(yaml, /GH_TOKEN: \$\{\{ secrets\.BACKUP_PUBLISH_TOKEN \}\}/, "the publish token is the owner's scoped fine-grained token");
+  assert.doesNotMatch(yaml, /github\.token/, "the workflow's own token cannot reach another repository and must not be tried");
+});
+
+test("the application copy restores into a disposable PostgreSQL 17", () => {
+  const yaml = appBackup();
+  assert.match(yaml, /image: postgres:17/, "the comparison target is a real PostgreSQL 17, not the runner's 16");
+  assert.match(yaml, /POSTGRES_HOST_AUTH_METHOD: trust/, "the throwaway server needs no credential of any kind");
+  assert.match(yaml, /5432:5432/, "scripts/backup/remote-backup.ts restores into 127.0.0.1:5432");
+  assert.match(yaml, /postgresql-client-17/, "the client must match the server it dumps");
+  assert.match(yaml, /\/usr\/lib\/postgresql\/17\/bin/, "and be first on PATH, or a 16 client is used silently");
+});
+
+test("the application copy is read-only and leaves nothing behind", () => {
+  const yaml = appBackup();
+  const workflowLevel = yaml.slice(yaml.indexOf("permissions:"), yaml.indexOf("jobs:"));
+  assert.match(workflowLevel, /contents: read/);
+  assert.doesNotMatch(workflowLevel, /contents: write/, "this repository holds no backup releases, so it needs no write access");
+
+  const upload = yaml.slice(yaml.indexOf("upload-artifact"));
+  const start = upload.indexOf("path:");
+  const pathBlock = upload.slice(start, upload.indexOf("retention-days:"));
+  assert.match(pathBlock, /backup\.log/, "only the log is attached");
+  assert.doesNotMatch(pathBlock, /\.enc\b/, "an encrypted archive must not be an artifact");
+  assert.doesNotMatch(pathBlock, /oeci-backup-/, "the working directory must not be an artifact");
+
+  assert.match(yaml, /Prove nothing was left behind/, "the run ends by checking that the archive and the certificate are gone");
+  assert.match(yaml, /Empty the temporary directory/, "and by emptying the temporary directory on every path");
+});
+
+test("the operations copy also provides the disposable PostgreSQL 17 the script needs", () => {
+  const yaml = backup();
+  assert.match(yaml, /image: postgres:17/, "the script restores into 127.0.0.1:5432, so a copy without a server cannot verify anything");
+  assert.match(yaml, /\/usr\/lib\/postgresql\/17\/bin/, "and its client has to be the 17 one");
 });

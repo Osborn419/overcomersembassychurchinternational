@@ -1,0 +1,252 @@
+name: Backup drill (Windows PowerShell 5.1)
+
+# backup-drill.yml runs the -Drill mode under PowerShell 7 on Ubuntu with
+# PostgreSQL 16. That never exercises the path an operator actually runs: Windows
+# PowerShell 5.1, the real pg_ctl.exe from PostgreSQL 17 and 7-Zip on Windows.
+# This workflow runs that path, the way the owner runs it, from a console-style
+# powershell.exe with no test doubles in front of pg_ctl.
+#
+# The drill never contacts Supabase and never needs a credential. The only
+# password is the throwaway superuser password of the CI runner's own cluster.
+
+on:
+  push:
+    paths:
+      - "scripts/backup-production.ps1"
+      - "scripts/backup-stage0-rehearsal.ps1"
+      - "scripts/backup-verify.ps1"
+      - "scripts/backup-cluster-cleanup.ps1"
+      - "scripts/sql/**"
+      - "scripts/tests/**"
+      - ".github/workflows/backup-drill-windows.yml"
+  pull_request:
+    paths:
+      - "scripts/backup-production.ps1"
+      - "scripts/backup-stage0-rehearsal.ps1"
+      - "scripts/backup-verify.ps1"
+      - "scripts/backup-cluster-cleanup.ps1"
+      - "scripts/sql/**"
+      - "scripts/tests/**"
+      - ".github/workflows/backup-drill-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill-windows-51:
+    name: Drill on Windows PowerShell 5.1 (real PostgreSQL 17 and 7-Zip)
+    runs-on: windows-latest
+    # A stall must fail visibly rather than hang the run. Each stage of the drill
+    # is bounded by the script itself; this is the outer limit.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate PostgreSQL 17 and 7-Zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'This job must run Windows PowerShell 5.1.' }
+
+          $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $pgBin 'initdb.exe'))) {
+              choco install postgresql17 --params '/Password:ci-only-throwaway' --no-progress -y | Out-Host
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $pgBin 'pg_ctl.exe'))) { throw "PostgreSQL 17 not found at $pgBin" }
+
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path -LiteralPath $sevenZip)) {
+              choco install 7zip --no-progress -y | Out-Host
+          }
+          if (-not (Test-Path -LiteralPath $sevenZip)) { throw "7-Zip not found at $sevenZip" }
+
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "OECI_PGBIN=$pgBin"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "OECI_7Z=$sevenZip"
+          Write-Host "PostgreSQL bin: $pgBin"
+          Write-Host "7-Zip: $sevenZip"
+
+      - name: Show the tool versions the drill will use
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path $env:OECI_PGBIN 'pg_ctl.exe') --version
+          & (Join-Path $env:OECI_PGBIN 'pg_dump.exe') --version
+          & $env:OECI_7Z i | Select-Object -First 4
+
+      - name: Run the drill as an operator runs it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $dest = Join-Path $env:RUNNER_TEMP 'backups'
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-drill-win'
+          $drillLog = Join-Path $env:RUNNER_TEMP 'drill-win.log'
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+
+          Write-Host 'Starting: powershell.exe -File scripts\backup-production.ps1 -Drill'
+          # The same shape as the owner's command: a child Windows PowerShell process.
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\backup-production.ps1 -Drill `
+              -PgBin $env:OECI_PGBIN -SevenZip $env:OECI_7Z -Destination $dest -WorkRoot $work -RestorePort 55440 2>&1 |
+              Tee-Object -FilePath $drillLog
+          $code = $LASTEXITCODE
+          Write-Host "drill exit code: $code"
+
+          if ($code -ne 0) {
+              # Annotations are readable through the API even when the job log is not.
+              $tail = (@(Get-Content -LiteralPath $drillLog -Tail 80 -ErrorAction SilentlyContinue) -join ' || ')
+              if ($tail.Length -gt 3800) { $tail = $tail.Substring($tail.Length - 3800) }
+              Write-Host ('::error title=drill::exit ' + $code + ' :: ' + $tail)
+              foreach ($log in @(Get-ChildItem -LiteralPath $work -Recurse -Filter '*.log' -ErrorAction SilentlyContinue)) {
+                  $lines = (@(Get-Content -LiteralPath $log.FullName -Tail 15 -ErrorAction SilentlyContinue) -join ' || ')
+                  if ($lines.Length -gt 3000) { $lines = $lines.Substring($lines.Length - 3000) }
+                  Write-Host ('::error title=' + $log.Name + '::' + $lines)
+              }
+              throw "The backup drill failed with exit $code"
+          }
+
+      - name: Assert the report
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'backups'
+          $reports = @(Get-ChildItem -LiteralPath $dest -Filter 'backup-report-*.json' -ErrorAction SilentlyContinue)
+          if ($reports.Count -ne 1) { throw "Expected one JSON report, found $($reports.Count)" }
+          $report = Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json
+
+          if (-not $report.ok) { throw 'The report does not say ok' }
+          if (-not $report.comparison.rowCountsMatch) { throw 'Row counts did not match' }
+          if (-not $report.comparison.digestsMatch) { throw 'Row digests did not match' }
+          if (-not $report.cleanup.ok) { throw 'Cleanup did not complete' }
+          if ([string]::IsNullOrWhiteSpace([string]$report.tools.sevenZip) -or ([string]$report.tools.sevenZip) -notmatch '7-Zip') {
+              throw ('7-Zip version was not reported: "' + [string]$report.tools.sevenZip + '"')
+          }
+          $leftover = @(Get-Process -Name postgres -ErrorAction SilentlyContinue)
+          if ($leftover.Count -gt 0) { throw "postgres processes are still running after the drill: $($leftover.Count)" }
+          Write-Host ('7-Zip reported as: ' + $report.tools.sevenZip)
+          Write-Host 'Windows PowerShell 5.1 drill passed, and no postgres process was left behind.'
+
+      - name: Show the report and the server logs
+        if: always()
+        shell: powershell
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'backups'
+          Get-ChildItem -LiteralPath $dest -Filter '*.md' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content -LiteralPath $_.FullName }
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-drill-win'
+          Get-ChildItem -LiteralPath $work -Recurse -Filter 'postgres.log' -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host ('--- ' + $_.FullName)
+              Get-Content -LiteralPath $_.FullName -Tail 40
+          }
+
+      - name: Attach the drill evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-drill-windows-evidence
+          path: |
+            ${{ runner.temp }}/backups/*.md
+            ${{ runner.temp }}/backups/*.json
+          if-no-files-found: warn
+
+  # Stage 0 is the rehearsal the owner runs by hand on Windows 11, and until now no CI job
+  # covered it. That is how a .NET stdin pipe into pg_restore survived there: the pattern
+  # Windows PowerShell 5.1 rejects, and the one the production drill had already replaced
+  # with a dump file. This job runs the real script, on the real interpreter, with the real
+  # pg_restore.exe - and then proves that the decrypted dump and both clusters are gone.
+  #
+  # Synthetic data only. The source cluster is built from
+  # scripts/sql/backup-rehearsal-fixture.sql; no Supabase, no credential, no CA certificate.
+  stage0-windows-51:
+    name: Stage 0 rehearsal on Windows PowerShell 5.1 (real PostgreSQL 17 and 7-Zip)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate PostgreSQL 17 and 7-Zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'This job must run Windows PowerShell 5.1.' }
+
+          $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $pgBin 'initdb.exe'))) {
+              choco install postgresql17 --params '/Password:ci-only-throwaway' --no-progress -y | Out-Host
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $pgBin 'pg_restore.exe'))) { throw "PostgreSQL 17 not found at $pgBin" }
+
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path -LiteralPath $sevenZip)) {
+              choco install 7zip --no-progress -y | Out-Host
+          }
+          if (-not (Test-Path -LiteralPath $sevenZip)) { throw "7-Zip not found at $sevenZip" }
+
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "OECI_PGBIN=$pgBin"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "OECI_7Z=$sevenZip"
+
+      - name: Run the rehearsal as the owner runs it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-stage0'
+          $stage0Log = Join-Path $env:RUNNER_TEMP 'stage0.log'
+
+          # The same shape as the owner's command: a child Windows PowerShell process,
+          # so nothing about the job's own host can stand in for 5.1.
+          Write-Host "Starting: powershell.exe -File scripts\backup-stage0-rehearsal.ps1 -WorkRoot $work"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\backup-stage0-rehearsal.ps1 `
+              -PgBin $env:OECI_PGBIN -SevenZip $env:OECI_7Z -WorkRoot $work 2>&1 |
+              Tee-Object -FilePath $stage0Log
+          $code = $LASTEXITCODE
+          Write-Host "Stage 0 exit code: $code"
+
+          if ($code -ne 0) {
+              $tail = (@(Get-Content -LiteralPath $stage0Log -Tail 80 -ErrorAction SilentlyContinue) -join ' || ')
+              if ($tail.Length -gt 3800) { $tail = $tail.Substring($tail.Length - 3800) }
+              Write-Host ('::error title=stage0::exit ' + $code + ' :: ' + $tail)
+              throw "The Stage 0 rehearsal failed with exit $code"
+          }
+
+      - name: Assert the rehearsal proved the chain and left nothing behind
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-stage0'
+          $stage0Log = Join-Path $env:RUNNER_TEMP 'stage0.log'
+          $transcript = @(Get-Content -LiteralPath $stage0Log -ErrorAction SilentlyContinue) -join "`n"
+
+          if ($transcript -notmatch 'STAGE 0 PASSED') { throw 'The transcript does not record a passed rehearsal.' }
+          if ($transcript -match 'STAGE 0 FAILED') { throw 'The transcript records a failure.' }
+
+          # The restore step writes a decrypted dump. A passing run deletes it, and the
+          # assertion below is what stops a silent regression from being accepted.
+          $dumps = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Recurse -Filter 'restore-dump.custom' -ErrorAction SilentlyContinue)
+          if ($dumps.Count -gt 0) { throw ('A decrypted dump survived the rehearsal: ' + (($dumps | ForEach-Object { $_.FullName }) -join ', ')) }
+          if (Test-Path -LiteralPath (Join-Path $work 'restore-dump.custom')) { throw 'The decrypted dump is still in the work folder.' }
+
+          # Both throwaway clusters must be gone, and the ports they used free.
+          $listening = @(Get-NetTCPConnection -LocalPort 55432,55433 -State Listen -ErrorAction SilentlyContinue)
+          if ($listening.Count -gt 0) { throw 'A rehearsal cluster is still listening after the run.' }
+          if (Test-Path -LiteralPath $work) {
+              $left = @(Get-ChildItem -LiteralPath $work -Force -ErrorAction SilentlyContinue)
+              if ($left.Count -gt 0) { throw ('The work folder was not cleaned: ' + (($left | ForEach-Object { $_.Name }) -join ', ')) }
+          }
+          Write-Host 'Stage 0 passed on Windows PowerShell 5.1: archive restored from a file, compared, and no plaintext left behind.'
+
+      - name: Show the server logs
+        if: always()
+        shell: powershell
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'oeci-stage0'
+          Get-ChildItem -LiteralPath $work -Recurse -Filter 'postgres.log' -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host ('--- ' + $_.FullName)
+              Get-Content -LiteralPath $_.FullName -Tail 30
+          }
+
+      - name: Attach the Stage 0 transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage0-windows-evidence
+          path: ${{ runner.temp }}/stage0.log
+          if-no-files-found: warn

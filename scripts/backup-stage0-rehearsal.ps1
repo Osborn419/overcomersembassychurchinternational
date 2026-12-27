@@ -60,6 +60,7 @@ $PgRestore = Join-Path $PgBin 'pg_restore.exe'
 
 $SourceData  = Join-Path $WorkRoot 'source'
 $RestoreData = Join-Path $WorkRoot 'restore'
+$LogDir      = Join-Path $WorkRoot 'tool-logs'
 $Archive     = Join-Path $WorkRoot 'stage0-rehearsal.7z'
 $Fixture     = Join-Path $PSScriptRoot 'sql\backup-rehearsal-fixture.sql'
 
@@ -82,6 +83,10 @@ $restoreCluster = [pscustomobject]@{
 $clusters       = @($sourceCluster, $restoreCluster)
 $passed         = $false
 $failureMessage = $null
+# The decrypted dump the restore step creates. Declared here, before anything is
+# written, so the finally block can always hand the cleanup library a path to
+# remove, whether the run succeeded, failed or was interrupted.
+$plainDump      = ''
 # Replaced by the real result in the finally block; pessimistic until then, so a
 # crash before cleanup can never be reported as success.
 $cleanup        = [pscustomobject]@{ Ok = $false; Preserved = @() }
@@ -172,6 +177,18 @@ try {
         if ($leftover) { throw "$WorkRoot already contains files. Move them aside or pass a different -WorkRoot." }
     }
 
+    # The restore step writes a decrypted dump under WorkRoot, so WorkRoot must not be
+    # inside a source tree or a synced folder. Same guard the production backup applies.
+    $walk = $WorkRoot
+    while (-not [string]::IsNullOrEmpty($walk)) {
+        if (Test-Path -LiteralPath (Join-Path $walk '.git')) {
+            throw ("BACKUP REFUSED: the work folder $WorkRoot is inside a git repository (found .git at $walk). The restore step writes a decrypted dump there. Choose a -WorkRoot outside any repository.")
+        }
+        $parent = Split-Path -Parent $walk
+        if ($parent -eq $walk) { break }
+        $walk = $parent
+    }
+
     $archivePass = New-RehearsalPassphrase
     $null = New-Item -ItemType Directory -Force -Path $WorkRoot
 
@@ -205,48 +222,56 @@ DROP SCHEMA public CASCADE;
         '-Fc', '-Z0', '--no-owner', '--schema=public',
         '-h', $Loopback, '-p', $SourcePort, '-U', 'postgres', '-d', 'rehearsal'
     )
+    $dumpQuoted = @($dumpArgs | ForEach-Object { ConvertTo-ToolArgument -Value ([string]$_) })
 
-    $pDump = New-Object System.Diagnostics.Process
-    $pDump.StartInfo.FileName               = $PgDump
-    $pDump.StartInfo.Arguments              = ($dumpArgs -join ' ')
-    $pDump.StartInfo.UseShellExecute        = $false
-    $pDump.StartInfo.RedirectStandardOutput = $true
-    $pDump.StartInfo.CreateNoWindow         = $true
+    # The shell, not .NET, joins pg_dump to 7-Zip. On Windows PowerShell 5.1 a pipe
+    # created by .NET put three bytes in front of the PGDMP signature, so the archive
+    # it produced could never be restored; the shell pipeline is the form that has been
+    # verified. pg_dump's exit code cannot be read from a pipeline, so a failure writes a
+    # flag file: 7-Zip reports success even on truncated input, and that must not pass.
+    if (-not (Test-Path -LiteralPath $LogDir)) { $null = New-Item -ItemType Directory -Force -Path $LogDir }
+    $dumpFlag = Join-Path $LogDir 'dump-failed.flag'
+    $dumpLog  = Join-Path $LogDir 'dump-pg_dump.log'
+    $zipLog   = Join-Path $LogDir 'dump-7zip.log'
+    if (Test-Path -LiteralPath $dumpFlag) { Remove-Item -LiteralPath $dumpFlag -Force }
 
-    $pZip = New-Object System.Diagnostics.Process
-    $pZip.StartInfo.FileName              = $SevenZip
-    $pZip.StartInfo.Arguments             = 'a -t7z -mhe=on -mx=9 -bd -y -p"' + $archivePass + '" -si"oeci.dump" "' + $Archive + '"'
-    $pZip.StartInfo.UseShellExecute       = $false
-    $pZip.StartInfo.RedirectStandardInput = $true
-    $pZip.StartInfo.CreateNoWindow        = $true
+    $dumpLine = '(' + (ConvertTo-ToolArgument -Value $PgDump) + ' ' + ($dumpQuoted -join ' ') +
+        ' 2>' + (ConvertTo-ToolArgument -Value $dumpLog) +
+        ' || echo failed>' + (ConvertTo-ToolArgument -Value $dumpFlag) + ') | ' +
+        (ConvertTo-ToolArgument -Value $SevenZip) + ' a -t7z -mhe=on -mx=9 -bd -y ' +
+        (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') +
+        ' -sioeci.dump ' + (ConvertTo-ToolArgument -Value $Archive) +
+        ' 2>' + (ConvertTo-ToolArgument -Value $zipLog)
 
-    $streamOk = $false
-    try {
-        $null = $pDump.Start()
-        $null = $pZip.Start()
-        $pDump.StandardOutput.BaseStream.CopyTo($pZip.StandardInput.BaseStream, 81920)
-        $streamOk = $true
+    $dumpEnv = @{
+        OECI_ARC_PASS     = $archivePass
+        PGCONNECT_TIMEOUT = '20'
+        PGOPTIONS         = ''
+        PGSERVICEFILE     = ''
     }
-    finally {
-        if ($pZip -and $pZip.StartInfo.RedirectStandardInput) {
-            try { $pZip.StandardInput.BaseStream.Close() } catch { }
+    $dumpRun = Invoke-ShellLineToLog -CommandLine $dumpLine -Environment $dumpEnv -LogFile $zipLog -TimeoutSeconds 1800
+
+    $zipExit    = $dumpRun.ExitCode
+    $dumpFailed = Test-Path -LiteralPath $dumpFlag
+    $dumpExit   = 0
+    if ($dumpFailed) { $dumpExit = 1 }
+
+    if ($dumpRun.TimedOut -or $dumpExit -ne 0 -or $zipExit -ne 0 -or -not (Test-Path -LiteralPath $Archive)) {
+        if (Test-Path -LiteralPath $Archive) {
+            Move-Item -LiteralPath $Archive -Destination ($Archive + '.INCOMPLETE') -Force
+            Write-Host '   Partial archive renamed with the .INCOMPLETE suffix.' -ForegroundColor Yellow
         }
-        foreach ($proc in @($pDump, $pZip)) {
-            if (-not $proc) { continue }
-            try {
-                if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
-                $null = $proc.WaitForExit(10000)
+        $reason = 'the dump did not finish within 30 minutes'
+        if (-not $dumpRun.TimedOut) { $reason = 'pg_dump exit ' + $dumpExit + ', 7-Zip exit ' + $zipExit }
+        $tails = ''
+        foreach ($logFile in @($dumpLog, $zipLog)) {
+            if (Test-Path -LiteralPath $logFile) {
+                $lines = @(Get-Content -LiteralPath $logFile -Tail 4 -ErrorAction SilentlyContinue) -join ' | '
+                if ($lines) { $tails += ' [' + [System.IO.Path]::GetFileName($logFile) + ': ' + $lines + ']' }
             }
-            catch { }
         }
+        throw ('The dump or the encryption failed (' + $reason + ').' + $tails + ' No valid archive exists for this run.')
     }
-
-    $dumpExit = if ($pDump -and $pDump.HasExited) { $pDump.ExitCode } else { -1 }
-    $zipExit  = if ($pZip  -and $pZip.HasExited)  { $pZip.ExitCode }  else { -1 }
-    if (-not $streamOk -or $dumpExit -ne 0 -or $zipExit -ne 0) {
-        throw "The dump or the encryption failed (pg_dump $dumpExit, 7-Zip $zipExit). Incomplete output: $Archive"
-    }
-    if (-not (Test-Path -LiteralPath $Archive)) { throw "No archive was produced at $Archive." }
 
     # ---------------------------------------------------- 4. verify the archive
     Write-Host '4. Verifying the encrypted archive...'
@@ -275,49 +300,80 @@ DROP SCHEMA public CASCADE;
 
     # ------------------------------------------------------- 5. restore, isolated
     Write-Host '5. Restoring into the isolated cluster...'
-    # Decryption and restore are also two native processes joined by .NET
-    # streams, not by a shell pipeline: binary-safe, and both exit codes are
-    # readable on their own.
-    $pUnzip = New-Object System.Diagnostics.Process
-    $pUnzip.StartInfo.FileName               = $SevenZip
-    $pUnzip.StartInfo.Arguments              = 'x -so -y -bd -p"' + $archivePass + '" "' + $Archive + '"'
-    $pUnzip.StartInfo.UseShellExecute        = $false
-    $pUnzip.StartInfo.RedirectStandardOutput = $true
-    $pUnzip.StartInfo.CreateNoWindow         = $true
-
-    $pRestore = New-Object System.Diagnostics.Process
-    $pRestore.StartInfo.FileName              = $PgRestore
-    $pRestore.StartInfo.Arguments             = '-h ' + $Loopback + ' -p ' + $RestorePort + ' -U postgres -d drill --no-owner --exit-on-error'
-    $pRestore.StartInfo.UseShellExecute       = $false
-    $pRestore.StartInfo.RedirectStandardInput = $true
-    $pRestore.StartInfo.CreateNoWindow        = $true
-
-    $restoreStreamOk = $false
-    try {
-        $null = $pUnzip.Start()
-        $null = $pRestore.Start()
-        $pUnzip.StandardOutput.BaseStream.CopyTo($pRestore.StandardInput.BaseStream, 81920)
-        $restoreStreamOk = $true
+    # The archive is decrypted to a file in this run's work folder, checked for the
+    # PostgreSQL custom-format signature, and restored from that file. Every stdin pipe
+    # tried on Windows PowerShell 5.1 was rejected by pg_restore, while a file argument
+    # restored correctly, so this is the pattern the owner's Stage 0 run must use. The
+    # plaintext dump is created owner-only, is synthetic data only, and is deleted on
+    # every path below - including the interrupted paths.
+    if ($archivePass -notmatch '^[0-9A-F]{32}$') {
+        throw 'The rehearsal passphrase is not the hex form the restore step expects.'
     }
-    finally {
-        if ($pRestore -and $pRestore.StartInfo.RedirectStandardInput) {
-            try { $pRestore.StandardInput.BaseStream.Close() } catch { }
-        }
-        foreach ($proc in @($pUnzip, $pRestore)) {
-            if (-not $proc) { continue }
-            try {
-                if (-not $proc.HasExited -and -not $proc.WaitForExit(60000)) { $proc.Kill() }
-                $null = $proc.WaitForExit(10000)
+    if (-not (Test-Path -LiteralPath $LogDir)) { $null = New-Item -ItemType Directory -Force -Path $LogDir }
+    $sevenZipLog  = Join-Path $LogDir 'restore-7zip.log'
+    $pgRestoreLog = Join-Path $LogDir 'restore-pg_restore.log'
+    $plainDump    = Join-Path $WorkRoot 'restore-dump.custom'
+    if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force }
+    Set-OwnerOnlyFile -Path $plainDump
+
+    Write-Host '   decrypting: 7-Zip writes the dump into this run''s work folder (deleted after the restore)'
+    $decryptLine = (ConvertTo-ToolArgument -Value $SevenZip) + ' x -so -y -bd -bso0 ' +
+        (Format-ShellEnvArgument -Prefix '-p' -Name 'OECI_ARC_PASS') + ' ' +
+        (ConvertTo-ToolArgument -Value $Archive) + ' ' + (Get-ShellNullInput) +
+        ' >' + (ConvertTo-ToolArgument -Value $plainDump) +
+        ' 2>' + (ConvertTo-ToolArgument -Value $sevenZipLog)
+    $decrypt = Invoke-ShellLineToLog -CommandLine $decryptLine -Environment @{ OECI_ARC_PASS = $archivePass } -LogFile $sevenZipLog -TimeoutSeconds 1800
+    $unzipExit = $decrypt.ExitCode
+
+    $headerOk   = $false
+    $headerText = ''
+    $headerHex  = ''
+    if ($decrypt.ExitCode -eq 0 -and -not $decrypt.TimedOut -and (Test-Path -LiteralPath $plainDump)) {
+        $fs = [System.IO.File]::OpenRead($plainDump)
+        try {
+            $head = New-Object byte[] 5
+            $got = 0
+            while ($got -lt 5) {
+                $n = $fs.Read($head, $got, 5 - $got)
+                if ($n -le 0) { break }
+                $got += $n
             }
-            catch { }
+            $headerText = [System.Text.Encoding]::ASCII.GetString($head, 0, $got)
+            $headerHex = (($head[0..([Math]::Max($got, 1) - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ')
+            $headerOk = ($got -eq 5 -and $headerText -eq 'PGDMP')
         }
+        finally { $fs.Close() }
+    }
+    if (-not $headerOk) {
+        if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force -ErrorAction SilentlyContinue }
+        $seen = 'no bytes'
+        if ($headerText) { $seen = '"' + $headerText + '" (hex ' + $headerHex + ')' }
+        throw ('The decrypted data is not a PostgreSQL custom-format dump (7-Zip exit ' + $decrypt.ExitCode +
+            ', first bytes ' + $seen + '). Log: ' + $sevenZipLog + '. The archive is not restorable.')
     }
 
-    $unzipExit   = if ($pUnzip   -and $pUnzip.HasExited)   { $pUnzip.ExitCode }   else { -1 }
-    $restoreExit = if ($pRestore -and $pRestore.HasExited) { $pRestore.ExitCode } else { -1 }
-    if (-not $restoreStreamOk -or $unzipExit -ne 0 -or $restoreExit -ne 0) {
-        throw "The restore failed (7-Zip $unzipExit, pg_restore $restoreExit). The archive is not restorable."
+    Write-Host ('   restoring: pg_restore reads the dump file into ' + $Loopback + ':' + $RestorePort)
+    $restoreLine = (ConvertTo-ToolArgument -Value $PgRestore) + ' -h ' + $Loopback + ' -p ' + [string]$RestorePort +
+        ' -U postgres -d drill --no-owner --exit-on-error ' + (ConvertTo-ToolArgument -Value $plainDump) +
+        ' >' + (ConvertTo-ToolArgument -Value $pgRestoreLog) + ' 2>&1'
+    $pipe = Invoke-ShellLineToLog -CommandLine $restoreLine -Environment @{} -LogFile $pgRestoreLog -TimeoutSeconds 1800
+    $restoreExit = $pipe.ExitCode
+
+    # Removed as soon as the restore has been attempted, whatever its outcome. The
+    # cleanup library removes it again on the paths that never reach this line.
+    if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force -ErrorAction SilentlyContinue }
+
+    if ($pipe.TimedOut -or $restoreExit -ne 0) {
+        $reason = 'pg_restore exit ' + $restoreExit
+        if ($pipe.TimedOut) { $reason = 'the restore did not finish within 30 minutes' }
+        $restoreTail = ''
+        if (Test-Path -LiteralPath $pgRestoreLog) {
+            $lines = @(Get-Content -LiteralPath $pgRestoreLog -Tail 8 -ErrorAction SilentlyContinue) -join ' | '
+            if ($lines) { $restoreTail = ' [' + $lines + ']' }
+        }
+        throw ('The restore failed (' + $reason + ').' + $restoreTail + ' Log: ' + $pgRestoreLog + '. The archive is not restorable.')
     }
+    if ($pipe.Output.Length -gt 0) { Write-Host ('   pg_restore said: ' + $pipe.Output) }
 
     # ------------------------------------------------- 6. compare the two locals
     Write-Host '6. Comparing the source and the restored database...'
@@ -386,8 +442,13 @@ finally {
     Write-Host ''
     Write-Host 'Cleaning up the two throwaway clusters (each is stopped and verified before deletion)...'
 
+    # Tool logs are evidence whenever the run did not pass, so a failed or interrupted
+    # Stage 0 keeps them and a clean run removes them with the work root. The decrypted
+    # dump is the opposite case: it is removed on every path, including a run that failed
+    # before the restore reached its own delete.
+    $keepLogs = -not $passed
     try {
-        $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -Archive $Archive -KeepArchive:$KeepArchive -KeepWork:$KeepWork
+        $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -Archive $Archive -ToolLogDir $LogDir -PlaintextDump $plainDump -KeepArchive:$KeepArchive -KeepWork:$KeepWork -KeepToolLogs:$keepLogs
     }
     catch {
         Write-Warning ('Cleanup itself failed: ' + $_.Exception.Message)
