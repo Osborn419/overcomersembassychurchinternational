@@ -90,7 +90,7 @@ jobs:
           if ($code -ne 0) {
               # Annotations are readable through the API even when the job log is not.
               $tail = (@(Get-Content -LiteralPath $drillLog -Tail 80 -ErrorAction SilentlyContinue) -join ' || ')
-              if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+              if ($tail.Length -gt 3800) { $tail = $tail.Substring($tail.Length - 3800) }
               Write-Host ('::error title=drill::exit ' + $code + ' :: ' + $tail)
               foreach ($log in @(Get-ChildItem -LiteralPath $work -Recurse -Filter '*.log' -ErrorAction SilentlyContinue)) {
                   $lines = (@(Get-Content -LiteralPath $log.FullName -Tail 15 -ErrorAction SilentlyContinue) -join ' || ')

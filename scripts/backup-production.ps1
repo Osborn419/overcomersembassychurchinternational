@@ -1234,9 +1234,8 @@ finally {
     else {
         try {
             # The tool logs are evidence of a failed run, so they are kept unless the run succeeded.
-            $keepLogs = ''
-            if ($null -eq $failureMessage) { $keepLogs = $ToolLogDir }
-            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $keepLogs -KeepWork:$KeepRestoreCluster.IsPresent
+            $keepLogs = ($null -ne $failureMessage) -or (@($result.checks | Where-Object { -not $_.ok }).Count -gt 0)
+            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $ToolLogDir -KeepWork:$KeepRestoreCluster.IsPresent -KeepToolLogs:$keepLogs
         }
         catch {
             Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)
@@ -1396,7 +1395,7 @@ else {
     Write-Host 'BACKUP FAILED: one or more checks did not pass. Read the table above.' -ForegroundColor Red
 }
 if ($null -ne $result.cleanup -and -not $result.cleanup.ok) {
-    Write-Host 'A temporary cluster was kept. It is named above; stop and delete it by hand.' -ForegroundColor Red
+    Write-Host ('Cleanup did not finish. Kept: ' + (@($result.cleanup.preserved) -join ', ') + '. Read the cleanup warnings above; any kept cluster must be stopped and deleted by hand.') -ForegroundColor Red
     exit 6
 }
 if ($reportFailures.Count -gt 0) { exit 7 }

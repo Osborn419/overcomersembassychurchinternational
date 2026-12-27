@@ -182,7 +182,10 @@ function Invoke-ClusterCleanup {
         [string]$Archive = '',
         [string]$ToolLogDir = '',
         [switch]$KeepArchive,
-        [switch]$KeepWork
+        [switch]$KeepWork,
+        # Set after a failed run: the tool logs stay in the work root, which is then kept
+        # on purpose. That is evidence, not a cleanup failure.
+        [switch]$KeepToolLogs
     )
 
     $ok = $true
@@ -218,7 +221,10 @@ function Invoke-ClusterCleanup {
 
     # The per-run tool logs are removed only when every cluster was proven stopped and
     # removed. A failed run keeps them, because they are the evidence of what happened.
-    if ($ToolLogDir -ne '' -and $ok -and (Test-Path -LiteralPath $ToolLogDir)) {
+    if ($KeepToolLogs -and $ToolLogDir -ne '' -and -not $preserved.Contains($ToolLogDir)) {
+        [void]$preserved.Add($ToolLogDir)
+    }
+    if ($ToolLogDir -ne '' -and -not $KeepToolLogs -and $ok -and (Test-Path -LiteralPath $ToolLogDir)) {
         try {
             Remove-Item -LiteralPath $ToolLogDir -Recurse -Force -ErrorAction Stop
         }
@@ -228,10 +234,11 @@ function Invoke-ClusterCleanup {
         }
     }
 
-    if ($KeepWork -or $KeepArchive) {
+    if ($KeepWork -or $KeepArchive -or $KeepToolLogs) {
         # Kept deliberately, so it is not a cleanup failure: the work root can
-        # never be empty here, and trying would warn about the kept archive.
-        Write-Host ('Work directory kept: ' + $WorkRoot + ' (-KeepWork / -KeepArchive)')
+        # never be empty here, and trying would warn about the kept files.
+        if (-not $preserved.Contains($WorkRoot)) { [void]$preserved.Add($WorkRoot) }
+        Write-Host ('Work directory kept: ' + $WorkRoot + ' (-KeepWork / -KeepArchive / -KeepToolLogs)')
     }
     else {
         if (-not (Remove-EmptyWorkRoot -WorkRoot $WorkRoot)) {
