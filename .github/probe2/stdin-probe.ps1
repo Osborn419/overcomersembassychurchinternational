@@ -7,7 +7,8 @@ $logs = Join-Path $Root 'logs'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
 $psql = Join-Path $PgBin 'psql.exe'; $pgctl = Join-Path $PgBin 'pg_ctl.exe'; $initdb = Join-Path $PgBin 'initdb.exe'
 $createdb = Join-Path $PgBin 'createdb.exe'; $pgdump = Join-Path $PgBin 'pg_dump.exe'; $pgrestore = Join-Path $PgBin 'pg_restore.exe'
-function Say([string]$m) { Write-Output ('::notice title=stdin-probe::' + $m) }
+$script:all = New-Object System.Collections.ArrayList
+function Say([string]$m) { [void]$script:all.Add($m) }
 
 $r = Invoke-ToolToLog -FilePath $initdb -LogFile (Join-Path $logs 'initdb.log') -TimeoutSeconds 180 -Arguments @('-D', $data, '-A', 'trust', '-U', 'postgres', '--encoding=UTF8', '--locale=C')
 Say ('initdb exit ' + $r.ExitCode)
@@ -62,3 +63,6 @@ Say ('C cmd-redirect: exit ' + $r.ExitCode + ' ' + $r.Output)
 
 $r = Invoke-ToolToLog -FilePath $pgctl -LogFile (Join-Path $logs 'stop.log') -TimeoutSeconds 120 -Arguments @('-D', $data, '-m', 'fast', '-w', 'stop')
 Say ('stop exit ' + $r.ExitCode)
+$joined = ($script:all -join ' || ')
+if ($joined.Length -gt 4000) { $joined = $joined.Substring(0, 4000) }
+Write-Output ('::notice title=stdin-probe-all::' + $joined)
