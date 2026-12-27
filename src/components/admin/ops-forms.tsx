@@ -16,6 +16,10 @@ import {
   createAttendanceSession,
   recordGiving,
   recordVisitor,
+  recordVisitorFollowUpOutcome,
+  recordVisitorVisit,
+  scheduleVisitorFollowUp,
+  assignVisitorFollowUp,
   removeAttendanceRecord,
   reviewTestimony,
   saveFaq,
@@ -30,7 +34,15 @@ import { ATTENDANCE_KINDS, ATTENDANCE_STATUSES } from "@/lib/ops/catalogue";
 import { FAQ_CATEGORIES } from "@/lib/ops/catalogue";
 import { GIVING_CATEGORIES, PAYMENT_METHODS } from "@/lib/ops/catalogue";
 import { FOLLOW_UP_STATUSES } from "@/lib/ops/catalogue";
-import type { Visitor } from "@/lib/ops/visitors";
+import {
+  CONTACT_PREFERENCES,
+  FOLLOW_UP_CHANNELS,
+  FOLLOW_UP_TASK_STATUSES,
+  followUpState,
+  type FollowUpOwner,
+  type Visitor,
+  type VisitorFollowUp,
+} from "@/lib/ops/visitors-shared";
 import { LIVE_STATES } from "@/lib/ops/catalogue";
 import type { Stream } from "@/lib/ops/live";
 
@@ -160,14 +172,38 @@ export function VisitorForm({ today }: { today: string }) {
             <Field label="Email" name="email" type="email" error={state.fieldErrors?.email} />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="First visit" name="firstVisitOn" type="date" required defaultValue={today} error={state.fieldErrors?.firstVisitOn} />
+            <Field
+              label="First visit"
+              name="firstVisitOn"
+              type="date"
+              required
+              defaultValue={today}
+              error={state.fieldErrors?.firstVisitOn}
+            />
             <Field label="Gathering attended" name="gathering" placeholder="Sunday Morning Service" />
           </div>
-          <Field label="Invited by" name="invitedBy" placeholder="Member's name, if known" />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Invited by" name="invitedBy" placeholder="Member's name, if known" error={state.fieldErrors?.invitedBy} />
+            <Field
+              label="How did they hear about us?"
+              name="heardAbout"
+              placeholder="Friend, radio, Facebook…"
+              error={state.fieldErrors?.heardAbout}
+            />
+          </div>
+          <Field
+            label="Preferred contact method"
+            name="contactPreference"
+            type="select"
+            options={CONTACT_PREFERENCES}
+            defaultValue="either"
+            hint="What they asked for. Honoured when someone follows up."
+            error={state.fieldErrors?.contactPreference}
+          />
           <Check
             name="consentFollowUp"
             label="The visitor agreed to be contacted about their visit."
-            hint="Leave unticked if they did not. The register will not offer follow-up for an unticked visitor."
+            hint="Leave unticked if they did not. A guest without consent keeps a record but is never scheduled for follow-up."
             error={state.fieldErrors?.consentFollowUp}
           />
         </>
@@ -176,6 +212,188 @@ export function VisitorForm({ today }: { today: string }) {
   );
 }
 
+/** Log a return visit. The date cannot precede the first visit — the server checks too. */
+export function VisitForm({ visitor, today }: { visitor: Visitor; today: string }) {
+  return (
+    <FormShell action={recordVisitorVisit} submitLabel="Log visit" pendingLabel="Saving…" resetOnSuccess>
+      {(state) => (
+        <>
+          <input type="hidden" name="visitorId" value={visitor.id} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="Visited on"
+              name="visitedOn"
+              type="date"
+              required
+              defaultValue={today}
+              error={state.fieldErrors?.visitedOn}
+            />
+            <Field
+              label="Gathering"
+              name="gathering"
+              defaultValue={visitor.gathering ?? ""}
+              placeholder="Sunday Morning Service"
+              error={state.fieldErrors?.gathering}
+            />
+          </div>
+          <Field label="Note (optional)" name="note" type="textarea" rows={2} hint="Anything worth remembering about the visit." error={state.fieldErrors?.note} />
+        </>
+      )}
+    </FormShell>
+  );
+}
+
+/**
+ * Schedule a follow-up. Not offered at all when the visitor did not consent —
+ * the register may record the visit, but it is not a contact list.
+ */
+export function FollowUpScheduleForm({
+  visitor,
+  owners,
+  today,
+}: {
+  visitor: Visitor;
+  owners: FollowUpOwner[];
+  today: string;
+}) {
+  if (!visitor.consentFollowUp) {
+    return (
+      <Notice tone="warning">
+        No consent to follow-up is on record. Nothing can be scheduled until the visitor agrees — record
+        that on their card first.
+      </Notice>
+    );
+  }
+
+  const defaultDue = new Date(`${today}T00:00:00Z`);
+  defaultDue.setUTCDate(defaultDue.getUTCDate() + 3);
+
+  return (
+    <FormShell action={scheduleVisitorFollowUp} submitLabel="Schedule follow-up" pendingLabel="Saving…" resetOnSuccess>
+      {(state) => (
+        <>
+          <input type="hidden" name="visitorId" value={visitor.id} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="How"
+              name="channel"
+              type="select"
+              options={FOLLOW_UP_CHANNELS}
+              defaultValue={visitor.contactPreference === "whatsapp" ? "whatsapp" : visitor.contactPreference === "email" ? "email" : "call"}
+              error={state.fieldErrors?.channel}
+            />
+            <Field
+              label="Due by"
+              name="dueOn"
+              type="date"
+              defaultValue={defaultDue.toISOString().slice(0, 10)}
+              hint="Overdue is worked out from this date."
+              error={state.fieldErrors?.dueOn}
+            />
+          </div>
+          <Field
+            label="Responsible person"
+            name="ownerId"
+            type="select"
+            options={[{ value: "", label: "Unassigned" }, ...owners.map((owner) => ({ value: owner.id, label: owner.name }))]}
+            error={state.fieldErrors?.ownerId}
+          />
+          <Field
+            label="Private note (optional)"
+            name="note"
+            type="textarea"
+            rows={2}
+            hint="Seen only by staff with the visitor permission. The visitor never sees this."
+            error={state.fieldErrors?.note}
+          />
+        </>
+      )}
+    </FormShell>
+  );
+}
+
+const FOLLOW_UP_TONE: Record<string, string> = {
+  overdue: "text-danger",
+  "due-today": "text-gold-deep",
+  upcoming: "text-muted",
+  undated: "text-muted",
+  done: "text-success",
+};
+
+export function FollowUpStateLabel({ followUp, today }: { followUp: VisitorFollowUp; today: string }) {
+  const state = followUpState(followUp, today);
+  const label =
+    state === "overdue"
+      ? `Overdue — was due ${followUp.dueOn}`
+      : state === "due-today"
+        ? "Due today"
+        : state === "upcoming"
+          ? `Due ${followUp.dueOn}`
+          : state === "done"
+            ? "Completed"
+            : "No date set";
+  return <span className={`text-[11.5px] font-medium ${FOLLOW_UP_TONE[state]}`}>{label}</span>;
+}
+
+/** Record what happened on a scheduled follow-up. */
+export function FollowUpOutcomeForm({ followUp }: { followUp: VisitorFollowUp }) {
+  return (
+    <FormShell action={recordVisitorFollowUpOutcome} submitLabel="Save outcome" pendingLabel="Saving…">
+      {(state) => (
+        <>
+          <input type="hidden" name="followUpId" value={followUp.id} />
+          <Field
+            label="Status"
+            name="status"
+            type="select"
+            options={FOLLOW_UP_TASK_STATUSES}
+            defaultValue={followUp.status}
+            error={state.fieldErrors?.status}
+          />
+          <Field
+            label="What happened"
+            name="outcome"
+            type="textarea"
+            rows={2}
+            defaultValue={followUp.outcome ?? ""}
+            hint="Required to mark it complete. Private to staff."
+            error={state.fieldErrors?.outcome}
+          />
+        </>
+      )}
+    </FormShell>
+  );
+}
+
+/** Move the follow-up to another worker. */
+export function FollowUpAssignForm({
+  followUp,
+  owners,
+}: {
+  followUp: VisitorFollowUp;
+  owners: FollowUpOwner[];
+}) {
+  return (
+    <FormShell action={assignVisitorFollowUp} submitLabel="Reassign" pendingLabel="Saving…">
+      {(state) => (
+        <>
+          <input type="hidden" name="followUpId" value={followUp.id} />
+          <Field
+            label="Responsible person"
+            name="ownerId"
+            type="select"
+            options={[{ value: "", label: "Unassigned" }, ...owners.map((owner) => ({ value: owner.id, label: owner.name }))]}
+            defaultValue={followUp.ownerId ?? ""}
+            error={state.fieldErrors?.ownerId}
+          />
+          {!state.ok && state.message && <Notice tone="warning">{state.message}</Notice>}
+        </>
+      )}
+    </FormShell>
+  );
+}
+
+/** The overall relationship status and the private register note. */
 export function FollowUpForm({ visitor }: { visitor: Visitor }) {
   return (
     <FormShell action={updateVisitorFollowUp} submitLabel="Save follow-up" pendingLabel="Saving…">

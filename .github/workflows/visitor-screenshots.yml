@@ -1,0 +1,95 @@
+name: Visitor register screenshots
+
+# Real screenshots of /admin/visitors and one visitor's card, with real rows
+# behind them.
+#
+# The church office uses the register on a phone, and "works on a phone" cannot be
+# signed off from a unit test that only reads class names. This job:
+#
+#   • migrates and seeds a throwaway local database, then writes three synthetic
+#     guests (returning with an overdue follow-up, first-time, no consent);
+#   • signs in as a seeded administrator through the real login form;
+#   • screenshots the register and a card at 390 px and on a desktop;
+#   • fails if the fixtures are missing, if the overdue state is not shown, or if
+#     anything scrolls sideways on a phone.
+#
+# No production database, no real visitor, no secret beyond a disposable fixture
+# account created by `npm run db:seed`.
+
+on:
+  pull_request:
+    paths:
+      - "src/app/admin/visitors/**"
+      - "src/components/admin/ops-forms.tsx"
+      - "src/lib/ops/visitors.ts"
+      - "src/lib/actions/ops.ts"
+      - "src/lib/db/schema.ts"
+      - "scripts/seed-visitor-fixtures.ts"
+      - "scripts/capture-visitor-screenshots.mjs"
+      - ".github/workflows/visitor-screenshots.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Visitor register screenshots (390 px and desktop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DEMO_PASSWORD: "LocalFixtureOnly-2026-CI-Visitors"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare a local database with fixture accounts
+        run: npm run db:setup
+
+      - name: Write the synthetic guests
+        run: npm run db:seed-visitors
+
+      - name: Install the browser
+        run: |
+          npm install --no-save puppeteer
+          npx puppeteer browsers install chrome
+
+      - name: Start the site
+        run: |
+          npm run dev > /tmp/dev.log 2>&1 &
+          for attempt in $(seq 1 90); do
+            if curl -sf -o /dev/null http://127.0.0.1:3000/; then
+              echo "server is up after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the dev server did not start"
+          tail -40 /tmp/dev.log
+          exit 1
+
+      - name: Capture the register
+        env:
+          BASE: http://127.0.0.1:3000
+          SHOT_DIR: artifacts/visitors
+          ADMIN_EMAIL: content@overcomersembassy.org
+          ADMIN_PASSWORD: ${{ env.DEMO_PASSWORD }}
+        run: node scripts/capture-visitor-screenshots.mjs
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visitor-screenshots
+          path: artifacts/visitors
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -60 /tmp/dev.log

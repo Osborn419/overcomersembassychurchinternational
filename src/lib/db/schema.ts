@@ -1001,6 +1001,66 @@ CREATE TABLE IF NOT EXISTS visitor_records (
 CREATE INDEX IF NOT EXISTS visitor_records_follow_up_idx
   ON visitor_records (follow_up_status, first_visit_on DESC);
 
+-- How the guest prefers to be contacted, and how they found the church. Both are
+-- optional: the register must be usable with a name and a date alone.
+ALTER TABLE visitor_records ADD COLUMN IF NOT EXISTS contact_preference text NOT NULL DEFAULT 'either';
+ALTER TABLE visitor_records ADD COLUMN IF NOT EXISTS heard_about text;
+-- Constraint added only when absent, so the whole step re-runs cleanly the way
+-- every other statement in this migration does (Postgres has no
+-- "ADD CONSTRAINT IF NOT EXISTS").
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'visitor_records_contact_preference'
+  ) THEN
+    ALTER TABLE visitor_records ADD CONSTRAINT visitor_records_contact_preference
+      CHECK (contact_preference IN ('either', 'call', 'email', 'whatsapp', 'none'));
+  END IF;
+END
+$$;
+
+-- Every attendance after the first. first_visit_on on the register stays the
+-- anchor; this table is what makes "came again" a fact rather than a free-text
+-- status someone remembered to set. One row per visitor per day, so a
+-- double-click cannot count one visit twice.
+CREATE TABLE IF NOT EXISTS visitor_visits (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  visitor_id  uuid NOT NULL REFERENCES visitor_records(id) ON DELETE CASCADE,
+  visited_on  date NOT NULL,
+  gathering   text,
+  note        text,
+  created_by  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT visitor_visits_once_per_day UNIQUE (visitor_id, visited_on)
+);
+CREATE INDEX IF NOT EXISTS visitor_visits_visitor_idx
+  ON visitor_visits (visitor_id, visited_on DESC);
+CREATE INDEX IF NOT EXISTS visitor_visits_recent_idx ON visitor_visits (visited_on DESC);
+
+-- The follow-up log. A visitor can have several; the dashboard's pending and
+-- overdue counts are derived from this table, not from a status someone typed.
+CREATE TABLE IF NOT EXISTS visitor_follow_ups (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  visitor_id   uuid NOT NULL REFERENCES visitor_records(id) ON DELETE CASCADE,
+  owner_id     uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  channel      text NOT NULL DEFAULT 'call',
+  status       text NOT NULL DEFAULT 'pending',
+  due_on       date,
+  completed_at timestamptz,
+  outcome      text,
+  created_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT visitor_follow_ups_status CHECK (status IN ('pending', 'contacted', 'completed')),
+  CONSTRAINT visitor_follow_ups_channel CHECK (channel IN ('call', 'whatsapp', 'email', 'visit', 'other')),
+  CONSTRAINT visitor_follow_ups_completed_has_time
+    CHECK ((status = 'completed') = (completed_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS visitor_follow_ups_open_idx
+  ON visitor_follow_ups (status, due_on) WHERE status <> 'completed';
+CREATE INDEX IF NOT EXISTS visitor_follow_ups_visitor_idx
+  ON visitor_follow_ups (visitor_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS live_streams (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   title           text NOT NULL,
@@ -1121,6 +1181,8 @@ CREATE INDEX IF NOT EXISTS giving_records_paid_on_idx ON giving_records (paid_on
 ALTER TABLE attendance_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE attendance_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE visitor_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE visitor_visits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE visitor_follow_ups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE live_streams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE faqs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE testimonies ENABLE ROW LEVEL SECURITY;
@@ -1133,6 +1195,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     REVOKE ALL ON attendance_sessions, attendance_records, visitor_records,
+                  visitor_visits, visitor_follow_ups,
                   live_streams, faqs, testimonies, giving_records
       FROM anon, authenticated;
   END IF;

@@ -1,101 +1,228 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { Badge, EmptyState, Notice, Stat } from "@/components/ui";
-import { FollowUpForm, VisitorForm } from "@/components/admin/ops-forms";
-import { FOLLOW_UP_STATUSES, listVisitors, visitorStats } from "@/lib/ops/visitors";
+import { VisitorForm } from "@/components/admin/ops-forms";
+import {
+  FOLLOW_UP_STATUSES,
+  listAllFollowUps,
+  listVisitors,
+  todayIso,
+  visitorDashboard,
+  type ListVisitorOptions,
+} from "@/lib/ops/visitors";
 
 export const metadata = { title: "Visitors" };
 export const dynamic = "force-dynamic";
 
-export default async function VisitorsPage() {
+const FILTERS = [
+  { value: "all", label: "Everyone" },
+  { value: "first-time", label: "First-time visitors" },
+  { value: "returning", label: "Returning visitors" },
+  { value: "overdue", label: "Follow-up overdue" },
+  { value: "no-consent", label: "No follow-up consent" },
+] as const;
+
+export default async function VisitorsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; filter?: string; status?: string }>;
+}) {
   await requireAdmin("visitors.manage");
-  const visitors = await listVisitors(150);
-  const stats = visitorStats(visitors);
-  const today = new Date().toISOString().slice(0, 10);
+
+  const params = await searchParams;
+  const today = todayIso();
+  const search = (params.q ?? "").trim();
+  const filter = (FILTERS.find((entry) => entry.value === params.filter)?.value ?? "all") as NonNullable<
+    ListVisitorOptions["filter"]
+  >;
+  const status = params.status && FOLLOW_UP_STATUSES.some((entry) => entry.value === params.status)
+    ? params.status
+    : undefined;
+
+  /*
+   * Two reads: the cards on screen, and every follow-up (bounded at 2,000). The
+   * dashboard is arithmetic over those two lists rather than a round of COUNT
+   * queries, so the numbers can never disagree with the list underneath them.
+   */
+  const [visitors, followUps] = await Promise.all([
+    listVisitors({ search, filter, status, limit: 150 }),
+    listAllFollowUps(),
+  ]);
+  const dash = visitorDashboard(visitors, followUps, today);
+  const filtered = Boolean(search || status || filter !== "all");
 
   return (
     <div className="space-y-6">
       <header>
         <h1 className="font-display text-2xl text-fg">Visitors and first-time guests</h1>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">
-          Kept separately from the member roll: a guest is not a member until they register. Follow-up
-          is offered only where the visitor agreed to it, and conversion links their existing member
-          account instead of creating a duplicate.
+          Kept separately from the member roll: a guest is not a member until they register. Follow-up is
+          offered only where the visitor agreed to it, and every follow-up has an owner and a date.
         </p>
       </header>
 
-      <section className="card grid gap-6 p-5 sm:grid-cols-3">
-        <Stat value={stats.total} label="Visitors on the register" />
-        <Stat value={stats.awaitingContact} label="Awaiting first contact" />
-        <Stat value={stats.converted} label="Now members" />
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Visitor register summary">
+        <div className="card p-4">
+          <Stat value={dash.total} label="On the register" />
+        </div>
+        <div className="card p-4">
+          <Stat value={dash.firstTime} label="First-time" />
+        </div>
+        <div className="card p-4">
+          <Stat value={dash.returning} label="Returning" />
+        </div>
+        <div className="card p-4">
+          <Stat value={dash.recent} label="Visited in 30 days" />
+        </div>
+        <div className="card p-4">
+          <Stat value={dash.pendingFollowUps} label="Follow-ups open" />
+        </div>
+        <div className={`card p-4 ${dash.overdueFollowUps > 0 ? "border-warn-bd" : ""}`}>
+          <Stat value={dash.overdueFollowUps} label="Follow-ups overdue" />
+        </div>
       </section>
+
+      {dash.overdueFollowUps > 0 && (
+        <Notice tone="warning" title="Follow-ups are overdue">
+          {dash.overdueFollowUps === 1 ? "One visitor is" : `${dash.overdueFollowUps} visitors are`} past the
+          agreed follow-up date.{" "}
+          <Link href="/admin/visitors?filter=overdue" className="link-underline font-medium">
+            Show only those cards
+          </Link>
+          .
+        </Notice>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[0.85fr_1.5fr]">
         <section className="card p-5">
           <h2 className="text-[13px] font-semibold text-fg">Add a visitor</h2>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+            Name and date are enough. Everything else is optional and recorded only if the guest offers it.
+          </p>
           <div className="mt-4">
             <VisitorForm today={today} />
           </div>
         </section>
 
-        <section className="card overflow-hidden">
-          <div className="border-b border-rule px-5 py-4">
-            <h2 className="text-[13px] font-semibold text-fg">Register ({visitors.length})</h2>
-          </div>
-          {visitors.length === 0 ? (
-            <div className="p-5">
-              <EmptyState
-                title="No visitors recorded yet"
-                body="Add the first guest after the next service. Only name and date are required."
+        <div className="space-y-4">
+          {/* Filters are a GET form: they work without JavaScript and the URL is shareable. */}
+          <form method="get" className="card grid gap-3 p-4 sm:grid-cols-[1.4fr_1fr_1fr_auto] sm:items-end">
+            <label className="block">
+              <span className="field-label">Search</span>
+              <input
+                name="q"
+                defaultValue={search}
+                placeholder="Name, phone or email"
+                className="input mt-1 w-full"
+                type="search"
               />
+            </label>
+            <label className="block">
+              <span className="field-label">Show</span>
+              <select name="filter" defaultValue={filter} className="input mt-1 w-full">
+                {FILTERS.map((entry) => (
+                  <option key={entry.value} value={entry.value}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="field-label">Relationship</span>
+              <select name="status" defaultValue={status ?? ""} className="input mt-1 w-full">
+                <option value="">Any</option>
+                {FOLLOW_UP_STATUSES.map((entry) => (
+                  <option key={entry.value} value={entry.value}>
+                    {entry.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex gap-2">
+              <button type="submit" className="btn btn-primary">
+                Filter
+              </button>
+              {filtered && (
+                <Link href="/admin/visitors" className="btn btn-outline">
+                  Clear
+                </Link>
+              )}
             </div>
-          ) : (
-            <ul className="divide-y divide-line">
-              {visitors.map((visitor) => (
-                <li key={visitor.id} className="px-5 py-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[12.5px] font-semibold text-fg">{visitor.fullName}</p>
-                    <Badge
-                      tone={
-                        visitor.followUpStatus === "converted"
-                          ? "success"
-                          : visitor.followUpStatus === "new"
-                            ? "pending"
-                            : "neutral"
-                      }
-                    >
-                      {FOLLOW_UP_STATUSES.find((entry) => entry.value === visitor.followUpStatus)?.label ??
-                        visitor.followUpStatus}
-                    </Badge>
-                    {!visitor.consentFollowUp && <Badge tone="neutral">No follow-up consent</Badge>}
-                    {visitor.convertedProfileId && <Badge tone="gold">Linked to member</Badge>}
-                  </div>
-                  <p className="mt-1 text-[11.5px] text-muted">
-                    First visit {visitor.firstVisitOn}
-                    {visitor.gathering ? ` · ${visitor.gathering}` : ""}
-                    {visitor.invitedBy ? ` · invited by ${visitor.invitedBy}` : ""}
-                  </p>
-                  <p className="mt-0.5 text-[11.5px] text-muted">
-                    {[visitor.phone, visitor.email].filter(Boolean).join(" · ") || "No contact details given"}
-                  </p>
-                  <details className="mt-2">
-                    <summary className="cursor-pointer text-[11.5px] font-medium text-accent">
-                      Follow-up
-                    </summary>
-                    <div className="mt-3">
-                      <FollowUpForm visitor={visitor} />
-                    </div>
-                  </details>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+          </form>
 
-      <Notice tone="info">
-        This register holds personal data. Access is logged, and export is not offered here — the
-        membership report gives counts only.
-      </Notice>
+          <section className="card overflow-hidden">
+            <div className="border-b border-rule px-5 py-4">
+              <h2 className="text-[13px] font-semibold text-fg">
+                Register ({visitors.length}
+                {filtered ? " shown" : ""})
+              </h2>
+            </div>
+            {visitors.length === 0 ? (
+              <div className="p-5">
+                <EmptyState
+                  title={filtered ? "No visitors match that" : "No visitors recorded yet"}
+                  body={
+                    filtered
+                      ? "Try a different name, or clear the filters to see the whole register."
+                      : "Add the first guest after the next service. Only name and date are required."
+                  }
+                />
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {visitors.map((visitor) => {
+                  const overdue = visitor.nextFollowUpOn !== null && visitor.nextFollowUpOn < today;
+                  return (
+                    <li key={visitor.id} className="px-5 py-4">
+                      <Link
+                        href={`/admin/visitors/${visitor.id}`}
+                        className="flex flex-wrap items-center gap-2 text-[12.5px] font-semibold text-fg hover:text-accent"
+                      >
+                        {visitor.fullName}
+                        <span aria-hidden className="text-muted">→</span>
+                      </Link>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <Badge tone={visitor.visitCount > 0 ? "success" : "gold"}>
+                          {visitor.visitCount > 0 ? `Returning · ${visitor.visitCount + 1} visits` : "First-time"}
+                        </Badge>
+                        <Badge
+                          tone={
+                            visitor.followUpStatus === "converted"
+                              ? "success"
+                              : visitor.followUpStatus === "new"
+                                ? "pending"
+                                : "neutral"
+                          }
+                        >
+                          {FOLLOW_UP_STATUSES.find((entry) => entry.value === visitor.followUpStatus)?.label ??
+                            visitor.followUpStatus}
+                        </Badge>
+                        {!visitor.consentFollowUp && <Badge tone="neutral">No follow-up consent</Badge>}
+                        {visitor.consentFollowUp && visitor.openFollowUps > 0 && (
+                          <Badge tone={overdue ? "warn" : "pending"}>
+                            {overdue ? `Follow-up overdue · ${visitor.nextFollowUpOn}` : `${visitor.openFollowUps} open follow-up`}
+                          </Badge>
+                        )}
+                        {visitor.convertedProfileId && <Badge tone="gold">Linked to member</Badge>}
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] text-muted">
+                        First visit {visitor.firstVisitOn}
+                        {visitor.gathering ? ` · ${visitor.gathering}` : ""}
+                        {visitor.invitedBy ? ` · invited by ${visitor.invitedBy}` : ""}
+                        {visitor.heardAbout ? ` · heard through ${visitor.heardAbout}` : ""}
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-muted">
+                        {[visitor.phone, visitor.email].filter(Boolean).join(" · ") || "No contact details given"}
+                        {visitor.followUpOwnerName ? ` · follow-up: ${visitor.followUpOwnerName}` : ""}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

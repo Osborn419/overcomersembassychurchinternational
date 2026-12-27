@@ -23,7 +23,23 @@ import {
   isAttendanceStatus,
   validateSessionInput,
 } from "@/lib/ops/attendance";
-import { validateVisitorInput, matchingProfile } from "@/lib/ops/visitors";
+import {
+  createFollowUp,
+  createVisit,
+  createVisitorRecord,
+  findDuplicateVisitor,
+  isFollowUpChannel,
+  isFollowUpTaskStatus,
+  matchingProfile,
+  recordFollowUpOutcome,
+  reassignFollowUp,
+  validateFollowUpInput,
+  validateOutcome,
+  validateVisitInput,
+  validateVisitorInput,
+  type FollowUpChannel,
+  type FollowUpTaskStatus,
+} from "@/lib/ops/visitors";
 import { isAllowedVideoUrl, validateStreamInput, type LiveState } from "@/lib/ops/live";
 import { validateFaqInput } from "@/lib/ops/faq";
 import { canPublish, type TestimonyStatus } from "@/lib/ops/testimonies";
@@ -234,46 +250,46 @@ export async function recordVisitor(
       firstVisitOn: text(formData, "firstVisitOn"),
       gathering: nullable(formData, "gathering"),
       invitedBy: nullable(formData, "invitedBy"),
+      heardAbout: nullable(formData, "heardAbout"),
+      contactPreference: text(formData, "contactPreference") || "either",
       consentFollowUp: formData.get("consentFollowUp") === "on",
     };
     const fieldErrors = validateVisitorInput(input);
     if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
 
-    // Guard against a double-submit creating two cards for the same person.
-    const duplicate = await queryOne<{ id: string }>(
-      `SELECT id FROM visitor_records
-        WHERE first_visit_on = $1::date
-          AND lower(full_name) = lower($2)
-          AND COALESCE(phone, '') = COALESCE($3, '')`,
-      [input.firstVisitOn, input.fullName, input.phone],
-    );
-    if (duplicate) return { ok: false, message: "This visitor is already on the register for that date." };
+    /*
+     * Duplicate check before the insert, on the identifiers a church actually
+     * holds: the same email, or the same phone number written differently. The
+     * reply names the existing card rather than creating a second one, and says
+     * nothing about it that the caller did not already supply.
+     */
+    const duplicate = await findDuplicateVisitor(input);
+    if (duplicate) {
+      return {
+        ok: false,
+        message: `${duplicate.fullName} is already on the register, first visit ${duplicate.firstVisitOn}. Open that card to log another visit instead of adding a duplicate.`,
+      };
+    }
 
-    const rows = await q<{ id: string }>(
-      `INSERT INTO visitor_records
-         (full_name, phone, email, first_visit_on, gathering, invited_by, consent_follow_up, created_by)
-       VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8) RETURNING id`,
-      [
-        input.fullName,
-        input.phone,
-        input.email,
-        input.firstVisitOn,
-        input.gathering,
-        input.invitedBy,
-        input.consentFollowUp,
-        actor.id,
-      ],
-    );
+    const saved = await createVisitorRecord({ ...input, createdBy: actor.id });
+    if (!saved) return { ok: false, message: "The visitor could not be saved. Please try again." };
+
+    /*
+     * The first visit is not a row in visitor_visits — it is `first_visit_on` on
+     * the register. Writing it in both places would make every guest's visit
+     * count one too high, so it is written once, here.
+     */
     await recordActivity(actor, {
       action: "visitor.recorded",
       entityType: "visitor",
-      entityId: rows[0]?.id,
-      // No phone or email in the log.
+      entityId: saved.id,
+      // No name, phone or email in the log.
       summary: "Visitor added to the first-time guest register",
     });
     revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${saved.id}`);
     revalidatePath("/admin/reports");
-    return { ok: true, message: "Visitor recorded." };
+    return { ok: true, message: "Visitor recorded. Their card is on the register." };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }
@@ -337,6 +353,191 @@ export async function updateVisitorFollowUp(
     });
     revalidatePath("/admin/visitors");
     return { ok: true, message: "Follow-up saved." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/**
+ * Log one attendance for a guest who came back.
+ *
+ * The unique index on (visitor_id, visited_on) decides, not this code: a second
+ * submission for the same day is a no-op and is reported as one, so the register
+ * cannot count a double-click as two visits.
+ */
+export async function recordVisitorVisit(
+  _prev: OpsState | null,
+  formData: FormData,
+): Promise<OpsState> {
+  try {
+    const actor = await guard("visitors.manage");
+    const visitorId = text(formData, "visitorId");
+    const input = {
+      visitedOn: text(formData, "visitedOn"),
+      gathering: nullable(formData, "gathering"),
+      note: nullable(formData, "note"),
+    };
+    const fieldErrors = validateVisitInput(input);
+    if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
+
+    const visitor = await queryOne<{ id: string; first_visit_on: string }>(
+      `SELECT id, to_char(first_visit_on, 'YYYY-MM-DD') AS first_visit_on
+         FROM visitor_records WHERE id = $1`,
+      [visitorId],
+    );
+    if (!visitor) return { ok: false, message: "That visitor is not on the register." };
+    if (input.visitedOn < visitor.first_visit_on) {
+      return {
+        ok: false,
+        fieldErrors: { visitedOn: `That is before their first visit (${visitor.first_visit_on}).` },
+      };
+    }
+
+    const result = await createVisit({ visitorId, ...input, createdBy: actor.id });
+    if (!result.created) {
+      return { ok: false, message: "That visit is already on this card — nothing was counted twice." };
+    }
+
+    await recordActivity(actor, {
+      action: "visitor.visited_again",
+      entityType: "visitor",
+      entityId: visitorId,
+      summary: "Return visit logged on the guest register",
+    });
+    revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${visitorId}`);
+    revalidatePath("/admin/reports");
+    return { ok: true, message: "Visit logged. They now count as a returning visitor." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/**
+ * Put a follow-up on someone's list, with a date.
+ *
+ * Refused outright when the visitor did not consent: the register may hold a
+ * record of the visit, but it may not become a contact list.
+ */
+export async function scheduleVisitorFollowUp(
+  _prev: OpsState | null,
+  formData: FormData,
+): Promise<OpsState> {
+  try {
+    const actor = await guard("visitors.manage");
+    const visitorId = text(formData, "visitorId");
+    const input = {
+      channel: text(formData, "channel"),
+      dueOn: nullable(formData, "dueOn"),
+      ownerId: nullable(formData, "ownerId"),
+      note: nullable(formData, "note"),
+    };
+    const fieldErrors = validateFollowUpInput(input);
+    if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
+
+    const visitor = await queryOne<{ id: string; consent_follow_up: boolean }>(
+      `SELECT id, consent_follow_up FROM visitor_records WHERE id = $1`,
+      [visitorId],
+    );
+    if (!visitor) return { ok: false, message: "That visitor is not on the register." };
+    if (!visitor.consent_follow_up) {
+      return {
+        ok: false,
+        message:
+          "This visitor did not agree to be contacted, so no follow-up can be scheduled. Record the consent first if they change their mind.",
+      };
+    }
+
+    const channel: FollowUpChannel = isFollowUpChannel(input.channel) ? input.channel : "call";
+    const saved = await createFollowUp({
+      visitorId,
+      ownerId: input.ownerId,
+      channel,
+      dueOn: input.dueOn,
+      note: input.note,
+      createdBy: actor.id,
+    });
+    if (!saved) return { ok: false, message: "The follow-up could not be saved. Please try again." };
+
+    await recordActivity(actor, {
+      action: "visitor.follow_up_scheduled",
+      entityType: "visitor",
+      entityId: visitorId,
+      summary: `Follow-up scheduled by ${channel}${input.dueOn ? ` for ${input.dueOn}` : ""}`,
+    });
+    revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${visitorId}`);
+    return { ok: true, message: "Follow-up scheduled." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/** What happened on a scheduled follow-up: contacted, completed, or back to pending. */
+export async function recordVisitorFollowUpOutcome(
+  _prev: OpsState | null,
+  formData: FormData,
+): Promise<OpsState> {
+  try {
+    const actor = await guard("visitors.manage");
+    const followUpId = text(formData, "followUpId");
+    const input = { status: text(formData, "status"), outcome: nullable(formData, "outcome") };
+    const fieldErrors = validateOutcome(input);
+    if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
+
+    const status: FollowUpTaskStatus = isFollowUpTaskStatus(input.status) ? input.status : "pending";
+    const row = await queryOne<{ visitor_id: string }>(
+      `SELECT visitor_id FROM visitor_follow_ups WHERE id = $1`,
+      [followUpId],
+    );
+    if (!row) return { ok: false, message: "That follow-up is no longer on the register." };
+
+    const updated = await recordFollowUpOutcome({ id: followUpId, status, outcome: input.outcome });
+    if (!updated) return { ok: false, message: "The outcome could not be saved. Please try again." };
+
+    await recordActivity(actor, {
+      action: "visitor.followed_up",
+      entityType: "visitor",
+      entityId: row.visitor_id,
+      // The outcome text is pastoral detail; the log records the fact, not the words.
+      summary: `Follow-up marked ${status}`,
+    });
+    revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${row.visitor_id}`);
+    return { ok: true, message: status === "completed" ? "Follow-up completed." : "Follow-up updated." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+/** Move a follow-up to a different church worker. */
+export async function assignVisitorFollowUp(
+  _prev: OpsState | null,
+  formData: FormData,
+): Promise<OpsState> {
+  try {
+    const actor = await guard("visitors.manage");
+    const followUpId = text(formData, "followUpId");
+    const ownerId = nullable(formData, "ownerId");
+
+    const row = await queryOne<{ visitor_id: string }>(
+      `SELECT visitor_id FROM visitor_follow_ups WHERE id = $1`,
+      [followUpId],
+    );
+    if (!row) return { ok: false, message: "That follow-up is no longer on the register." };
+
+    const updated = await reassignFollowUp({ id: followUpId, ownerId });
+    if (!updated) return { ok: false, message: "The assignment could not be saved." };
+
+    await recordActivity(actor, {
+      action: "visitor.follow_up_reassigned",
+      entityType: "visitor",
+      entityId: row.visitor_id,
+      summary: ownerId ? "Follow-up reassigned" : "Follow-up returned to the unassigned list",
+    });
+    revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${row.visitor_id}`);
+    return { ok: true, message: "Follow-up reassigned." };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }
