@@ -8,6 +8,8 @@ import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { PENDING_VERIFICATION } from "@/lib/church";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
+import { getAudioForSermonSlug } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const revalidate = 300;
 
@@ -31,6 +33,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
   const embed = resolveVideoEmbed(sermon.videoUrl);
   const watchLink = embed ? null : safeExternalUrl(sermon.videoUrl);
 
+  const linkedAudio = await getAudioForSermonSlug(slug).catch(() => []);
   const related = (await getSermons())
     .filter((item) => item.id !== sermon.id)
     .slice(0, 3);
@@ -114,6 +117,17 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 subject="Recording not yet published"
                 needs={`No ${sermon.mediaStatus === "awaiting_asset" ? "recording" : "media asset"} has been supplied for this message yet.`}
               />
+            )}
+
+            {linkedAudio.length > 0 && (
+              <section className="mt-8" data-testid="sermon-linked-audio">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this message</h2>
+                <div className="mt-4 space-y-4">
+                  {linkedAudio.map((recording) => (
+                    <AudioPlayerCard key={recording.id} recording={recording} />
+                  ))}
+                </div>
+              </section>
             )}
 
             {isSummaryNote && (

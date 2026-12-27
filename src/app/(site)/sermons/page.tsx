@@ -13,6 +13,8 @@ import {
 } from "@/lib/content";
 import { PENDING_VERIFICATION } from "@/lib/church";
 import { safeExternalUrl } from "@/lib/video";
+import { getPublishedAudio } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const metadata: Metadata = {
   title: "Sermons & Message Notes",
@@ -24,10 +26,11 @@ export const revalidate = 300;
 
 
 export default async function SermonsPage() {
-  const [sermons, media, drafts] = await Promise.all([
+  const [sermons, media, drafts, publishedAudio] = await Promise.all([
     getSermons(),
     getMediaLinks(),
     getSermonNotesForPreview(),
+    getPublishedAudio().catch(() => []),
   ]);
   const withMedia = sermons.filter((sermon) => sermon.audioUrl || sermon.videoUrl);
   const previewOnly = sermonNotesArePreviewOnly();
@@ -265,6 +268,30 @@ export default async function SermonsPage() {
                 />
               </div>
             )}
+          </div>
+        </section>
+      )}
+
+      {/* ------------------------------------------------------ audio library */}
+      {publishedAudio.length > 0 && (
+        <section className="border-t border-rule bg-canvas py-16 sm:py-20" data-testid="sermons-audio-library">
+          <div className="container-page">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="eyebrow text-[color:var(--t-accent)]">Audio library</p>
+                <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
+                  Listen to the latest recordings
+                </h2>
+              </div>
+              <Link href="/audio" className="text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4">
+                Open the audio library
+              </Link>
+            </div>
+            <div className="mt-8 grid gap-5 md:grid-cols-2">
+              {publishedAudio.slice(0, 4).map((recording) => (
+                <AudioPlayerCard key={recording.id} recording={recording} />
+              ))}
+            </div>
           </div>
         </section>
       )}

@@ -267,6 +267,7 @@ export const NAVIGATION = {
       heading: "Grow",
       links: [
         { href: "/sermons", label: "Sermons" },
+        { href: "/audio", label: "Audio Library" },
         { href: "/academy", label: "Teaching Academy" },
         { href: "/leaderboard", label: "Monthly Recognition" },
         { href: "/events", label: "Events" },

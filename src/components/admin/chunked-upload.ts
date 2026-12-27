@@ -13,7 +13,7 @@
  * on. Nothing here decides whether the file is acceptable — the server validates
  * the assembled bytes again.
  */
-import { MEDIA_ACCEPT, MEDIA_LIMITS, formatBytes, type MediaKind } from "@/lib/media/limits";
+import { MEDIA_ACCEPT, MEDIA_LIMITS, formatBytes, kindLabel, type MediaKind } from "@/lib/media/limits";
 
 export type UploadedAsset = { id: string; url: string };
 
@@ -73,16 +73,18 @@ export async function uploadInParts(
   if (file.size > MEDIA_LIMITS[kind].bytes) {
     return {
       ok: false,
-      message: `“${file.name}” is ${formatBytes(file.size)}. The limit for ${
-        kind === "image" ? "images" : "videos"
-      } is ${MEDIA_LIMITS[kind].label}.`,
+      message: `“${file.name}” is ${formatBytes(file.size)}. The limit for ${kindLabel(kind)} is ${MEDIA_LIMITS[kind].label}.`,
     };
   }
   if (!MEDIA_ACCEPT[kind].split(",").includes(file.type)) {
     return {
       ok: false,
       message:
-        kind === "image" ? "Use a JPEG, PNG or WebP image." : "Use an MP4 or WebM video.",
+        kind === "image"
+          ? "Use a JPEG, PNG or WebP image."
+          : kind === "audio"
+            ? "Use an MP3, M4A, WAV or Ogg audio recording."
+            : "Use an MP4 or WebM video.",
     };
   }
 

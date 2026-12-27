@@ -723,6 +723,87 @@ CREATE INDEX IF NOT EXISTS events_approval_idx
   ON events (approval_status, submitted_at DESC);
 `;
 
+/**
+ * 015_programme_promotion_audio — featured programme promotion + audio library.
+ *
+ * Numbered 015 (not 012) because 010-014 belong to the whole-platform branch
+ * (PR #22) this work targets; reusing a number would collide on the same
+ * database when the two are applied together.
+ *
+ * Programme promotion: `is_featured` plus an optional display window and
+ * headline, all administrator-set on the existing `events` row. No second
+ * programme source: promotion is a property of the one programme record.
+ *
+ * Audio: recordings reuse the existing `media_assets` byte storage (the only
+ * provisioned storage — see 008). The kind checks gain `audio`, upload
+ * sessions may carry audio, and `audio_recordings` holds the publishable
+ * metadata. A recording may link to at most one sermon, teaching or
+ * programme. The unpublished bytes stay in the same table; the media route
+ * refuses them to the public (see src/app/media/[id]/[name]/route.ts).
+ *
+ * The 31st Night Service is seeded here as an ordinary published `events`
+ * row with the church's confirmed details, so it is editable in
+ * /admin/events like every other programme. INSERT ... ON CONFLICT DO
+ * NOTHING keeps this idempotent and never overwrites an administrator's
+ * later edits to that row.
+ */
+const PROGRAMME_PROMOTION_AUDIO = `
+ALTER TABLE events
+  ADD COLUMN IF NOT EXISTS is_featured boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS promotion_starts_at timestamptz,
+  ADD COLUMN IF NOT EXISTS promotion_ends_at timestamptz,
+  ADD COLUMN IF NOT EXISTS promotion_headline text;
+
+ALTER TABLE media_assets DROP CONSTRAINT IF EXISTS media_assets_kind_check;
+ALTER TABLE media_assets ADD CONSTRAINT media_assets_kind_check
+  CHECK (kind IN ('image', 'video', 'audio'));
+
+ALTER TABLE media_upload_sessions DROP CONSTRAINT IF EXISTS media_upload_sessions_kind_check;
+ALTER TABLE media_upload_sessions ADD CONSTRAINT media_upload_sessions_kind_check
+  CHECK (kind IN ('image', 'video', 'audio'));
+
+CREATE TABLE IF NOT EXISTS audio_recordings (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug              text NOT NULL UNIQUE,
+  title             text NOT NULL,
+  description       text,
+  speaker           text,
+  recorded_on       date,
+  category          text NOT NULL DEFAULT 'sermon',
+  asset_id          uuid REFERENCES media_assets(id) ON DELETE SET NULL,
+  cover_asset_id    uuid REFERENCES media_assets(id) ON DELETE SET NULL,
+  sermon_id         uuid REFERENCES sermons(id) ON DELETE SET NULL,
+  teaching_id       uuid REFERENCES teachings(id) ON DELETE SET NULL,
+  event_id          uuid REFERENCES events(id) ON DELETE SET NULL,
+  duration_seconds  integer,
+  is_published      boolean NOT NULL DEFAULT false,
+  sort_order        integer NOT NULL DEFAULT 100,
+  created_by        uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT audio_recordings_one_link CHECK (
+    (sermon_id IS NOT NULL)::int + (teaching_id IS NOT NULL)::int + (event_id IS NOT NULL)::int <= 1
+  )
+);
+CREATE INDEX IF NOT EXISTS audio_recordings_published_idx
+  ON audio_recordings (is_published, recorded_on DESC NULLS LAST, sort_order);
+CREATE INDEX IF NOT EXISTS audio_recordings_sermon_idx ON audio_recordings (sermon_id);
+CREATE INDEX IF NOT EXISTS audio_recordings_teaching_idx ON audio_recordings (teaching_id);
+CREATE INDEX IF NOT EXISTS audio_recordings_event_idx ON audio_recordings (event_id);
+
+INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, timezone,
+                    venue, requires_registration, is_published, content_status, approval_status,
+                    is_featured, promotion_headline)
+VALUES ('31st-night-service-2026-12-31', '31st Night Service',
+        'The church''s watch-night service to close the year.',
+        'The church''s watch-night service to close the year, from 7:20 PM until midnight at the beginning of 1 January 2027.',
+        'service',
+        '2026-12-31T19:20:00+00:00', '2027-01-01T00:00:00+00:00', 'Africa/Accra',
+        'JWPW+398, Sakumono, Greater Accra Region, Ghana',
+        false, true, 'verified', 'approved', true, 'Close the year with us — 31st Night Service.')
+ON CONFLICT (slug) DO NOTHING;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -733,4 +814,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "008_event_media", sql: EVENT_MEDIA },
   { name: "009_media_upload_sessions", sql: MEDIA_UPLOAD_SESSIONS },
   { name: "011_programme_confirmation", sql: PROGRAMME_CONFIRMATION },
+  { name: "015_programme_promotion_audio", sql: PROGRAMME_PROMOTION_AUDIO },
 ];

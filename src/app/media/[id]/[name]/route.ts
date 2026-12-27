@@ -11,6 +11,9 @@
  * responses the player can download the whole file before it allows seeking.
  */
 import { getAsset } from "@/lib/media/store";
+import { q } from "@/lib/db";
+import { getActor } from "@/lib/auth/session";
+import { can } from "@/lib/rbac";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +29,26 @@ export async function GET(
 
   const asset = await getAsset(id);
   if (!asset) return new Response("Not found", { status: 404 });
+
+  /*
+   * Unpublished audio is private. An asset attached to an audio recording is
+   * public only while that recording is published; administrators who may
+   * manage audio can still preview drafts in /admin/audio. Assets not
+   * attached to any recording keep the existing unguessable-UUID behaviour
+   * (an upload in progress, previewed by its uploader).
+   */
+  if (asset.kind === "audio" || asset.kind === "image") {
+    const links = await q<{ is_published: boolean }>(
+      `SELECT is_published FROM audio_recordings
+        WHERE asset_id = $1 OR cover_asset_id = $1`,
+      [id],
+    ).catch(() => [] as { is_published: boolean }[]);
+    if (links.length > 0 && !links.some((link) => link.is_published)) {
+      const actor = await getActor().catch(() => null);
+      const mayPreview = actor !== null && !actor.mustChangePassword && can(actor, "audio.manage");
+      if (!mayPreview) return new Response("Not found", { status: 404 });
+    }
+  }
 
   const bytes = Buffer.isBuffer(asset.bytes) ? asset.bytes : Buffer.from(asset.bytes);
   const total = bytes.length;

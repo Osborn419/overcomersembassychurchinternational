@@ -3,7 +3,9 @@ import { getEvents, type EventRecord } from "@/lib/content";
 import { programmeDateLong } from "@/lib/confirmed-programmes";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
-import { displayProgrammeTitle, mergeProgrammes, type Programme } from "@/lib/programmes";
+import { displayProgrammeTitle, featuredProgramme, mergeProgrammes, type Programme } from "@/lib/programmes";
+import { ProgrammeCountdown } from "@/components/site/programme-countdown";
+import { hasValidStart } from "@/lib/countdown";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 
 export async function ProgrammeStrip() {
@@ -28,12 +30,13 @@ export async function ProgrammeStrip() {
     return event ? mediaByEvent.get(event.id) ?? EMPTY_EVENT_MEDIA : EMPTY_EVENT_MEDIA;
   };
 
-  const featured = list[0];
+  const featured = featuredProgramme(list) ?? list[0];
+  const serverNow = new Date().toISOString();
   const featuredMedia = mediaFor(featured);
   const featuredHasMedia = Boolean(
     featuredMedia.poster || featuredMedia.photos.length > 0 || featuredMedia.video,
   );
-  const remaining = list.slice(1);
+  const remaining = list.filter((programme) => programme.slug !== featured.slug);
 
   return (
     <section data-testid="home-programme-band" className="border-y border-rule bg-surface py-16 sm:py-20">
@@ -66,7 +69,14 @@ export async function ProgrammeStrip() {
         >
           <div className={`grid ${featuredHasMedia ? "lg:grid-cols-[1fr_1fr]" : "lg:grid-cols-[1.1fr_0.9fr]"}`}>
             <div className="flex flex-col justify-center px-6 py-8 sm:px-9 sm:py-10">
-              <p className="eyebrow text-[color:var(--t-accent)]">Next at the Embassy</p>
+              <p className="eyebrow text-[color:var(--t-accent)]">
+                {featured.isFeatured ? "Featured programme" : "Next at the Embassy"}
+              </p>
+              {featured.promotionHeadline && (
+                <p className="mt-3 text-[13px] font-medium leading-relaxed text-[color:var(--t-accent)]">
+                  {featured.promotionHeadline}
+                </p>
+              )}
               <p className="mt-3 text-[12px] font-semibold uppercase tracking-[0.15em] text-muted">
                 {programmeDateLong(featured.date)}
               </p>
@@ -77,6 +87,16 @@ export async function ProgrammeStrip() {
                 <ProgrammeSummary text={featured.note} title={featured.title} />
               </div>
               <p className="mt-4 text-[12px] leading-relaxed text-muted">{featured.timeNote}</p>
+              {hasValidStart(featured.startsAt) && featured.startsAt && (
+                <div className="mt-5">
+                  <ProgrammeCountdown
+                    title={displayProgrammeTitle(featured.title)}
+                    startsAt={featured.startsAt}
+                    endsAt={featured.endsAt}
+                    serverNow={serverNow}
+                  />
+                </div>
+              )}
               {featured.venue && (
                 <p className="mt-1.5 text-[12px] leading-relaxed text-muted">{featured.venue}</p>
               )}
@@ -136,6 +156,17 @@ export async function ProgrammeStrip() {
                     <ProgrammeSummary text={programme.note} title={programme.title} tone="compact" />
                   </div>
                   <p className="mt-3 text-[11.5px] text-muted">{programme.timeNote}</p>
+                  {hasValidStart(programme.startsAt) && programme.startsAt && (
+                    <div className="mt-3">
+                      <ProgrammeCountdown
+                        title={displayProgrammeTitle(programme.title)}
+                        startsAt={programme.startsAt}
+                        endsAt={programme.endsAt}
+                        serverNow={serverNow}
+                        compact
+                      />
+                    </div>
+                  )}
                   <Link
                     href={programme.href}
                     className="mt-5 inline-flex text-[12px] font-semibold text-[color:var(--t-accent)] hover:underline"

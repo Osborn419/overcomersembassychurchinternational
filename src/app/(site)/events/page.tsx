@@ -10,7 +10,9 @@ import {
   programmeDateParts,
   todayInChurchTime,
 } from "@/lib/confirmed-programmes";
-import { displayProgrammeTitle, mergeProgrammes } from "@/lib/programmes";
+import { displayProgrammeTitle, mergeProgrammes, promotionActive } from "@/lib/programmes";
+import { ProgrammeCountdown } from "@/components/site/programme-countdown";
+import { hasValidStart } from "@/lib/countdown";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
@@ -51,6 +53,8 @@ export default async function EventsPage() {
     () => new Map<string, EventMedia>(),
   );
   const today = todayInChurchTime();
+  const serverNow = new Date().toISOString();
+  const now = new Date();
 
   return (
     <>
@@ -114,6 +118,16 @@ export default async function EventsPage() {
                       className="group flex flex-1 flex-col justify-between gap-5 px-6 py-6 transition-colors hover:bg-subtle/50"
                     >
                       <div className="min-w-0">
+                        {programme.isFeatured && promotionActive(programme, now) && (
+                          <p className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[color:var(--t-accent)]/12 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
+                            Featured programme
+                          </p>
+                        )}
+                        {programme.promotionHeadline && (
+                          <p className="mb-2 text-[12.5px] font-medium leading-relaxed text-[color:var(--t-accent)]">
+                            {programme.promotionHeadline}
+                          </p>
+                        )}
                         <h3 className="font-display text-[1.35rem] leading-snug text-fg">{displayProgrammeTitle(programme.title)}</h3>
                         <div className="mt-3">
                           <ProgrammeSummary text={programme.note} title={programme.title} />
@@ -122,6 +136,17 @@ export default async function EventsPage() {
                           <span>{programme.timeNote}</span>
                           {programme.venue && <span>{programme.venue}</span>}
                         </div>
+                        {hasValidStart(programme.startsAt) && programme.startsAt && (
+                          <div className="mt-4">
+                            <ProgrammeCountdown
+                              title={displayProgrammeTitle(programme.title)}
+                              startsAt={programme.startsAt}
+                              endsAt={programme.endsAt}
+                              serverNow={serverNow}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-2 text-[12px] font-semibold text-[color:var(--t-accent)]">
                         View programme details

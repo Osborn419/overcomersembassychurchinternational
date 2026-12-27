@@ -29,6 +29,8 @@ export type PermissionKey =
   | "events.manage"
   | "events.approve"
   | "event.media.manage"
+  | "audio.manage"
+  | "audio.publish"
   | "ministries.manage"
   | "branches.manage"
   | "announcements.manage"
@@ -73,6 +75,8 @@ export const PERMISSION_CATALOGUE: {
   { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
   { key: "events.approve", label: "Confirm programmes for publication", group: "Programmes", description: "Review programmes submitted by an Events Administrator and approve or reject them for the public site. Approval is what publishes a programme.", sensitive: true },
   { key: "event.media.manage", label: "Manage programme media", group: "Programmes", description: "Add, replace and remove the banner, photographs and video attached to a programme." },
+  { key: "audio.manage", label: "Manage audio recordings", group: "Content", description: "Upload, edit, replace and organise audio recordings and preview them before publication." },
+  { key: "audio.publish", label: "Publish audio recordings", group: "Content", description: "Publish or unpublish recordings in the public audio library.", sensitive: true },
   { key: "ministries.manage", label: "Manage ministries", group: "Church", description: "Ministries, departments and leaders." },
   { key: "branches.manage", label: "Manage branches", group: "Church", description: "Branch locations, GPS and service schedules." },
   { key: "announcements.manage", label: "Manage announcements", group: "Communication", description: "Church announcements and notifications." },
@@ -105,7 +109,7 @@ export const ROLES: RoleDefinition[] = [
     key: "content_admin",
     label: "Content Administrator",
     description: "Writes and publishes website content, ministries and announcements.",
-    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "messages.manage"],
+    permissions: ["content.manage", "content.publish", "ministries.manage", "announcements.manage", "media.manage", "audio.manage", "audio.publish", "messages.manage"],
     isSystem: true,
     sortOrder: 10,
   },
@@ -120,7 +124,7 @@ export const ROLES: RoleDefinition[] = [
      * the public site: publishing needs `events.approve`, which only the Super
      * Admin holds.
      */
-    permissions: ["media.manage", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
+    permissions: ["media.manage", "audio.manage", "audio.publish", "content.manage", "announcements.manage", "events.manage", "event.media.manage"],
     isSystem: true,
     sortOrder: 20,
   },
@@ -137,7 +141,7 @@ export const ROLES: RoleDefinition[] = [
     label: "Events Administrator",
     description:
       "Prepares programmes, their media, registrations and event communications. Submits each programme to the Super Admin for confirmation.",
-    permissions: ["events.manage", "event.media.manage", "announcements.manage", "reports.view", "messages.manage"],
+    permissions: ["events.manage", "event.media.manage", "audio.manage", "announcements.manage", "reports.view", "messages.manage"],
     isSystem: true,
     sortOrder: 40,
   },

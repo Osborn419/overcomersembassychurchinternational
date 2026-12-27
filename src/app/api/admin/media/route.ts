@@ -61,7 +61,7 @@ export async function POST(request: Request) {
   const file = form.get("file");
   const declaredKind = String(form.get("kind") ?? "") as MediaKind;
   if (!(file instanceof File)) return json({ ok: false, message: "No file was received." }, 400);
-  if (declaredKind !== "image" && declaredKind !== "video") {
+  if (declaredKind !== "image" && declaredKind !== "video" && declaredKind !== "audio") {
     return json({ ok: false, message: "The upload did not say what kind of file it is." }, 400);
   }
 
@@ -75,9 +75,7 @@ export async function POST(request: Request) {
     return json(
       {
         ok: false,
-        message: `That file is ${formatBytes(file.size)}. The limit for ${
-          declaredKind === "image" ? "images" : "videos"
-        } is ${limit.label}.`,
+        message: `That file is ${formatBytes(file.size)}. The limit for ${declaredKind === "image" ? "images" : declaredKind === "audio" ? "audio recordings" : "videos"} is ${limit.label}.`,
       },
       413,
     );

@@ -211,6 +211,10 @@ export function EventForm({
     submittedAt?: string | null;
     submittedByName?: string | null;
     reviewNote?: string | null;
+    isFeatured?: boolean;
+    promotionStartsAt?: string | null;
+    promotionEndsAt?: string | null;
+    promotionHeadline?: string | null;
   };
 }) {
   const [state, action, pending] = useActionState<AdminState | null, FormData>(saveEvent, null);
@@ -277,6 +281,36 @@ export function EventForm({
           error={state?.fieldErrors?.capacity}
         />
       </div>
+      <fieldset className="space-y-3 rounded-[14px] border border-rule p-4">
+        <legend className="px-1 text-[12px] font-semibold text-fg">Programme promotion</legend>
+        <p className="text-[11.5px] leading-relaxed text-muted">
+          Featured programmes lead the homepage promotion area and are badged on the events page.
+          The poster artwork above is the promotional artwork. Leave the window empty to feature
+          from publication until the programme passes.
+        </p>
+        <Check name="isFeatured" label="Feature this programme" defaultChecked={event?.isFeatured} />
+        <Field
+          label="Promotion headline"
+          name="promotionHeadline"
+          defaultValue={event?.promotionHeadline ?? ""}
+          placeholder="e.g. Close the year with us — 31st Night Service."
+          hint="Shown above the programme where it is promoted."
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Promote from"
+            name="promotionStartsAt"
+            type="datetime-local"
+            defaultValue={toLocal(event?.promotionStartsAt ?? null)}
+          />
+          <Field
+            label="Promote until"
+            name="promotionEndsAt"
+            type="datetime-local"
+            defaultValue={toLocal(event?.promotionEndsAt ?? null)}
+          />
+        </div>
+      </fieldset>
       <EventMediaManager
         initial={event?.media ?? { poster: null, photos: [], video: null }}
         canManage={event?.canManageMedia ?? true}

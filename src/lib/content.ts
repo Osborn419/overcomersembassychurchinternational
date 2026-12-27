@@ -109,6 +109,11 @@ export interface EventRecord {
    */
   isPublished?: boolean;
   approvalStatus?: string;
+  /** Homepage promotion (migration 015). Optional for hand-built test records. */
+  isFeatured?: boolean;
+  promotionStartsAt?: string | null;
+  promotionEndsAt?: string | null;
+  promotionHeadline?: string | null;
   submittedAt?: string | null;
   submittedByName?: string | null;
   reviewedAt?: string | null;
@@ -628,6 +633,10 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     registered_count: number;
     is_published: boolean;
     approval_status: string;
+    is_featured: boolean;
+    promotion_starts_at: string | null;
+    promotion_ends_at: string | null;
+    promotion_headline: string | null;
     submitted_at: string | null;
     submitted_by_name: string | null;
     reviewed_at: string | null;
@@ -636,7 +645,8 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     await q(
       `SELECT e.id, e.slug, e.title, e.summary, e.description, e.category, e.starts_at,
               e.ends_at, e.timezone, e.venue, e.requires_registration, e.capacity,
-              e.content_status, e.is_published, e.approval_status, e.submitted_at,
+              e.content_status, e.is_published, e.approval_status, e.is_featured,
+              e.promotion_starts_at, e.promotion_ends_at, e.promotion_headline, e.submitted_at,
               e.reviewed_at, e.review_note, submitter.full_name AS submitted_by_name,
               (SELECT COUNT(*)::int FROM event_registrations r WHERE r.event_id = e.id) AS registered_count
          FROM events e
@@ -662,6 +672,10 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     registeredCount: Number(row.registered_count) || 0,
     isPublished: row.is_published,
     approvalStatus: row.approval_status,
+    isFeatured: row.is_featured,
+    promotionStartsAt: row.promotion_starts_at,
+    promotionEndsAt: row.promotion_ends_at,
+    promotionHeadline: row.promotion_headline,
     submittedAt: row.submitted_at,
     submittedByName: row.submitted_by_name,
     reviewedAt: row.reviewed_at,

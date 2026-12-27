@@ -10,6 +10,8 @@ import { getTeachingBySlug } from "@/lib/content";
 import { markdownToBlocks } from "@/lib/blocks";
 import { getActor } from "@/lib/auth/session";
 import { q, queryOne } from "@/lib/db";
+import { getAudioForTeachingSlug } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +32,7 @@ export async function generateMetadata({
 export default async function TeachingPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const teaching = await getTeachingBySlug(slug);
+  const linkedAudio = teaching ? await getAudioForTeachingSlug(slug).catch(() => []) : [];
   if (!teaching) notFound();
 
   const actor = await getActor().catch(() => null);
@@ -101,6 +104,16 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
       <div className="container-page grid gap-10 py-14 lg:grid-cols-[minmax(0,1fr)_320px]">
         <article className="min-w-0">
+          {linkedAudio.length > 0 && (
+            <section className="mb-8" data-testid="teaching-linked-audio">
+              <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this teaching</h2>
+              <div className="mt-4 space-y-4">
+                {linkedAudio.map((recording) => (
+                  <AudioPlayerCard key={recording.id} recording={recording} />
+                ))}
+              </div>
+            </section>
+          )}
           <Blocks blocks={blocks} />
 
           {teaching.contentStatus === "placeholder" && (
