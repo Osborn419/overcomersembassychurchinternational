@@ -96,7 +96,7 @@ export function RecoveryPanel({
         <strong className={remaining === 0 ? "text-fg" : "text-fg"}>{remaining}</strong> of {total}{" "}
         codes unused.
         {remaining === 0 && (
-          <span className="text-red-600"> No usable codes remain — generate a new batch.</span>
+          <span className="text-danger-fg"> No usable codes remain — generate a new batch.</span>
         )}
       </p>
 

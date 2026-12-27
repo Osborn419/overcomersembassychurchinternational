@@ -172,7 +172,7 @@ export default async function ReportsAdminPage({
             <tbody>
               {quizStats.map((row) => (
                 <tr key={row.quiz_title}>
-                  <td className="text-[12px] text-ink/85">{row.quiz_title}</td>
+                  <td className="text-[12px] text-fg-soft">{row.quiz_title}</td>
                   <td className="text-[12px] text-muted">{row.attempts}</td>
                   <td className="text-[12px] text-muted">{row.average ?? 0}%</td>
                   <td className="text-[12px] text-muted">{row.pass_rate ?? 0}%</td>
@@ -230,7 +230,7 @@ export default async function ReportsAdminPage({
             <tbody>
               {monthly.map((row) => (
                 <tr key={row.period}>
-                  <td className="text-[12px] text-ink/85">{row.period}</td>
+                  <td className="text-[12px] text-fg-soft">{row.period}</td>
                   <td className="text-[12px] text-muted">{row.members}</td>
                   <td className="text-[12px] text-muted">{row.attempts}</td>
                   <td className="text-[12px] text-muted">{row.average}%</td>

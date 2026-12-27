@@ -64,7 +64,7 @@ export default async function LivePage() {
       <div className="container-page grid gap-10 py-16 lg:grid-cols-[1fr_360px]">
         <div className="space-y-6">
           {showEmbed ? (
-            <div className="overflow-hidden rounded-2xl border border-rule bg-ink">
+            <div className="overflow-hidden rounded-2xl border border-rule bg-band">
               <div className="aspect-video w-full">
                 <iframe
                   src={stream!.embedUrl!}

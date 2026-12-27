@@ -249,7 +249,7 @@ export default async function MessagesAdminPage({
                   {formatInTimezone(row.created_at)}
                 </span>
               </div>
-              <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-ink/80">
+              <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-muted">
                 {row.subject ?? categoryLabel(row.category)} — {row.message.slice(0, 160)}
               </p>
               {nextStatuses(row.status).length === 0 && (

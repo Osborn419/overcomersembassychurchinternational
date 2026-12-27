@@ -15,7 +15,7 @@ export function AnnouncementTicker({ announcements }: { announcements: Announcem
           </span>
           Announcement
         </span>
-        <p className="min-w-0 flex-1 truncate text-[13px] text-ink/80">
+        <p className="min-w-0 flex-1 truncate text-[13px] text-muted">
           <span className="font-semibold text-fg">{lead.title}</span>
           {lead.body && <span className="text-muted"> — {lead.body}</span>}
         </p>

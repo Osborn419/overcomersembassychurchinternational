@@ -96,7 +96,7 @@ export default async function BranchesPage() {
                       <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
                         {label}
                       </dt>
-                      <dd className="mt-0.5 text-ink/85">{value}</dd>
+                      <dd className="mt-0.5 text-fg-soft">{value}</dd>
                     </div>
                   ))}
                 </dl>

@@ -16,7 +16,7 @@ export function ProgrammeMedia({
   return (
     <div className="space-y-4" data-testid="programme-media">
       {media.poster && (
-        <figure className="flex aspect-[4/5] max-h-[460px] w-full items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-4">
+        <figure className="flex aspect-[4/5] max-h-[460px] w-full items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-band p-3 sm:p-4">
           <img
             src={media.poster.url}
             alt={`Poster for ${title}`}
@@ -64,7 +64,7 @@ export function ProgrammeMedia({
               playsInline
               preload="metadata"
               poster={media.poster?.url}
-              className="w-full rounded-[14px] border border-rule bg-black"
+              className="w-full rounded-[14px] border border-rule bg-band"
             >
               Your browser cannot play this video.
             </video>

@@ -208,7 +208,7 @@ export default function HelpPage() {
               </div>
             </div>
 
-            <div className="mt-5 overflow-hidden rounded-[16px] border border-rule bg-black">
+            <div className="mt-5 overflow-hidden rounded-[16px] border border-rule bg-band">
               {/*
                 A real file in this repository, with a real poster and real
                 captions. If the file is ever missing, the tests fail — the page

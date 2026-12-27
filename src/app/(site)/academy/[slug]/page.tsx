@@ -235,7 +235,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
             {teaching.scriptureRefs.length > 0 && (
               <ul className="mt-3 space-y-1.5">
                 {teaching.scriptureRefs.map((reference) => (
-                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-ink/80">
+                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-muted">
                     <span className="h-1 w-1 rounded-full bg-gold" />
                     {reference}
                   </li>

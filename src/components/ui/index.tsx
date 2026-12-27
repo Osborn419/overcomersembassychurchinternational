@@ -13,7 +13,10 @@ export function Badge({
   const tones: Record<string, string> = {
     neutral: "bg-surface text-muted border-rule",
     gold: "bg-[color-mix(in oklab,var(--color-gold) 14%,var(--t-surface))] text-[color:var(--t-accent)] border-[color-mix(in oklab,var(--color-gold) 50%,var(--t-surface))]",
-    ink: "bg-ink text-mist border-ink",
+    /* Was `bg-ink text-mist`: a permanently dark chip that read as a dark
+       patch in Light mode. The accent pill carries the same "strongest
+       emphasis" weight, from the theme's own tokens, in both themes. */
+    ink: "bg-accent text-accent-fg border-accent",
     pending:
       "bg-warn-bg text-warn-fg border-warn-bd",
     success: "bg-ok-bg text-ok-fg border-ok-bd",
@@ -53,17 +56,17 @@ export function SectionHeading({
   return (
     <div className={`${align === "center" ? "mx-auto max-w-2xl text-center" : "max-w-2xl"}`}>
       {eyebrow && (
-        <p className={`eyebrow mb-3 ${light ? "text-gold-soft" : ""}`}>{eyebrow}</p>
+        <p className={`eyebrow mb-3 ${light ? "text-band-accent" : ""}`}>{eyebrow}</p>
       )}
       <h2
         className={`text-[1.75rem] leading-[1.15] sm:text-[2.125rem] ${
-          light ? "text-white" : "text-fg"
+          light ? "text-band-fg" : "text-fg"
         }`}
       >
         {title}
       </h2>
       {intro && (
-        <p className={`mt-4 text-[0.9375rem] leading-relaxed ${light ? "text-white/70" : "text-muted"}`}>
+        <p className={`mt-4 text-[0.9375rem] leading-relaxed ${light ? "text-band-muted" : "text-muted"}`}>
           {intro}
         </p>
       )}
@@ -180,7 +183,9 @@ export function Notice({
   children: ReactNode;
 }) {
   const tones = {
-    info: "border-sky-200 bg-sky-50 text-sky-950",
+    /* Info used to be hard-coded Tailwind sky colours — a permanently light
+       blue box inside Dark pages. It now has real theme tokens like the rest. */
+    info: "border-info-bd bg-info-bg text-info-fg",
     success: "border-ok-bd bg-ok-bg text-ok-fg",
     error: "border-danger-bd bg-danger-bg text-danger-fg",
     warning: "border-warn-bd bg-warn-bg text-warn-fg",
@@ -225,7 +230,7 @@ export function ProgressBar({ value, label }: { value: number; label?: string })
         </div>
       )}
       <div
-        className="h-2 w-full overflow-hidden rounded-full bg-[color-mix(in_oklab,var(--color-line)_60%,white)]"
+        className="h-2 w-full overflow-hidden rounded-full bg-[color-mix(in_oklab,var(--color-line)_60%,var(--t-surface))]"
         role="progressbar"
         aria-valuenow={clamped}
         aria-valuemin={0}

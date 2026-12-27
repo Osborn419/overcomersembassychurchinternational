@@ -48,7 +48,7 @@ export default async function PortalPrayerPage() {
                       {formatInTimezone(request.createdAt)}
                     </span>
                   </div>
-                  <p className="mt-2 whitespace-pre-line text-[12.5px] leading-relaxed text-ink/85">
+                  <p className="mt-2 whitespace-pre-line text-[12.5px] leading-relaxed text-fg-soft">
                     {request.body}
                   </p>
                   {request.pastoralNote && (

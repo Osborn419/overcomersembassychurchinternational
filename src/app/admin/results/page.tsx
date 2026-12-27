@@ -105,7 +105,7 @@ export default async function ResultsAdminPage({
                     <p className="font-medium text-fg">{attempt.full_name}</p>
                     <p className="text-[11px] text-muted">{attempt.email}</p>
                   </td>
-                  <td className="text-[12px] text-ink/85">{attempt.quiz_title}</td>
+                  <td className="text-[12px] text-fg-soft">{attempt.quiz_title}</td>
                   <td className="text-[12px] text-muted">#{attempt.attempt_no}</td>
                   <td className="text-[12.5px] font-semibold text-fg">
                     {attempt.score_percent != null ? `${attempt.score_percent}%` : "—"}

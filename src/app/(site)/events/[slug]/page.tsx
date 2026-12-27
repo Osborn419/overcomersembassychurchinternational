@@ -233,7 +233,7 @@ title={displayProgrammeTitle(entry.title)}
             {media.poster && (
               /* The stored asset is already sized and compressed; it is served
                  from an immutable URL, so no optimiser pass is needed. */
-              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-navy p-3 sm:p-5">
+              <figure className="flex items-center justify-center overflow-hidden rounded-[18px] border border-[color:var(--t-band-rule)] bg-band p-3 sm:p-5">
                 <img
                   src={media.poster.url}
                   alt={`Poster for ${displayProgrammeTitle(event.title)}`}
@@ -273,7 +273,7 @@ title={displayProgrammeTitle(entry.title)}
                     controls
                     playsInline
                     preload="metadata"
-                    className="mt-4 w-full rounded-[14px] border border-rule bg-black"
+                    className="mt-4 w-full rounded-[14px] border border-rule bg-band"
                   >
                     Your browser cannot play this video.
                   </video>

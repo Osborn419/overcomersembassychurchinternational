@@ -30,7 +30,7 @@ export function CrestPanel({
   return (
     <div
       className={[
-        "relative isolate flex h-full w-full flex-col items-center justify-center overflow-hidden bg-ink text-center",
+        "relative isolate flex h-full w-full flex-col items-center justify-center overflow-hidden bg-band text-center",
         scale.pad,
         scale.gap,
         className,
@@ -46,16 +46,16 @@ export function CrestPanel({
         }}
       />
       {/* Engraved double rule frame. */}
-      <div aria-hidden className="pointer-events-none absolute inset-3 rounded-[16px] border border-white/[0.08]" />
-      <div aria-hidden className="pointer-events-none absolute inset-[14px] rounded-[13px] border border-white/[0.04]" />
+      <div aria-hidden className="pointer-events-none absolute inset-3 rounded-[16px] border border-[color-mix(in_oklab,var(--t-band-fg)_14%,transparent)]" />
+      <div aria-hidden className="pointer-events-none absolute inset-[14px] rounded-[13px] border border-[color-mix(in_oklab,var(--t-band-fg)_7%,transparent)]" />
 
-      <LogoMark size={scale.mark} className="text-gold-soft" decorative />
+      <LogoMark size={scale.mark} className="text-band-accent" decorative />
 
       <div className="flex flex-col items-center">
-        <p className="text-[9.5px] font-semibold uppercase tracking-[0.34em] text-gold-soft">
+        <p className="text-[9.5px] font-semibold uppercase tracking-[0.34em] text-band-accent">
           {CHURCH.headPastor.title}
         </p>
-        <p className={`mt-3 font-display leading-[1.15] text-white ${scale.name}`}>
+        <p className={`mt-3 font-display leading-[1.15] text-band-fg ${scale.name}`}>
           {CHURCH.headPastor.name}
         </p>
       </div>
@@ -63,10 +63,10 @@ export function CrestPanel({
       <span aria-hidden className={`h-px ${scale.rule} bg-gold/40`} />
 
       <div className="flex flex-col items-center">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#e4ce9b]">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-band-accent">
           {CHURCH.motto}
         </p>
-        <p className={`mt-2.5 max-w-[24ch] text-white/55 ${scale.sub}`}>{CHURCH.name}</p>
+        <p className={`mt-2.5 max-w-[24ch] text-band-muted ${scale.sub}`}>{CHURCH.name}</p>
       </div>
     </div>
   );

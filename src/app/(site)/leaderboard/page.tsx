@@ -141,7 +141,7 @@ export default async function PublicLeaderboardPage({
                     {rest.map((entry) => (
                       <tr key={entry.rank}>
                         <td className="text-[12px] font-semibold text-fg">{entry.rank}</td>
-                        <td className="text-[12.5px] text-ink/85">{entry.displayName}</td>
+                        <td className="text-[12.5px] text-fg-soft">{entry.displayName}</td>
                         <td className="text-[12px] text-muted">{entry.points}</td>
                         <td className="text-[12px] text-muted">{entry.quizzesCompleted}</td>
                         <td className="text-[12px] text-muted">{entry.bestPercent}%</td>

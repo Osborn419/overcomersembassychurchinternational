@@ -118,7 +118,7 @@ export function AttemptRunner({
             {secondsLeft != null && (
               <div
                 className={`rounded-full px-3 py-1.5 text-[12.5px] font-semibold tabular-nums ${
-                  urgent ? "text-danger-fg text-danger-fg" : "bg-ink text-white"
+                  urgent ? "text-danger-fg" : "bg-accent text-accent-fg"
                 }`}
                 role="timer"
                 aria-live="off"
@@ -192,7 +192,7 @@ export function AttemptRunner({
                         onChange={() => toggle(question, option.id)}
                         className="mt-0.5 h-4 w-4 accent-[var(--t-accent)]"
                       />
-                      <span className="text-[14px] leading-relaxed text-ink/90">{option.label}</span>
+                      <span className="text-[14px] leading-relaxed text-fg-soft">{option.label}</span>
                     </label>
                   );
                 })}
@@ -218,7 +218,7 @@ export function AttemptRunner({
                       aria-current={itemIndex === index ? "step" : undefined}
                       className={`h-1.5 rounded-full transition-all ${
                         itemIndex === index
-                          ? "w-6 bg-ink"
+                          ? "w-6 bg-accent"
                           : (answers[item.id]?.length ?? 0) > 0
                             ? "w-3 bg-gold"
                             : "w-3 bg-line"

@@ -48,17 +48,17 @@ export default async function PortalDashboard() {
   return (
     <div className="space-y-6">
       {/* Greeting */}
-      <section className="relative overflow-hidden rounded-2xl border border-rule bg-ink px-6 py-7 text-white sm:px-8">
+      <section className="relative overflow-hidden rounded-2xl border border-[color:var(--t-band-rule)] bg-band px-6 py-7 text-band-fg sm:px-8">
         <div className="grain absolute inset-0" />
         <div className="relative flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-gold-soft">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-band-accent">
               {greeting}, {firstName}
             </p>
             <h1 className="mt-2 font-display text-[1.65rem] leading-tight sm:text-[2rem]">
               Welcome back to the Embassy.
             </h1>
-            <p className="mt-2 max-w-lg text-[13.5px] leading-relaxed text-white/60">
+            <p className="mt-2 max-w-lg text-[13.5px] leading-relaxed text-band-muted">
               {learning.rank
                 ? `You are ranked #${learning.rank} of ${learning.totalRanked} for ${periodLabel(period)} with ${learning.monthPoints} points.`
                 : `You have ${learning.monthPoints} points so far in ${periodLabel(period)}. Complete an assessment to join the ranking.`}
@@ -66,12 +66,12 @@ export default async function PortalDashboard() {
           </div>
           <div className="flex shrink-0 gap-6">
             <div>
-              <p className="font-display text-3xl text-gold-soft">{learning.completed}</p>
-              <p className="text-[11px] text-white/50">Teachings done</p>
+              <p className="font-display text-3xl text-band-accent">{learning.completed}</p>
+              <p className="text-[11px] text-band-muted">Teachings done</p>
             </div>
             <div>
-              <p className="font-display text-3xl text-gold-soft">{learning.monthPoints}</p>
-              <p className="text-[11px] text-white/50">Points this month</p>
+              <p className="font-display text-3xl text-band-accent">{learning.monthPoints}</p>
+              <p className="text-[11px] text-band-muted">Points this month</p>
             </div>
           </div>
         </div>
@@ -180,7 +180,7 @@ export default async function PortalDashboard() {
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-subtle text-[10px] font-bold text-fg">
                       {entry.rank}
                     </span>
-                    <span className="flex-1 truncate text-[12px] text-ink/85">{entry.displayName}</span>
+                    <span className="flex-1 truncate text-[12px] text-fg-soft">{entry.displayName}</span>
                     <span className="text-[11px] font-semibold text-gold-deep">{entry.points}</span>
                   </li>
                 ))}
