@@ -1,5 +1,9 @@
 name: Probe pg_ctl under Windows PowerShell 5.1 (temporary diagnostic)
 on:
+  push:
+    paths:
+      - ".github/probe/**"
+      - ".github/workflows/backup-drill-probe.yml"
   workflow_dispatch:
 permissions:
   contents: read
