@@ -1032,6 +1032,10 @@ DROP SCHEMA IF EXISTS public CASCADE;
         if ($pipe.TimedOut -or $restoreExit -ne 0) {
             $reason = 'pg_restore exit ' + $restoreExit
             if ($pipe.TimedOut) { $reason = 'the restore did not finish within 2 hours' }
+            if (Test-Path -LiteralPath $sevenZipLog) {
+                $sevenZipTail = @(Get-Content -LiteralPath $sevenZipLog -Tail 6 -ErrorAction SilentlyContinue) -join ' | '
+                if ($sevenZipTail) { Write-Note ('7-Zip said: ' + $sevenZipTail) }
+            }
             Stop-Run -Code 5 -Message ('The archive did not restore (' + $reason + '). Logs: ' + $pgRestoreLog + ' and ' + $sevenZipLog + '. It is not a proven backup.')
         }
         Add-Check -Name 'archive restored into a disposable database' -Ok $true -Detail ('port ' + $RestorePort + ', pg_restore 0')
@@ -1203,7 +1207,10 @@ finally {
     }
     else {
         try {
-            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $ToolLogDir -KeepWork:$KeepRestoreCluster.IsPresent
+            # The tool logs are evidence of a failed run, so they are kept unless the run succeeded.
+            $keepLogs = ''
+            if ($null -eq $failureMessage) { $keepLogs = $ToolLogDir }
+            $cleanup = Invoke-ClusterCleanup -Clusters $clusters -PgCtlPath $PgCtl -WorkRoot $WorkRoot -ToolLogDir $keepLogs -KeepWork:$KeepRestoreCluster.IsPresent
         }
         catch {
             Write-Note ('Cleanup itself failed: ' + $_.Exception.Message)
