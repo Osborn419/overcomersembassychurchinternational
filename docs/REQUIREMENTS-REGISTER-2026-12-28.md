@@ -1,0 +1,297 @@
+# OECI — Authoritative Requirements Register & Consolidated Implementation Plan
+
+_Date: 2026-12-28 · Branch: `arena/9b9632cd-overcomersembassychurchinterna` · HEAD `35573a2`_
+_Supersedes: `docs/MASTER-REQUIREMENTS-TRACKER.md` as the single source of truth for status (its factual baseline is preserved and reconciled here, not discarded)._
+
+## 0. Status vocabulary (used consistently in this register)
+
+| Status | Meaning |
+| --- | --- |
+| **Live** | Implemented, verified by automated tests and/or evidence, and functioning in the deployed production build (or, where noted, the PR #22 branch awaiting deployment). |
+| **Verified locally** | Implemented and passing automated tests on the current branch; not yet redeployed to production. |
+| **Partial** | A meaningful subset is implemented; the requirement is not yet complete. |
+| **Absent** | No implementation exists in the repository. |
+| **Blocked (external)** | Implementation is code-complete or stubbed but cannot become fully functional without an external provider credential, account, or approval that the church must supply. No cost is incurred by the project. |
+
+---
+
+## 1. PR #36 integration — confirmed
+
+**PR #36 was successfully integrated into PR #22's source branch.**
+
+- PR #36 (`53ac16e948650dc954a8b40e6b62569b4c055aa5`, "Harden migration 014: close function execution and creator-role default privileges") was **MERGED** via `gh pr merge 36 --merge` at 2026-12-28T18:21:33Z.
+- Merge commit: **`b26f57c093e3579d04743607d7c40aaa327c5f5c`** into `arena/db6a8615-overcomersembassychurchinterna` (the PR #22 source branch).
+- Verified: `53ac16e` is an ancestor of the PR #22 source branch; PR #22 remains OPEN against `main`, head advanced `ccf4257..b26f57c`.
+- Checks at merge time: 19 passed, 1 skipped, 0 failed.
+- **No merge into `main`, no deployment, no production migration, no production secret change.** All standing boundaries respected.
+
+---
+
+## 2. Authoritative requirements register
+
+The 19 numbered requirements below are the user's explicit additional requirements. Each is reconciled against the actual repository. Section 3 lists the pre-existing tracker requirements that remain active (requirement 19: "all additional existing requirements and previously recorded OECI decisions").
+
+### REQ-1 — Real payment checkout (Mobile Money + cards), secure verification, receipts, finance reconciliation
+- **Acceptance criteria:** Donors can pay via the two approved MTN Mobile Money accounts and via an approved card/hosted-checkout provider; every payment is verified through a signed webhook (no hand-entered provider records); donors receive a receipt; finance records reconcile against provider records; no card data is stored on the platform.
+- **Evidence in repo:** `src/lib/ops/finance.ts` implements the finance record model, signed-webhook verification path, receipt logic and reconciliation scaffolding. `providerStatus()` returns `liveCheckoutEnabled: false` — the provider adapter is a **stub with no credentials** (lines ~216–245). The giving page `src/app/(site)/giving/page.tsx` publishes the two approved MTN MoMo accounts with registered names and a safety notice. No live checkout provider is wired.
+- **Status:** **Blocked (external)** — MoMo account display is Live; the card/hosted-checkout provider, merchant account, and signing secret are not configured.
+- **Remains to make fully functional:** Church-supplied payment-provider merchant account + API key/signing secret; wire the provider adapter to the real signed-webhook endpoint; enable `liveCheckoutEnabled` only after the church approves; receipt delivery wiring; production reconciliation job.
+- **Verification:** Automated — provider adapter unit tests with a locally generated secret (already present); signed-webhook integration test. Real-world — a sandbox/test-mode provider transaction end-to-end, receipt issued, reconciliation matches.
+- **Cost / credentials:** Payment-provider merchant account and API key (church-owned; no project cost).
+
+### REQ-2 — Google OAuth sign-in, secure account linking, password recovery
+- **Acceptance criteria:** Visitors can sign in with Google; accounts can be securely linked; password recovery works.
+- **Evidence in repo:** Auth exists at `src/lib/auth/` (`actions.ts`, `guards.ts`, `session.ts`). Email/password auth, MFA and recovery codes are Live (tracker AUTH-1). **Google/OAuth is NOT wired** — grep confirms no `google`/`oauth` import in `src/lib/auth` or `(auth)`.
+- **Status:** **Absent / Blocked (external)** — OAuth adapter absent; Google OAuth client ID/secret not configured.
+- **Remains:** OAuth adapter implementation; Google OAuth client credentials; account-linking flow; ensure recovery-code and MFA flows remain intact when OAuth is added.
+- **Verification:** Automated — OAuth adapter unit tests (mocked token exchange). Real-world — a sandbox Google OAuth sign-in, link/unlink, and recovery flow.
+- **Cost / credentials:** Google OAuth client ID + secret (free; church-owned Google account).
+
+### REQ-3 — Animated audio-reactive visualiser on every audio player
+- **Acceptance criteria:** Every audio player shows a real, audio-reactive visualiser that animates during playback, pauses correctly when playback stops/seeks, and respects `prefers-reduced-motion`.
+- **Evidence in repo:** `src/components/audio/audio-player.tsx` (256 lines) currently has only a **decorative** waveform (deterministic heights derived from recording id) and a CSS-animated equalizer that is **NOT audio-reactive**. It correctly has no autoplay, native controls, `aria-hidden` decorative visuals, and full `prefers-reduced-motion` handling.
+- **Status:** **Partial** — the player chrome and reduced-motion handling exist; the audio-reactive engine is absent.
+- **Remains:** Add a Web Audio `AnalyserNode`-based visualiser wired to the element's play/pause/seek events; keep the reduced-motion path intact (static or simplified visual when the user opts out); ensure it works on every player surface (`/audio`, `/sermons`, sermon detail, programme "listen again").
+- **Verification:** Automated — component tests asserting the analyser wiring, pause-on-stop, and reduced-motion branch. Real-world — visual/manual sign-off in a browser (no headless renderer in sandbox; human step required).
+- **Cost / credentials:** None.
+
+### REQ-4 — Professional standalone OECI logo symbol (search/tabs/app icons)
+- **Acceptance criteria:** A professional standalone square logo symbol for search results, browser tabs and app icons — **NOT a rectangular picture of the logo** — kept separate from the full website logo lockup and from social-sharing (OG) artwork.
+- **Evidence in repo:** `public/icons/` contains `icon-192.png`, `icon-512.png`, `maskable-512.png`, `favicon-32.png`, `apple-touch-icon.png` (180×180), `logo-mark.svg`. Pixel analysis (sharp): 192/512/maskable/favicon are the **vertical logo emblem on an opaque navy `#070B16` square** (mark bbox ≈ 33%×68% centred — a rectangular picture of the logo, which the requirement forbids). `apple-touch-icon` is transparent with the same mark centred. `logo-mark.svg` is the full 47:97 official crescent "O" mark (fill `#FFFFFF`, no background). `src/app/layout.tsx` metadata references only the PNGs; `public/manifest.webmanifest` lists the PNGs plus `logo-mark.svg` and `"purpose":"maskable"` on maskable-512. `src/components/brand/logo.tsx` exposes `MARK_ASPECT`, `markWidth()`, `LogoMark`, `LogoLockup`.
+- **Status:** **Partial / Absent (symbol)** — icon assets exist but the standalone square symbol derived from the crescent "O" geometry, separate from the lockup and OG artwork, is not yet produced.
+- **Remains:** Design and export a compact square standalone symbol (single crescent "O" mark, square-safe, with safe-zone padding for maskable); wire it into `layout.tsx` metadata icons and `manifest.webmanifest`; keep it distinct from the full `LogoLockup` and from OG/social artwork.
+- **Verification:** Automated — asset existence/size checks; metadata references. Real-world — visual sign-off across light/dark tabs, search results, install prompt (human step).
+- **Cost / credentials:** None.
+
+### REQ-5 — Professional sermon/audio/video/livestream/media-library experiences
+- **Acceptance criteria:** Sermons, audio, video and livestream pages are professional, cohesive experiences; the media library is complete and polished.
+- **Evidence in repo:** `src/app/(site)/sermons`, `/audio`, `/live`, sermon detail `[slug]` and `src/components/audio/audio-player.tsx` exist. Chunked, type-sniffed media upload is Live. Video embed resolution via `src/lib/video.ts`. **Livestream channel is not implemented** (tracker). Audio visualiser is decorative-only (see REQ-3).
+- **Status:** **Partial** — sermon/audio/video library surfaces are Live; livestream channel and the audio-reactive visualiser are gaps.
+- **Remains:** Livestream channel/page; wire the REQ-3 visualiser; ensure media-library polish and empty-state professionalism (PART 4 applied).
+- **Verification:** Automated — page/component tests. Real-world — visual + playback sign-off (human step).
+- **Cost / credentials:** Livestream platform (external; see §5).
+
+### REQ-6 — Media and Promotions Manager, campaign scheduling, placements, publishing approvals
+- **Acceptance criteria:** An admin Media & Promotions Manager supports campaign scheduling, placement management and publishing approval workflows.
+- **Evidence in repo:** `src/app/media/[id]/[name]/route.ts` and gallery components exist (media serving). Admin media and approval surfaces exist. The full **Media & Promotions Manager** (campaigns, placements, scheduled publishing) is recorded as **not implemented** (tracker).
+- **Status:** **Absent (Manager)** — media serving Live; the Manager, campaign scheduling, placements and publishing-approval workflow for promotions are not implemented.
+- **Remains:** Build the Media & Promotions Manager: campaign entity, scheduling, placement model, publishing approval gate (reusing the existing approvals infrastructure).
+- **Verification:** Automated — manager action/store tests. Real-world — admin workflow sign-off.
+- **Cost / credentials:** None.
+
+### REQ-7 — Complete membership, visitor, attendance, ministry, department, finance, church administration
+- **Acceptance criteria:** Full admin coverage of membership, visitors, attendance, ministries, departments, finance and general church administration.
+- **Evidence in repo:** `src/app/admin/` has academy, activity, administrators, announcements, approvals, attendance, audio, branches, content, events, faq, giving, live, members, messages, pastor, prayer, recognition, reports, results, security, settings. `src/lib/ops/` has attendance, visitors, live, faq, testimonies, finance. Membership/visitor/attendance/finance admin is broadly Live. **Department admin CRUD is recorded as not implemented** (tracker).
+- **Status:** **Partial** — most admin surfaces Live; department admin CRUD is the gap.
+- **Remains:** Department admin CRUD; close any remaining gaps in ministry/department administration.
+- **Verification:** Automated — admin action tests, RBAC permission checks. Real-world — admin walkthrough.
+- **Cost / credentials:** None.
+
+### REQ-8 — Offline attendance recording + reliable sync on reconnection
+- **Acceptance criteria:** Attendance can be recorded offline; records sync reliably when connectivity returns, with no loss or duplication.
+- **Evidence in repo:** `src/lib/attendance/offline-queue.ts` + `offline-sync.ts` with tests (`offline-queue.test.ts`, `offline-sync.test.ts`). Recorded **Live** in the tracker.
+- **Status:** **Live (Verified locally)** — offline queue and sync implemented and tested.
+- **Remains:** None material; production redeploy of PR #22 to make it live in production.
+- **Verification:** Automated — offline-queue/sync tests (present). Real-world — device-offline then reconnect scenario.
+- **Cost / credentials:** None.
+
+### REQ-9 — Full notifications centre, preferences, delivery queues, email and SMS
+- **Acceptance criteria:** A notifications centre with user preferences, delivery queues, and email + SMS delivery.
+- **Evidence in repo:** `src/app/portal/notifications/page.tsx` (centre, list, mark-read). `src/lib/messages/` has `store.ts` (delivery pipeline), `email.ts` (email transport — **not configured, nothing sent today**, decision X15 open), `routing.ts`, `resilience.ts`, `spam.ts`, `types.ts`. SMS gateway is **not implemented** (tracker).
+- **Status:** **Partial / Blocked (external)** — centre and queue scaffolding Live; email transport requires an approved provider/sending domain; SMS gateway absent.
+- **Remains:** Email provider + sending domain (church decision X15); SMS gateway adapter; user preference controls.
+- **Verification:** Automated — message store/routing tests (present). Real-world — a delivered email/SMS in a test environment.
+- **Cost / credentials:** Email provider (free-tier available); SMS gateway (cost; church-owned account).
+
+### REQ-10 — Public OECI Church Assistant grounded strictly in approved church info
+- **Acceptance criteria:** A public church assistant that answers strictly from approved church information; the most suitable free/low-cost provider is investigated and used.
+- **Evidence in repo:** `src/lib/assistant/` — `policy.ts`, `knowledge.ts` (approved facts + an explicit "NOT SUPPLIED — say this rather than inventing" list), `provider.ts` (modular adapter supporting `openai`/`anthropic`, `providerStatus()` reports `configured: false` when no key is present), `feature.ts`. Assistant shell is Live; **AI provider key is Blocked (AI-2)** (tracker).
+- **Status:** **Blocked (external)** — assistant shell, grounding policy and provider adapter implemented; no provider key configured.
+- **Remains:** Church-supplied free/low-cost AI provider key (e.g. a free-tier OpenAI/Anthropic/Ollama endpoint); wire `providerStatus` to live; keep the grounding/no-invention policy enforced.
+- **Verification:** Automated — `assistant.test.ts`, `provider.test.ts`, `knowledge.ts` grounding tests (present). Real-world — assistant Q&A over approved facts only.
+- **Cost / credentials:** AI provider API key (free tier available; church-owned).
+
+### REQ-11 — Academy, member learning, AI quiz generation with admin review/approval before publication
+- **Acceptance criteria:** The Academy supports member learning; AI generates quizzes; quizzes require admin review/approval before they are published to members.
+- **Evidence in repo:** `src/app/admin/academy/` (page, quizzes, teachings). `src/lib/academy/` — `actions.ts`, `quiz-generation.ts` (+ test), `marking.ts` (+ test), `best-scores.ts` (+ test). Academy, leaderboard, results Live. AI quiz generation with admin approval gate is implemented.
+- **Status:** **Live (Verified locally)** — quiz generation, marking, approval gating and best-scores implemented and tested.
+- **Remains:** None material; depends on REQ-10's provider key for live AI generation.
+- **Verification:** Automated — `quiz-generation.test.ts`, `marking.test.ts`, `best-scores.test.ts` (present). Real-world — admin generate → review → publish flow.
+- **Cost / credentials:** AI provider key (shared with REQ-10).
+
+### REQ-12 — Pastor biography and leadership administration with Head Pastor approval controls
+- **Acceptance criteria:** Pastor biography and leadership administration exist, with the established Head Pastor approval controls.
+- **Evidence in repo:** `src/app/admin/pastor/` (`page.tsx`, `[key]`), `src/lib/pastor/` (`source.ts`, `store.ts`, `state.ts`, `public-page.ts`, `source-note.ts` + tests). Head Pastor name/title/portraits Live. Biography workflow and Head Pastor approval controls recorded in tracker §11.
+- **Status:** **Live (Verified locally)** — pastor administration and approval controls implemented and tested.
+- **Remains:** None material; full approved biography text still awaits church supply (see CONTENT-CHECKLIST), but the workflow and controls are complete.
+- **Verification:** Automated — `pastor.test.ts`, `public-page.test.ts` (present). Real-world — admin biography edit + Head Pastor approval flow.
+- **Cost / credentials:** None.
+
+### REQ-13 — Programmes, events, calendars, event registration, media publishing and approval workflows
+- **Acceptance criteria:** Programmes, events, calendars, event registration, and media publishing/approval workflows all function.
+- **Evidence in repo:** Programme/event publishing Live. `src/app/(site)/events/[slug]` + `registerForEvent` in `src/lib/actions/public.ts` (event registration with capacity checks). `src/components/site/programme-calendar.tsx`, `programme-strip.tsx`, `programme-countdown.tsx`. Admin approvals Live. Media publishing approval workflows exist.
+- **Status:** **Live (Verified locally)** — programmes, events, calendars, registration and approval workflows implemented and tested.
+- **Remains:** None material.
+- **Verification:** Automated — programme/event/registration tests (present). Real-world — registration end-to-end.
+- **Cost / credentials:** None.
+
+### REQ-14 — Testimonies, private prayer requests, contact inbox, visitor follow-up
+- **Acceptance criteria:** Testimonies, private prayer requests, a contact inbox, and visitor follow-up all function.
+- **Evidence in repo:** `src/app/admin/testimonies/page.tsx`, `src/app/admin/prayer/page.tsx`, `src/app/admin/messages/` (inbox + `[id]`), `src/lib/ops/visitors.ts` (visitor follow-up), `src/lib/messages/` (inbox + email adapter). Contact + prayer intake Live (tracker). Testimonies admin exists.
+- **Status:** **Live (Verified locally)** — testimonies, prayer, contact inbox and visitor follow-up implemented.
+- **Remains:** Email delivery of contact notifications gated on REQ-9's email provider.
+- **Verification:** Automated — message/visitor/prayer tests (present). Real-world — inbox triage + follow-up walkthrough.
+- **Cost / credentials:** Email provider (shared with REQ-9).
+
+### REQ-15 — Branch management, service schedules, international timezone support, multi-language readiness
+- **Acceptance criteria:** Branch management, service schedules, international timezone support, and multi-language readiness.
+- **Evidence in repo:** `src/app/admin/branches/` (branch management). Service schedules in `src/lib/church.ts` (`WEEKLY_SERVICES`, Africa/Accra). Timezone-correct rendering via `formatInTimezone` across pages; `programme-countdown.tsx` is timezone-correct. Multi-language: the site is single-language (English); no i18n/routing is implemented.
+- **Status:** **Partial** — branch management, schedules and timezone support Live; multi-language readiness absent.
+- **Remains:** International timezone handling is solid for display; multi-language readiness (i18n infrastructure, translation pipeline) is the gap.
+- **Verification:** Automated — timezone formatting tests (present). Real-world — cross-timezone schedule/countdown review.
+- **Cost / credentials:** Translation (church-supplied; no tool cost).
+
+### REQ-16 — Installable PWA, offline experience, mobile usability, future Android/iOS apps
+- **Acceptance criteria:** Installable PWA, offline experience, mobile usability, and a path to future Android/iOS apps.
+- **Evidence in repo:** `public/manifest.webmanifest`, `public/sw.js` (service worker), `src/components/site/pwa-register.tsx`, `manifest` referenced in `layout.tsx`. PWA recorded Live (tracker). Service worker caching of `/portal /admin /account /login` must **not** be reintroduced (DESIGN-REQUIREMENT constraint). App store accounts for native apps are **Blocked (MOB-1/2)**.
+- **Status:** **Partial / Blocked (external, native)** — PWA installable + offline Live; native app stores not configured.
+- **Remains:** Keep PWA install prompt and offline shell; future native apps require app-store accounts (separate, church-owned).
+- **Verification:** Automated — PWA/manifest/service-worker tests. Real-world — install + offline load on mobile (human step).
+- **Cost / credentials:** App store developer accounts (church-owned; no project cost).
+
+### REQ-17 — Complete reports, exports, audit trails, permissions, security, verified backups and restoration
+- **Acceptance criteria:** Reports, exports, audit trails, permissions, security, and verified backups + restoration.
+- **Evidence in repo:** `src/app/admin/reports/` (page + export), `src/lib/audit.ts`, `src/lib/rbac.ts` (29 permissions, 8 admin roles + member), security headers, migration 014 hardening (now integrated). Backup runbooks/scripts and remote backup hardening Live (tracker §12a–12e). Production RLS migration **010 pending** (tracker — production DB ledger stops at 009 + 011).
+- **Status:** **Partial / Blocked (production)** — reports/exports/audit/permissions/security implemented; production RLS migration 010 is a production-gated step (not to be applied now); verified backups live but production evidence/Stage 0 pending.
+- **Remains:** Production RLS migration 010 (production-gated, not now); production backup evidence sign-off; restore rehearsal.
+- **Verification:** Automated — `rls.test.ts`, `migration-inventory.test.ts`, audit/RBAC tests (present). Real-world — restore rehearsal + backup verification (production, gated).
+- **Cost / credentials:** None (production-gated steps only).
+
+### REQ-18 — Professional website branding, favicon/site identity, search visibility, social previews, accessibility, responsive design, performance
+- **Acceptance criteria:** Professional branding, favicon/site identity, SEO/search visibility, social previews, accessibility (WCAG 2.2 AA), responsive design, and performance.
+- **Evidence in repo:** Navy-gold design system, themes, `src/components/site/json-ld.tsx` (SEO/structured data), favicon/icon assets (see REQ-4), social preview wiring, responsive mobile-first layout, accessibility handling (reduced motion, `aria-hidden` decorative, roles). DESIGN-REQUIREMENT mandates WCAG 2.2 AA and performance budget. PART 4 public-language standard applied this session.
+- **Status:** **Live (Verified locally)** — branding, favicon, SEO, social, accessibility, responsive, performance implemented. Logo symbol refinement pending (REQ-4).
+- **Remains:** REQ-4 standalone symbol; keep the visual redesign gated on the official logo (DESIGN-REQUIREMENT).
+- **Verification:** Automated — public-audit/editorial-notes/accessibility tests (present). Real-world — visual + accessibility audit (human step; no headless renderer in sandbox).
+- **Cost / credentials:** None.
+
+### REQ-19 — All additional existing requirements and previously recorded OECI decisions
+- **Acceptance criteria:** Do not restrict to the 18 numbered items; reconcile every previously recorded OECI requirement and decision.
+- **Evidence in repo:** Consolidated from `docs/MASTER-REQUIREMENTS-TRACKER.md` §3.1–3.13 and §12–13, `docs/PROJECT-CONTEXT.md`, `docs/CONTENT-CHECKLIST.md`, `docs/DESIGN-REQUIREMENT.md`, `docs/OPERATIONS.md`. All prior statuses (Live/Verified locally/Partial/Not implemented/Blocked) are preserved and reflected in REQ-1–18 above and in §3 below.
+- **Status:** Reconciled — see §3 for the preserved baseline of previously recorded requirements.
+- **Remains:** See §4 (gaps) and §6 (sequence).
+
+---
+
+## 3. Previously recorded requirements preserved (baseline, not discarded)
+
+The following pre-existing tracker requirements remain active and are carried forward. They are summarised here so nothing is silently dropped; the authoritative per-requirement detail lives in the tracker and is reconciled in §2.
+
+**Live / Verified locally (already implemented, evidence in tests):**
+- Programme & event publishing, announcements, navy-gold design system, themes, mobile homepage, photographs, help centre, SEO/structured data, PWA install, pastor name/title/portraits, services/directions, media upload (chunked, type-sniffed), AI assistant shell, email/password auth + MFA + recovery codes, portal/academy/leaderboard/results, MoMo account display, permissions/RBAC/audit, contact + prayer intake, security headers, contact-message reliability, backup runbooks/scripts, offline attendance queue + sync, release gate, production backup script, remote backup hardening.
+- Academy, quiz generation/marking/approval, best-scores, pastor administration/approval controls, event registration, testimonies/prayer/visitor follow-up, reports/exports, branch management, timezone-correct schedules/countdowns.
+
+**Blocked (external — church must supply):**
+- AI provider key (AI-2 → REQ-10/11), online giving merchant account (GIVE-2/3 → REQ-1), Google OAuth (AUTH-2 → REQ-2), email provider for password reset/message notifications (AUTH-3, MSG-3 → REQ-9/14), SMS gateway (REQ-9), app store accounts (MOB-1/2 → REQ-16), production RLS migration 010 (REQ-17, production-gated), production backup evidence/Stage 0 (REQ-17, production-gated).
+
+**Not implemented (gaps → §4):**
+- Livestream channel (REQ-5), Media & Promotions Manager (REQ-6), department admin CRUD (REQ-7), notifications delivery queues/preferences + SMS (REQ-9), sermon recording uploads workflow (REQ-5), audio-reactive visualiser (REQ-3), standalone logo symbol (REQ-4), multi-language readiness (REQ-15).
+
+**Production-gated (not to be applied now):**
+- Migration 010 (RLS), deployment of PR #22 to production, production secret/credential changes, any `main` merge.
+
+---
+
+## 4. Remaining implementation gaps (consolidated)
+
+Ordered by the PART 5 priority (security → core church ops → public experiences → payments/auth → media/audio → digital ministry → communications → advanced mobile).
+
+1. **Security / data protection (highest):**
+   - Production RLS migration 010 — production-gated; prepare and verify locally only.
+   - Verified backup + restore rehearsal (production-gated evidence).
+   - Keep migration 014 hardening (now integrated) active; no regressions.
+2. **Core church operations:**
+   - Department admin CRUD (REQ-7).
+   - Branch management polish + multi-language readiness infrastructure (REQ-15).
+3. **Public experiences:**
+   - Standalone OECI logo symbol (REQ-4) — derive from crescent "O", square-safe, wire into metadata + manifest, separate from lockup and OG artwork.
+   - Audio-reactive visualiser on every player (REQ-3) — Web Audio AnalyserNode, pause/seek wiring, reduced-motion preserved.
+   - Livestream channel (REQ-5).
+   - Media & Promotions Manager: campaigns, scheduling, placements, publishing approvals (REQ-6).
+4. **Payments & authentication:**
+   - Real payment checkout: wire provider adapter to signed webhook, receipts, reconciliation (REQ-1) — blocked on merchant account.
+   - Google OAuth + account linking + recovery (REQ-2) — blocked on OAuth client credentials.
+5. **Media & audio:** covered by REQ-3/5/6 above.
+6. **Digital ministry:**
+   - AI assistant live provider key + grounding enforcement (REQ-10) — blocked on provider key.
+   - Academy AI quiz live generation (REQ-11) — depends on REQ-10 key.
+7. **Communications:**
+   - Notifications: email provider + sending domain (REQ-9, decision X15); SMS gateway adapter; user preferences.
+   - Contact-message email delivery (REQ-14) — depends on REQ-9.
+8. **Advanced mobile:**
+   - PWA offline shell hardening; future native apps gated on app-store accounts (REQ-16).
+
+---
+
+## 5. Genuine external dependencies and costs
+
+| Dependency | Requirement | Cost | Notes |
+| --- | --- | --- | --- |
+| Payment-provider merchant account + signing secret | REQ-1 | Church-owned account; no project cost | Card/hosted checkout cannot go live without it. |
+| Google OAuth client ID + secret | REQ-2 | Free | Church-owned Google account. |
+| AI provider API key (free tier) | REQ-10/11 | Free tier available | Church-owned key; no purchases. |
+| Email provider + sending domain | REQ-9/14 | Free tier available | Decision X15 open. |
+| SMS gateway | REQ-9 | Variable (church-owned account) | No project purchase. |
+| Livestream platform | REQ-5 | External platform | Church-owned channel. |
+| App store developer accounts | REQ-16 | Church-owned | Native apps only; PWA already works. |
+| Official logo (vector/1200px+), approved biography, statement of faith, branch details, sermon recordings, giving account approval, contact details, governance confirmation | REQ-4/12/18, CONTENT-CHECKLIST | Church-supplied content | No cost; no invention. |
+
+**Standing boundary:** No purchases, no new costs, no production changes, no `main` merge, no production secret creation/modification.
+
+---
+
+## 6. Prioritised implementation sequence (consolidated plan)
+
+**Phase A — Security & data protection (protect what exists):**
+1. Verify migration 014 hardening is active and tests pass (done — integrated).
+2. Prepare (do not apply) production RLS migration 010; run `db:release-check` and `rls.test.ts` locally.
+3. Complete backup/restore rehearsal evidence (production-gated; document only).
+
+**Phase B — Core church operations:**
+4. Department admin CRUD (REQ-7) with RBAC permissions + tests.
+5. Multi-language readiness scaffolding (REQ-15) — i18n infrastructure, no invented translations.
+
+**Phase C — Public experiences:**
+6. Standalone OECI logo symbol (REQ-4) — square-safe crescent "O"; wire metadata + manifest; separate from lockup/OG.
+7. Audio-reactive visualiser (REQ-3) — Web Audio AnalyserNode; pause/seek; reduced-motion preserved; tests.
+8. Livestream channel page (REQ-5).
+9. Media & Promotions Manager (REQ-6) — campaigns, scheduling, placements, publishing approvals; tests.
+
+**Phase D — Payments & authentication:**
+10. Payment checkout wiring (REQ-1) — blocked on merchant account; complete all code + signed-webhook tests so it is ready to enable.
+11. Google OAuth (REQ-2) — blocked on client credentials; implement adapter + linking + tests.
+
+**Phase E — Digital ministry:**
+12. AI assistant live provider + grounding enforcement (REQ-10) — blocked on provider key.
+13. Academy AI quiz live generation (REQ-11) — depends on Phase E step 12.
+
+**Phase F — Communications:**
+14. Notifications email provider + sending domain (REQ-9, X15); SMS gateway adapter; preferences.
+15. Contact-message email delivery (REQ-14) — depends on Phase F step 14.
+
+**Phase G — Advanced mobile:**
+16. PWA offline shell hardening (REQ-16); native-app path documented (gated on app-store accounts).
+
+**Cross-cutting (every phase):** tests, permissions/RBAC, responsive checks, acceptance evidence. PART 4 public-language standard maintained. No production changes.
+
+---
+
+## 7. Exact next execution target
+
+**Next execution target: Phase C, step 6 — the standalone OECI logo symbol (REQ-4).**
+
+Rationale: it is a self-contained, zero-cost, zero-dependency deliverable that closes a firm acceptance requirement (professional site identity for search/tabs/app icons), requires no external credential, and directly serves the PART 4 "cohesive, complete, polished" standard. It is immediately actionable from existing information (the crescent "O" geometry already reconstructed in `src/components/brand/logo.tsx` and `public/icons/logo-mark.svg`).
+
+Immediately after REQ-4, proceed to **Phase C, step 7 — the audio-reactive visualiser (REQ-3)**, also self-contained and testable.
+
+_Boundaries reaffirmed: no merge to `main`, no deployment, no production migration, no production secret change, no purchases._
