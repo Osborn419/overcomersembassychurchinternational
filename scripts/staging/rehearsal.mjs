@@ -150,14 +150,31 @@ async function shapeLikeSupabase(port, database) {
        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin') THEN CREATE ROLE supabase_admin NOLOGIN; END IF;
      END $$`,
   );
   await query(
     port,
     database,
     `GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+     GRANT postgres TO supabase_admin;
+     GRANT CREATE ON SCHEMA public TO supabase_admin;
      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
-     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;`,
+     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+     ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+     ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;`,
+  );
+}
+
+/** Create a role if it is missing; roles are cluster-global, so this is idempotent. */
+async function ensureRole(port, database, name) {
+  await query(
+    port,
+    database,
+    `DO $$ BEGIN
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${name}') THEN CREATE ROLE ${name} NOLOGIN; END IF;
+     END $$`,
   );
 }
 
@@ -346,11 +363,12 @@ try {
     JSON.stringify(freshRun.ledger) === JSON.stringify([...freshRun.order].sort()),
     `${freshRun.ledger.length} of ${totalMigrations} migrations recorded`,
   );
-  /* 50 = the 49 tables through 014, plus audio_recordings from 015. Keep in step
-     with docs/reviews/staging/MIGRATION-INVENTORY.md. */
+  /* 53 = every table the 16 migrations create (002–017), table for table with
+     docs/reviews/staging/MIGRATION-INVENTORY.md. Keep in step with that document
+     and with the inventory test if a migration ever adds or drops a table. */
   check(
     "fresh install creates the full schema",
-    freshTables.length === 50,
+    freshTables.length === 53,
     `${freshTables.length} application tables + schema_migrations = ${freshTables.length + 1}`,
   );
 
@@ -600,6 +618,80 @@ try {
     readable.length === 0 ? "every table denied" : `${readable.length} table(s) still readable: ${readable.map((r) => r.table).join(", ")}`,
   );
 
+  /* --------------------------------- P6a function execution lockdown (real server) */
+  /*
+   * The function half of the final security pass, on the real PostgreSQL server:
+   * a function born after the lockdown must carry no client-role or PUBLIC execute
+   * grant, and a table born by supabase_admin must be closed too — the default
+   * privileges of both object-creating roles, exercised against a real engine.
+   */
+  await query(
+    PORT,
+    upgrade,
+    `CREATE FUNCTION public.lockdown_future_function_probe() RETURNS integer
+       LANGUAGE sql IMMUTABLE AS 'SELECT 7'`,
+  );
+  const futureFn = await rows(
+    PORT,
+    upgrade,
+    `SELECT array_to_string(p.proacl, ',') AS acl
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'lockdown_future_function_probe'`,
+  );
+  const futureFnAcl = futureFn[0]?.acl ?? "";
+  check(
+    "a function created after the lockdown is born closed",
+    !/(^|,)\s*(anon|authenticated)=/.test(futureFnAcl) && !/(^|,)=/.test(futureFnAcl),
+    futureFnAcl || "no ACL",
+  );
+
+  const futureFnDenied = [];
+  for (const role of ["anon", "authenticated"]) {
+    try {
+      await asRole(PORT, upgrade, role, "SELECT public.lockdown_future_function_probe()");
+      futureFnDenied.push(`${role} could call the function`);
+    } catch (error) {
+      if (error.code !== "42501") futureFnDenied.push(`${role} failed with ${error.code}`);
+    }
+  }
+  await ensureRole(PORT, upgrade, "public_probe");
+  try {
+    await asRole(PORT, upgrade, "public_probe", "SELECT public.lockdown_future_function_probe()");
+    futureFnDenied.push("PUBLIC could call the function");
+  } catch (error) {
+    if (error.code !== "42501") futureFnDenied.push(`PUBLIC failed with ${error.code}`);
+  }
+  check(
+    "anon, authenticated and PUBLIC are refused a function born after the lockdown",
+    futureFnDenied.length === 0,
+    futureFnDenied.join("; ") || "every call denied (42501)",
+  );
+
+  const futureFnOwner = await rows(PORT, upgrade, "SELECT public.lockdown_future_function_probe() AS n");
+  check(
+    "the owner still calls the function born after the lockdown",
+    futureFnOwner[0]?.n === 7,
+    String(futureFnOwner[0]?.n),
+  );
+
+  await query(
+    PORT,
+    upgrade,
+    "SET ROLE supabase_admin; CREATE TABLE public.admin_born_probe (id integer PRIMARY KEY); RESET ROLE;",
+  );
+  const adminBorn = await rows(
+    PORT,
+    upgrade,
+    `SELECT array_to_string(c.relacl, ',') AS acl
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'admin_born_probe'`,
+  );
+  check(
+    "a table created by supabase_admin after the lockdown is born closed",
+    !/(^|,)\s*(anon|authenticated)=/.test(adminBorn[0]?.acl ?? ""),
+    adminBorn[0]?.acl ?? "no ACL",
+  );
+
   /* ------------------------------------- P6b the finding 014 closes, measured */
   /*
    * The audit above passes because 014 closed the schema. That is only meaningful if
@@ -643,6 +735,103 @@ try {
   } else {
     fail("the pre-014 exposure could be reproduced", "nothing was exposed, so 014 proves nothing");
   }
+
+  /* --------------------------------- P6c the existing-function half, measured */
+  /*
+   * The same pre-014 database: leave a function in it the way a fresh project
+   * would — executable by the client roles and by PUBLIC — then carry the schema
+   * forward through the lockdown and prove the path is closed, while the owner's
+   * connection still calls it.
+   */
+  await query(
+    PORT,
+    preLockdown,
+    `CREATE FUNCTION public.lockdown_existing_function_probe() RETURNS integer
+       LANGUAGE sql IMMUTABLE AS 'SELECT 42'`,
+  );
+  await query(
+    PORT,
+    preLockdown,
+    `GRANT EXECUTE ON FUNCTION public.lockdown_existing_function_probe() TO anon, authenticated`,
+  );
+  await query(
+    PORT,
+    preLockdown,
+    `GRANT EXECUTE ON FUNCTION public.lockdown_existing_function_probe() TO PUBLIC`,
+  );
+  const fnBefore = await rows(
+    PORT,
+    preLockdown,
+    `SELECT array_to_string(p.proacl, ',') AS acl
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'lockdown_existing_function_probe'`,
+  );
+  check(
+    "control: the pre-014 function carries client-role and PUBLIC execute grants",
+    /(^|,)\s*anon=/.test(fnBefore[0]?.acl ?? "") && /(^|,)=/.test(fnBefore[0]?.acl ?? ""),
+    fnBefore[0]?.acl ?? "no ACL",
+  );
+
+  await migrateFully(preLockdown);
+
+  const fnAfter = await rows(
+    PORT,
+    preLockdown,
+    `SELECT array_to_string(p.proacl, ',') AS acl
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = 'lockdown_existing_function_probe'`,
+  );
+  const fnAcl = fnAfter[0]?.acl ?? "";
+  check(
+    "the lockdown revokes client-role and PUBLIC execution on the existing function",
+    !/(^|,)\s*(anon|authenticated)=/.test(fnAcl) && !/(^|,)=/.test(fnAcl),
+    fnAcl || "no ACL",
+  );
+
+  const fnDenied = [];
+  for (const role of ["anon", "authenticated"]) {
+    try {
+      await asRole(PORT, preLockdown, role, "SELECT public.lockdown_existing_function_probe()");
+      fnDenied.push(`${role} could call the function`);
+    } catch (error) {
+      if (error.code !== "42501") fnDenied.push(`${role} failed with ${error.code}`);
+    }
+  }
+  await ensureRole(PORT, preLockdown, "public_probe");
+  try {
+    await asRole(PORT, preLockdown, "public_probe", "SELECT public.lockdown_existing_function_probe()");
+    fnDenied.push("PUBLIC could call the function");
+  } catch (error) {
+    if (error.code !== "42501") fnDenied.push(`PUBLIC failed with ${error.code}`);
+  }
+  check(
+    "anon, authenticated and PUBLIC are refused the existing function after the lockdown",
+    fnDenied.length === 0,
+    fnDenied.join("; ") || "every call denied (42501)",
+  );
+
+  const fnOwner = await rows(PORT, preLockdown, "SELECT public.lockdown_existing_function_probe() AS n");
+  check(
+    "the owner — the application's connection — still calls the existing function",
+    fnOwner[0]?.n === 42,
+    String(fnOwner[0]?.n),
+  );
+
+  results.phases.functionLockdown = {
+    existing: {
+      aclBefore: fnBefore[0]?.acl ?? null,
+      aclAfter: fnAcl,
+      denied: fnDenied.length === 0,
+      ownerCalls: fnOwner[0]?.n === 42,
+    },
+    future: {
+      acl: futureFnAcl,
+      denied: futureFnDenied.length === 0,
+      ownerCalls: futureFnOwner[0]?.n === 7,
+    },
+    adminBornTableAcl: adminBorn[0]?.acl ?? null,
+  };
+
   await dropDatabase(PORT, preLockdown);
 
   /* -------------------------------------------------------- P7 permissions */

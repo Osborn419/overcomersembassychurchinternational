@@ -50,6 +50,35 @@ test("the whole-schema lockdown is present and later table migrations close them
   assert.match(lockdown?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
 
   /*
+   * Final security pass: the lockdown must also close the function-execution
+   * path. PostgreSQL grants EXECUTE on functions to PUBLIC by default, so the
+   * revoke has to name PUBLIC alongside the client roles, on existing functions
+   * and in the default privileges, and the defaults of both object-creating
+   * roles — postgres and supabase_admin — have to be corrected in the
+   * schema-specific and the global form.
+   */
+  assert.match(
+    lockdown?.sql ?? "",
+    /REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated, PUBLIC/,
+    "014 must revoke function execution from the client roles and PUBLIC",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC/,
+    "014 must withdraw the function default privileges from the client roles and PUBLIC",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /ALTER DEFAULT PRIVILEGES FOR ROLE postgres/,
+    "014 must correct postgres's default privileges",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin/,
+    "014 must correct supabase_admin's default privileges",
+  );
+
+  /*
    * 014 stays the whole-schema lockdown. 015 (programme promotion and audio) and
    * 016 (academy AI and best scores) were written after it, so each has to close
    * its own tables the way 012 and 013 do — otherwise they would be born with
