@@ -74,6 +74,30 @@ async function shoot(page, name, fullPage = true) {
   console.log(`wrote ${SHOT_DIR}/${name}.png`);
 }
 
+/**
+ * Close the public announcement modal, the way a visitor would.
+ *
+ * The public layout offers the newest published announcement once per browser as
+ * a centred modal over a dark overlay. That overlay locks background scrolling
+ * and sits above the page, so on a public page the contact form is not reachable
+ * until the modal is dismissed. This job drives the form as a synthetic visitor,
+ * so it has to do first what a visitor does first: close the announcement.
+ *
+ * Without this the submit click lands on the overlay, the form is never sent, and
+ * the job fails at the confirmation step — for a reason that has nothing to do
+ * with the inbox it exists to photograph. Any seeded database with a published
+ * announcement reproduces it, which is exactly what the local fixture database
+ * contains.
+ */
+async function dismissAnnouncementModal(page) {
+  const close = await page.$('[role="dialog"] button[aria-label="Close announcement"]');
+  if (!close) return false;
+  await close.click();
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 15_000 });
+  console.log("closed the public announcement modal");
+  return true;
+}
+
 const browser = await puppeteer.launch({
   headless: true,
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
@@ -166,6 +190,9 @@ try {
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const contact = await page.goto(`${BASE}/contact`, { waitUntil: "networkidle2" });
   if (!contact || contact.status() !== 200) throw new Error("the contact page did not load");
+
+  // A visitor meets the announcement first; close it before touching the form.
+  await dismissAnnouncementModal(page);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   await page.type("#field-fullName", "Synthetic Screenshot Check");

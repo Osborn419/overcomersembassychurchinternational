@@ -36,6 +36,16 @@ export const BASELINE_MIGRATIONS = [
   "011_programme_confirmation",
 ] as const;
 
+/*
+ * Must stay identical to `RELEASE_MIGRATIONS` in `src/lib/db/release-check.ts`.
+ * `assertReleaseCheck` below enforces that: if the two lists disagree the
+ * rehearsal refuses to run, because a rehearsal that verifies a different
+ * release set than the one that would be applied is worse than no rehearsal.
+ *
+ * `017_announcement_revision` is additive — one `NOT NULL DEFAULT 0` column on
+ * `announcements` plus its CHECK — and creates no table, so it has nothing to
+ * close and nothing for the baseline to carry. It is pending, like the rest.
+ */
 export const PENDING_MIGRATIONS = [
   "010_message_delivery",
   "012_church_operations",
@@ -43,6 +53,7 @@ export const PENDING_MIGRATIONS = [
   "014_client_role_lockdown",
   "015_programme_promotion_audio",
   "016_academy_ai_and_best_scores",
+  "017_announcement_revision",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;
