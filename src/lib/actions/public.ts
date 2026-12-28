@@ -4,9 +4,8 @@
  * Public form actions: visitor planning, contact messages, prayer requests,
  * event registration and profile preferences.
  *
- * Privacy: prayer requests are never exposed publicly. The visibility field
- * controls who inside the church can read them, and publishing requires an
- * explicit, separate consent flag plus pastoral approval.
+ * Prayer visibility controls the application's staff view. The optional
+ * testimony preference does not publish the request.
  */
 import { q, queryOne } from "@/lib/db";
 import { ensureMigrated } from "@/lib/db/migrate";

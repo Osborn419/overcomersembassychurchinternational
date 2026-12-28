@@ -14,15 +14,11 @@ import {
   parseAllowList,
   workflowPinsCommit,
 } from "@/lib/backup/ops-repository";
-import {
-  KNOWN_LEDGER_STATES,
-  assertOeciProject,
-  assertLedgerState,
-  OECI_PROJECT_REF,
-} from "@/lib/backup/production-connection";
-import { RELEASE_MIGRATIONS } from "@/lib/db/release-check";
+import { KNOWN_LEDGER_STATES, assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
 import { PREPARE_ROLES_SQL, REQUIRED_ROLES, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
+import { MIGRATIONS } from "@/lib/db/schema";
+import { RELEASE_MIGRATIONS } from "@/lib/db/release-check";
 
 const cleanRole = (rolname: string) => ({
   rolname, rolsuper: false, rolcanlogin: false, rolinherit: false, rolcreatedb: false,
@@ -74,80 +70,50 @@ test("the backup refuses another Supabase project", () => {
   assert.equal(assertOeciProject(URL_OK.replace("verify-full", "require")).ok, false, "unverified TLS");
 });
 
-test("only the two recognised ledger states are accepted", () => {
-  const before = ["002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation"];
-  assert.equal(before.length, 9);
-  assert.deepEqual(assertLedgerState(before), { ok: true, state: "9 migrations" });
+const PRODUCTION_BASELINE = [
+  "002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy",
+  "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation",
+];
+const FULL_RELEASE = MIGRATIONS.map(({ name }) => name);
+const RELEASE_ADDITIONS = FULL_RELEASE.filter((name) => !PRODUCTION_BASELINE.includes(name));
 
-  const after = [
-    ...before,
-    "010_message_delivery",
-    "012_church_operations",
-    "013_pastor_biography",
-    "014_client_role_lockdown",
-    "015_programme_promotion_audio",
-    "016_academy_ai_and_best_scores",
-    "017_announcement_revision",
-  ];
-  assert.equal(after.length, 16);
-  assert.deepEqual(assertLedgerState(after), { ok: true, state: "16 migrations" });
+test("accepts the unchanged production baseline and the complete release through 017", () => {
+  assert.equal(PRODUCTION_BASELINE.length, 9);
+  assert.deepEqual(assertLedgerState([...PRODUCTION_BASELINE].reverse()), { ok: true, state: "9 migrations" });
 
-  assert.equal(assertLedgerState([...before].sort()).ok, true, "order does not matter");
-  assert.equal(assertLedgerState([...after].sort()).ok, true, "order does not matter");
+  assert.equal(KNOWN_LEDGER_STATES.length, 2);
+  assert.deepEqual([...KNOWN_LEDGER_STATES[0]].sort(), [...PRODUCTION_BASELINE].sort());
+  assert.deepEqual([...RELEASE_ADDITIONS].sort(), [...RELEASE_MIGRATIONS].sort());
+  assert.deepEqual([...KNOWN_LEDGER_STATES[1]].sort(), [...FULL_RELEASE].sort());
+  assert.equal(FULL_RELEASE.length, 16);
+  assert.equal(FULL_RELEASE.at(-1), "017_announcement_revision");
+  assert.deepEqual(assertLedgerState([...FULL_RELEASE].reverse()), { ok: true, state: "16 migrations" });
 });
 
-test("the post-release allowlist is exactly the baseline plus the pending release", () => {
-  /*
-   * These two lists used to be maintained by hand in three places at once
-   * (`release-check.ts`, the PG17 rehearsal, and here) and they drifted: 017 was
-   * added to the release set but not to this allowlist, so a correctly released
-   * database would have been refused as unrecognised. Derive the expectation from
-   * the release set itself so they cannot disagree again.
-   */
-  const [baseline, postRelease] = KNOWN_LEDGER_STATES;
-  assert.ok(baseline && postRelease, "both ledger states are defined");
-  assert.deepEqual(
-    [...postRelease].sort(),
-    [...baseline, ...RELEASE_MIGRATIONS].sort(),
-    "the post-release state must be the nine baseline migrations plus every pending one",
-  );
-  assert.equal(postRelease.length, 16);
-  assert.equal(baseline.length, 9, "the production baseline is unchanged");
-  assert.ok(postRelease.includes("017_announcement_revision"));
+test("rejects every partial release, including the former 15-entry ledger without 017", () => {
+  // Try every nonempty proper subset, not just a prefix in the expected order.
+  for (let mask = 1; mask < (1 << RELEASE_ADDITIONS.length) - 1; mask++) {
+    const pendingSubset = RELEASE_ADDITIONS.filter((_, index) => (mask & (1 << index)) !== 0);
+    assert.equal(assertLedgerState([...PRODUCTION_BASELINE, ...pendingSubset]).ok, false, pendingSubset.join(", "));
+  }
+  const incomplete = assertLedgerState(FULL_RELEASE.filter((name) => name !== "017_announcement_revision"));
+  assert.equal(incomplete.ok, false, "the 15-entry ledger is not a release state");
+  if (!incomplete.ok) assert.match(incomplete.reason, /not a recognised state/);
+  for (const baselineMigration of PRODUCTION_BASELINE) {
+    assert.equal(assertLedgerState(PRODUCTION_BASELINE.filter((name) => name !== baselineMigration)).ok, false);
+    assert.equal(assertLedgerState(FULL_RELEASE.filter((name) => name !== baselineMigration)).ok, false);
+  }
 });
 
-test("an empty, partial, unexpected or unknown-ledger database is refused", () => {
+test("rejects empty, unknown, extra and duplicated entries even when the count matches", () => {
   assert.equal(assertLedgerState([]).ok, false);
-
-  const partial = assertLedgerState(["002_core", "003_engagement", "004_addenda"]);
-  assert.equal(partial.ok, false, "an incomplete ledger is not recognised");
-  if (!partial.ok) assert.match(partial.reason, /not a recognised state/);
-
-  const halfRelease = assertLedgerState([
-    "002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery",
-    "008_event_media", "009_media_upload_sessions", "011_programme_confirmation", "014_client_role_lockdown",
-  ]);
-  assert.equal(halfRelease.ok, false, "a partially applied release is refused");
-
-  const foreign = assertLedgerState([
-    "001_extensions", "002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy",
-    "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation",
-  ]);
-  assert.equal(foreign.ok, false, "001_extensions is not one of this application's migrations");
-  if (!foreign.ok) assert.match(foreign.reason, /001_extensions/);
-
-  const unexpected = assertLedgerState([...["002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation"], "015_unknown"]);
-  assert.equal(unexpected.ok, false);
-  if (!unexpected.ok) assert.match(unexpected.reason, /015_unknown/);
-
-  /*
-   * The old post-release shape — everything but 017 — is now a *partial* release,
-   * not a recognised state. Refusing it is the point: a database stopped partway
-   * through the release must not be backed up as if it were finished.
-   */
-  const missing017 = assertLedgerState(KNOWN_LEDGER_STATES[1]!.filter((name) => name !== "017_announcement_revision"));
-  assert.equal(missing017.ok, false, "a release stopped before 017 is refused");
-  if (!missing017.ok) assert.match(missing017.reason, /not a recognised state/);
+  for (const accepted of [PRODUCTION_BASELINE, FULL_RELEASE]) {
+    const foreign = assertLedgerState([...accepted.slice(1), "001_extensions"]);
+    assert.equal(foreign.ok, false);
+    if (!foreign.ok) assert.match(foreign.reason, /001_extensions/);
+    assert.equal(assertLedgerState([...accepted, "018_unknown"]).ok, false);
+    assert.equal(assertLedgerState([...accepted.slice(1), accepted[1]]).ok, false);
+  }
 });
 
 test("the restore is prepared with the Supabase roles before anything is restored", async (t) => {

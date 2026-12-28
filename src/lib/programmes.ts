@@ -241,6 +241,13 @@ export function promotionActive(programme: Programme, now: Date = new Date()): b
   return true;
 }
 
+/** Share only the approved programme's active promotion copy, on both surfaces. */
+export function activePromotionHeadline(programme: Programme, now: Date): string | null {
+  return programme.source === "published" && programme.isFeatured && promotionActive(programme, now)
+    ? programme.promotionHeadline
+    : null;
+}
+
 /**
  * The programme to lead the homepage promotion area with: the soonest
  * actively-featured programme, falling back to the next programme overall.

@@ -6,6 +6,8 @@ import { testDatabases } from "./media/test-pglite";
 import { getDriver, q } from "./db";
 import { migrateExplicitly } from "./db/migrate";
 import { getAnnouncements } from "./content";
+import { approveCycle, publishCycle } from "./academy/recognition";
+import { permissionsForRole, type Actor } from "./rbac";
 
 const title = "A complete announcement for the whole Embassy family";
 const body = `We welcome everyone to our fellowship gathering this Sunday at 7:20 in the morning.
@@ -30,10 +32,12 @@ const ready = testDatabases.using("announcements", async () => {
   await q(
     `INSERT INTO announcements (id, title, body, importance, category, audience, is_published, publish_at, expires_at)
      VALUES
-       ('00000000-0000-4000-8000-000000000001', $1, $2, 'high', 'welcome', 'members', true, $3, NULL),
-       ('00000000-0000-4000-8000-000000000002', 'Unpublished fixture', 'This must never be public.', 'high', 'welcome', 'members', false, NULL, NULL),
-       ('00000000-0000-4000-8000-000000000003', 'Future fixture', 'This is scheduled later.', 'high', 'welcome', 'members', true, $4, NULL),
-       ('00000000-0000-4000-8000-000000000004', 'Expired fixture', 'This has already expired.', 'high', 'welcome', 'members', true, $3, $5)`,
+       ('00000000-0000-4000-8000-000000000001', $1, $2, 'high', 'welcome', 'public', true, $3, NULL),
+       ('00000000-0000-4000-8000-000000000002', 'Unpublished fixture', 'This must never be public.', 'high', 'welcome', 'public', false, NULL, NULL),
+       ('00000000-0000-4000-8000-000000000003', 'Future fixture', 'This is scheduled later.', 'high', 'welcome', 'public', true, $4, NULL),
+       ('00000000-0000-4000-8000-000000000004', 'Expired fixture', 'This has already expired.', 'high', 'welcome', 'public', true, $3, $5),
+       ('00000000-0000-4000-8000-000000000005', 'Portal-only notice', 'This is an active member notice.', 'high', 'general', 'members', true, $3, NULL),
+       ('00000000-0000-4000-8000-000000000006', 'Legacy recognition', 'Contains a name and score from an approved cycle.', 'high', 'recognition', 'public', true, $3, NULL)`,
     [title, body, publishAt, futureAt, expiredAt],
   );
 });
@@ -64,6 +68,39 @@ test("the public read model carries the announcement revision", async () => {
   const announcements = await getAnnouncements(5);
   assert.equal(typeof announcements[0]!.revision, "number");
   assert.equal(announcements[0]!.revision, 0, "an existing row is revision 0");
+});
+
+test("member and legacy recognition notices never enter the public read model", async () => {
+  await ready;
+  assert.deepEqual((await getAnnouncements(10, "members")).map((entry) => entry.title).sort(),
+    ["Legacy recognition", "Portal-only notice", title].sort());
+  assert.deepEqual((await getAnnouncements(10)).map((entry) => entry.title), [title]);
+});
+
+test("approved recognition creates a portal notice and still issues a certificate", async () => {
+  await ready;
+  const [owner, member] = await q<{ id: string; email: string }>(
+    `INSERT INTO profiles (email, full_name, password_hash, role, status, leaderboard_consent) VALUES
+      ('owner@example.test', 'Fixture Owner', 'unused', 'super_admin', 'active', false),
+      ('member@example.test', 'Fixture Winner', 'unused', 'member', 'active', true)
+      RETURNING id, email`,
+  );
+  const actor: Actor = {
+    id: owner.id, email: owner.email, fullName: "Fixture Owner", role: "super_admin", status: "active",
+    leaderboardConsent: false, mfaEnabled: true, permissions: permissionsForRole("super_admin"),
+  };
+  const period = "2026-12";
+  await q(`INSERT INTO recognition_cycles (period, status, winners) VALUES ($1, 'pending_approval', $2)`, [period, {
+    winners: [{ rank: 1, profileId: member.id, displayName: "Fixture Winner", points: 120, quizzesCompleted: 1, consent: true }],
+    snapshotAt: publishAt,
+  }]);
+  const announcement = "Fixture Winner placed first with 120 points.";
+  await assert.rejects(publishCycle(actor, period, announcement), /must be approved/);
+  await approveCycle(actor, period);
+  assert.equal((await publishCycle(actor, period, announcement)).status, "published");
+  assert.ok((await getAnnouncements(10, "members")).some((entry) => entry.body === announcement));
+  assert.ok(!(await getAnnouncements(10)).some((entry) => entry.body === announcement));
+  assert.equal((await q(`SELECT certificate_no FROM achievements WHERE profile_id = $1`, [member.id])).length, 1);
 });
 
 test("the administration form and action have no maximum-length restriction or content slicing", () => {

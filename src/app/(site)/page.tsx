@@ -7,15 +7,10 @@ import { CongregationPhoto, GalleryGrid } from "@/components/site/gallery-grid";
 import { VerseBand } from "@/components/site/verse-band";
 import { ProgrammeStrip } from "@/components/site/programme-strip";
 import { ChurchLocation } from "@/components/site/church-location";
-import { Badge, ButtonLink, SectionHeading, AwaitingConfirmation, PendingBadge } from "@/components/ui";
-import {
-  getBranches,
-  getPublishedRecognition,
-  getTeachings,
-} from "@/lib/content";
-import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
-import { getLeaderboard } from "@/lib/academy/scoring";
-import { periodKey, periodLabel } from "@/lib/academy/periods";
+import { Badge, ButtonLink, SectionHeading } from "@/components/ui";
+import { getTeachings } from "@/lib/content";
+import { CHURCH } from "@/lib/church";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 
 export const metadata: Metadata = publicPageMetadata({
   title: `${CHURCH.name} — ${CHURCH.motto}`,
@@ -28,13 +23,7 @@ export const metadata: Metadata = publicPageMetadata({
 export const revalidate = 60;
 
 export default async function HomePage() {
-  const [teachings, branches, recognition] = await Promise.all([
-    getTeachings({ limit: 3 }).catch(() => []),
-    getBranches().catch(() => []),
-    getPublishedRecognition(1).catch(() => []),
-  ]);
-  const leaderboard = await getLeaderboard(periodKey(new Date()), { limit: 3 }).catch(() => []);
-  const headquarters = branches.find((branch) => branch.isHeadquarters) ?? branches[0];
+  const teachings = await getTeachings({ limit: 3 }).catch(() => []);
 
   return (
     <>
@@ -181,7 +170,7 @@ export default async function HomePage() {
               },
               {
                 title: "The Word",
-                body: "Teaching that is plain, faithful and practical. Our Academy carries the same doctrine from the pulpit into your week.",
+                body: "Explore lessons and practise with assessments in the Teaching Academy.",
                 href: "/academy",
                 cta: "Teaching Academy",
                 label: "The Word — enter the Teaching Academy",
@@ -279,16 +268,9 @@ export default async function HomePage() {
                 </div>
               ))}
             </div>
-            <div className="mt-8">
-              <AwaitingConfirmation
-                compact
-                subject={PENDING_VERIFICATION.pastorProfile.subject}
-                needs={PENDING_VERIFICATION.pastorProfile.needs}
-              />
-            </div>
             <div className="mt-7">
               <ButtonLink href="/about#head-pastor" variant="outline" size="sm">
-                Read the full profile
+                Meet our Head Pastor
               </ButtonLink>
             </div>
           </div>
@@ -319,8 +301,9 @@ export default async function HomePage() {
                 href={`/academy/${teaching.slug}`}
                 className="group rounded-2xl border border-[color:var(--t-band-rule)] bg-surface p-6 transition-colors hover:border-[color:var(--t-accent)]/45"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="gold">{teaching.series ?? "Teaching"}</Badge>
+                  {isSampleTeaching(teaching.slug) && <Badge>Sample teaching</Badge>}
                   <span className="text-[10.5px] uppercase tracking-[0.14em] text-band-muted">
                     {teaching.estimatedMinutes ?? 10} min
                   </span>
@@ -343,61 +326,16 @@ export default async function HomePage() {
             ))}
           </div>
 
-          {/* Recognition preview */}
-          <div className="mt-14 grid gap-5 rounded-2xl border border-[color:var(--t-band-rule)] bg-surface p-6 md:grid-cols-[1.1fr_1fr] md:p-8">
-            <div>
-              <p className="eyebrow text-[color:var(--t-accent)]">Monthly recognition</p>
-              <h3 className="mt-3 font-display text-2xl text-fg">
-                {recognition.length > 0
-                  ? `${periodLabel(recognition[0].period)} — congratulations`
-                  : `${periodLabel(periodKey(new Date()))} rankings`}
-              </h3>
-              <p className="mt-3 text-[13.5px] leading-relaxed text-band-muted">
-                Rankings reflect learning participation — never spiritual worth. Members appear
-                by name only with their consent; otherwise they are shown as a member of the
-                Embassy. The Head Pastor approves every announcement before publication.
-              </p>
-              <Link
-                href="/leaderboard"
-                className="mt-5 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[color:var(--t-accent)] hover:underline"
-              >
-                View the leaderboard
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </Link>
-            </div>
-            <div className="rounded-xl border border-[color:var(--t-band-rule)] bg-[color:var(--t-band-soft)] p-4">
-              {leaderboard.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-band-muted">
-                  No quiz activity recorded yet this month.
-                </p>
-              ) : (
-                <ol className="space-y-2.5">
-                  {leaderboard.map((entry) => (
-                    <li key={entry.rank} className="flex items-center gap-3">
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
-                          entry.rank === 1
-                            ? "bg-gold text-fg"
-                            : entry.rank === 2
-                              ? "bg-[color:var(--t-accent)] text-surface"
-                              : "bg-[color:var(--t-band-fg)]/10 text-band-fg"
-                        }`}
-                      >
-                        {entry.rank}
-                      </span>
-                      <span className="flex-1 truncate text-[13px] text-band-fg">
-                        {entry.displayName}
-                      </span>
-                      <span className="text-[12px] font-semibold text-[color:var(--t-accent)]">
-                        {entry.points} pts
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
+          <div className="mt-14 rounded-2xl border border-[color:var(--t-band-rule)] bg-surface p-6 md:p-8">
+            <p className="eyebrow text-[color:var(--t-accent)]">Monthly recognition</p>
+            <h3 className="mt-3 font-display text-2xl text-fg">Celebrate learning together.</h3>
+            <p className="mt-3 text-[13.5px] leading-relaxed text-band-muted">
+              Members can follow their progress and view the learning rankings in the portal.
+              Rankings reflect participation in learning, not spiritual worth.
+            </p>
+            <ButtonLink href="/leaderboard" variant="outline" size="sm" className="mt-5">
+              Explore monthly recognition
+            </ButtonLink>
           </div>
         </div>
       </section>
@@ -491,7 +429,7 @@ export default async function HomePage() {
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-band-muted">
                 Register once to access teachings and assessments, track your progress, receive
-                announcements, register for events and manage your prayer requests privately.
+                announcements, register for events and review your prayer requests in the portal.
               </p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                 <ButtonLink href="/register" variant="primary">
@@ -502,8 +440,7 @@ export default async function HomePage() {
                 </ButtonLink>
               </div>
               <p className="mt-6 text-[11.5px] text-band-muted">
-                Your privacy is protected. Leaderboard visibility is optional and prayer requests
-                are never made public.
+                <Link href="/legal/privacy" className="link-underline">Read about privacy and consent</Link>.
               </p>
             </div>
           </div>

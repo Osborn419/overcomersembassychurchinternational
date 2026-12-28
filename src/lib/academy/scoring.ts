@@ -270,16 +270,14 @@ export interface LeaderboardEntry {
 }
 
 export interface LeaderboardOptions {
-  /** When false, members without consent appear as "A member of the Embassy". */
-  includeAnonymous?: boolean;
   viewerId?: string;
   limit?: number;
 }
 
 /**
- * Public leaderboard. Respects consent: a member who has not opted in keeps
- * their place in the ranking but is anonymised — never silently dropped, and
- * never exposing their real name.
+ * Signed-in portal and admin rankings only. A member who has not opted in
+ * keeps their place but is not named. This preference does not cover public
+ * publication of names or scores.
  */
 export async function getLeaderboard(
   period = periodKey(new Date()),

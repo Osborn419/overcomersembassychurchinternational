@@ -34,14 +34,13 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             One account for the whole Embassy.
           </h1>
           <p className="mt-4 text-[14px] leading-relaxed text-band-muted">
-            Teachings and assessments, your progress, announcements, event registration and private
-            prayer requests — all in one secure place.
+            Sign in for teachings and assessments, learning progress, announcements, event registration and prayer requests.
           </p>
           <ul className="mt-8 space-y-3">
             {[
               "Server-marked quizzes — scores you can trust",
               "Monthly recognition with approved winners",
-              "Prayer requests that stay confidential",
+              "Review your own prayer requests",
             ].map((line) => (
               <li key={line} className="flex items-start gap-2.5 text-[13px] text-band-muted">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--t-band-accent)" strokeWidth="2.2" className="mt-0.5 shrink-0">

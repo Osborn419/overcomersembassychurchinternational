@@ -8,6 +8,8 @@ import { Blocks } from "@/components/content/blocks";
 import { AttemptStarter } from "@/components/academy/attempt-starter";
 import { ReadingProgress } from "@/components/academy/reading-progress";
 import { Badge, ButtonLink, Notice } from "@/components/ui";
+import { SampleTeachingNotice } from "@/components/academy/sample-teaching-notice";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getTeachingBySlug } from "@/lib/content";
 import { markdownToBlocks } from "@/lib/blocks";
 import { getActor } from "@/lib/auth/session";
@@ -122,6 +124,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
       <div className="container-page grid gap-10 py-14 lg:grid-cols-[minmax(0,1fr)_320px]">
         <article className="min-w-0">
+          {isSampleTeaching(slug) && <div className="mb-8"><SampleTeachingNotice /></div>}
           {linkedAudio.length > 0 && (
             <section className="mb-8" data-testid="teaching-linked-audio">
               <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this teaching</h2>
@@ -147,7 +150,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
             <section id="assessment" className="mt-12 scroll-mt-32">
               <div className="card overflow-hidden">
                 <div className="border-b border-rule bg-subtle px-6 py-5">
-                  <p className="eyebrow">Assessment</p>
+                  <p className="eyebrow">{isSampleTeaching(slug) ? "Sample assessment" : "Assessment"}</p>
                   <h2 className="mt-1.5 font-display text-xl text-fg">{teaching.quiz.title}</h2>
                   {teaching.quiz.instructions && (
                     <p className="mt-2 text-[13px] leading-relaxed text-muted">

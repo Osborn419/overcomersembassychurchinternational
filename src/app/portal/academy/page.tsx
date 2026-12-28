@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireActor } from "@/lib/auth/guards";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getTeachings } from "@/lib/content";
 import { q } from "@/lib/db";
 import { Badge, ProgressBar } from "@/components/ui";
@@ -77,6 +78,7 @@ export default async function PortalAcademyPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-[13.5px] font-semibold text-fg">{teaching.title}</p>
+                    {isSampleTeaching(teaching.slug) && <Badge>Sample teaching</Badge>}
                     {own?.status === "completed" && <Badge tone="success">Completed</Badge>}
                     {own && own.status !== "completed" && own.progress_percent > 5 && (
                       <Badge tone="gold">{own.progress_percent}% read</Badge>

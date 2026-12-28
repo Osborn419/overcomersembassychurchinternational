@@ -2,8 +2,8 @@
  * Role Based Access Control.
  *
  * The Head Pastor holds SUPER ADMIN — the only role that can create or remove
- * administrators, change permissions, or approve monthly winners for public
- * announcement. Every other role is a scoped subset.
+ * administrators, change permissions, or approve monthly winners for
+ * recognition in the members’ portal. Every other role is a scoped subset.
  */
 
 export type RoleKey =
@@ -79,7 +79,7 @@ export const PERMISSION_CATALOGUE: {
   { key: "quizzes.manage", label: "Manage quizzes", group: "Academy", description: "Build quizzes, questions and marking schemes." },
   { key: "results.view", label: "View member results", group: "Academy", description: "Review quiz attempts and scores (personal data).", sensitive: true },
   { key: "leaderboard.manage", label: "Manage monthly scoring", group: "Recognition", description: "Run scoring cycles and prepare rankings." },
-  { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before public announcement.", sensitive: true },
+  { key: "leaderboard.approve", label: "Approve monthly winners", group: "Recognition", description: "Pastoral sign-off before member recognition is issued.", sensitive: true },
   { key: "events.manage", label: "Manage events", group: "Programmes", description: "Programmes, registrations and capacity." },
   { key: "events.approve", label: "Confirm programmes for publication", group: "Programmes", description: "Review programmes submitted by an Events Administrator and approve or reject them for the public site. Approval is what publishes a programme.", sensitive: true },
   { key: "event.media.manage", label: "Manage programme media", group: "Programmes", description: "Add, replace and remove the banner, photographs and video attached to a programme." },
@@ -94,7 +94,7 @@ export const PERMISSION_CATALOGUE: {
   { key: "members.export", label: "Export member data", group: "People", description: "Download member records for reporting.", sensitive: true },
   { key: "admins.view", label: "View administrators", group: "Governance", description: "See administrator accounts and roles." },
   { key: "admins.manage", label: "Create & remove administrators", group: "Governance", description: "Assign roles and change permissions.", sensitive: true },
-  { key: "prayer.respond", label: "Respond to prayer requests", group: "Pastoral", description: "Read and respond to private prayer requests.", sensitive: true },
+  { key: "prayer.respond", label: "Respond to prayer requests", group: "Pastoral", description: "Read and respond to pastoral-team prayer requests. Especially-private requests are limited to the protected owner account in the staff view.", sensitive: true },
   { key: "attendance.manage", label: "Record attendance", group: "People", description: "Create services and programme registers, check members in, and correct a record with an audit entry.", sensitive: true },
   { key: "visitors.manage", label: "Follow up visitors", group: "People", description: "The first-time guest register: contact details, consent, follow-up owner and outcome. Personal data — access is logged.", sensitive: true },
   { key: "live.manage", label: "Manage the Live section", group: "Content", description: "Schedule streams, set the provider link and take the Live section on and off air. The page never claims a live state an administrator has not set.", sensitive: true },
@@ -106,7 +106,7 @@ export const PERMISSION_CATALOGUE: {
   { key: "finance.view", label: "View giving information", group: "Finance", description: "Giving channels, totals and settlement status. Amounts only — donor details need Record and reconcile giving.", sensitive: true },
   { key: "reports.view", label: "View reports", group: "Governance", description: "Membership, academy and engagement reports." },
   { key: "activity.view", label: "Review activity logs", group: "Governance", description: "Audit trail of administrative actions.", sensitive: true },
-  { key: "settings.manage", label: "Manage system settings", group: "Governance", description: "Timezone, scoring rules, consent defaults.", sensitive: true },
+  { key: "settings.manage", label: "Manage system settings", group: "Governance", description: "Timezone, scoring rules and registration settings.", sensitive: true },
 ];
 
 const ALL_PERMISSIONS = PERMISSION_CATALOGUE.map((p) => p.key);

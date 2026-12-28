@@ -139,7 +139,6 @@ async function seedSettings(): Promise<boolean> {
   await setSetting("reporting.timezone", CHURCH.defaultTimezone);
   await setSetting("scoring.rules", DEFAULT_SCORING_RULES);
   await setSetting("recognition.minimumPoints", 10);
-  await setSetting("recognition.publicByDefault", false);
   await setSetting("privacy.leaderboardOptIn", true);
   await setSetting("registrations.open", true);
   await setSetting("branding.direction", {
@@ -261,8 +260,6 @@ async function seedPages(): Promise<boolean> {
           "A family where every person is known, cared for and prayed for.",
           "A mission that reaches Ghana and the nations.",
         ] },
-        { type: "h2", text: "History" },
-        { type: "note", text: "The church has not supplied its history yet. We have deliberately not published dates, founding details or milestones rather than invent them." },
       ],
     },
     {

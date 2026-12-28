@@ -9,8 +9,7 @@
  * `/about/pastor` as a 500, which is not an honest state for a public page.
  *
  * So the page asks this module first. In database-free Preview mode it answers
- * with an empty list and lets the page render its existing "awaiting approval"
- * panel, with one extra sentence saying the preview has no database. It does
+ * with an empty list and the page renders only the leadership profile. It does
  * **not** fall back to `DRAFT_SECTIONS`: unapproved wording about a living person
  * must never be served from a code path that skipped approval, and a preview
  * deployment is exactly where that mistake would be easiest to make.

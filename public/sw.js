@@ -2,7 +2,8 @@
    Strategy: network-first for HTML, stale-while-revalidate for static assets,
    offline fallback page. Never caches authenticated API responses. */
 
-const VERSION = "oeci-v3";
+// Drop old cached public pages that could contain member rankings or notices.
+const VERSION = "oeci-v4";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 const OFFLINE_URL = "/offline";

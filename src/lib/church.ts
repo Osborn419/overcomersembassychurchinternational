@@ -19,8 +19,6 @@ export const CHURCH = {
   headPastor: {
     name: "Prophet Robert Darko Frimpong",
     title: "Head Pastor",
-    /** PLACEHOLDER — no biography has been supplied. Nothing is invented in its place. */
-    biographyStatus: "pending_verification" as const,
   },
   /**
    * The public site is deployed on Vercel and has no custom domain yet. Nothing
@@ -193,7 +191,7 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
   pastorProfile: {
     subject: "Head Pastor's biography",
     needs:
-      "Approved biography, calling, ministry history and any official quotes. Photography is supplied; the written biography is not.",
+      "Review and approve the supplied biography sections before publication. See the biography review and editorial checklist.",
   },
   branches: {
     subject: "Location details",
@@ -208,7 +206,7 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
   beliefs: {
     subject: "Approved vision, mission & beliefs statement",
     needs:
-      "The three vision aims are quoted on this page exactly as the Head Pastor spoke them. " +
+      "The three approved public vision aims are in use. " +
       "A formal written statement of the vision and mission, the core values, and the church's " +
       "own statement of faith have not been supplied, so none is published.",
   },
@@ -270,9 +268,8 @@ export const NAVIGATION = {
       heading: "Church",
       links: [
         { href: "/about", label: "About Us" },
-        { href: "/about#vision", label: "Vision & Mission" },
-        { href: "/about#beliefs", label: "What We Believe" },
-        { href: "/about#head-pastor", label: "Head Pastor" },
+        { href: "/about#vision", label: "Our Vision" },
+        { href: "/about/pastor", label: "Head Pastor" },
         { href: "/ministries", label: "Ministries" },
       ],
     },

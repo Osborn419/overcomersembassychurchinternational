@@ -71,7 +71,8 @@ export function AnnouncementForm({
           label="Audience"
           name="audience"
           type="select"
-          defaultValue={announcement?.audience ?? "members"}
+          defaultValue={announcement?.category === "recognition" ? "members" : announcement?.audience ?? "members"}
+          hint="Recognition notices are always members only."
           options={[
             { value: "public", label: "Public website" },
             { value: "members", label: "Members only" },

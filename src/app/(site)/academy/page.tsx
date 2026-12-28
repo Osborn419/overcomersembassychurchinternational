@@ -4,6 +4,7 @@ import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Badge, ButtonLink, ProgressBar, SectionHeading } from "@/components/ui";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getSeries, getTeachings } from "@/lib/content";
 import { getActor } from "@/lib/auth/session";
 import { q } from "@/lib/db";
@@ -67,8 +68,8 @@ export default async function AcademyPage() {
 
       <PageHero
         eyebrow="Teaching Academy"
-        title="Grow in the Word — and be recognised for it."
-        intro="Six teachings, six marked assessments. Read at your own pace, take the quiz as many times as you need, and watch your monthly participation grow. Every score is calculated on the server."
+        title="Grow in the Word."
+        intro="Read at your own pace, take an assessment where available, and track your learning as a member."
         aside={
           actor ? (
             <div className="w-full max-w-xs rounded-2xl border border-[color:var(--t-band-rule)] bg-surface p-5">
@@ -107,7 +108,7 @@ export default async function AcademyPage() {
           <SectionHeading
             eyebrow="Curriculum"
             title="Teachings & assessments"
-            intro="Each teaching is reviewed by the Quiz Administrator before publication. Assessments show explanatory answers after marking."
+            intro="Browse published lessons and try the Academy with material labelled Sample teaching."
           />
           <div className="flex flex-wrap gap-2">
             {Object.entries(LEVEL_LABEL).map(([key, label]) => (
@@ -118,28 +119,14 @@ export default async function AcademyPage() {
           </div>
         </div>
 
-        {/* Provenance.
-            The six lessons in the curriculum were written for this build to
-            demonstrate the teaching engine. They are not transcripts of sermons
-            preached at the Embassy, and they are not the Head Pastor's material.
-            Saying so plainly is more honest than leaving a visitor to assume these
-            are church teaching. This is a statement of origin, not a request for
-            approval. */}
-        <div className="mt-8 flex flex-col gap-3 rounded-2xl border border-dashed border-rule bg-subtle px-5 py-4 sm:flex-row sm:items-center sm:gap-4">
-          <span className="inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-[color:var(--t-accent)]/40 bg-[color:var(--t-accent)]/10 px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[color:var(--t-accent)]">
-            Sample curriculum
-          </span>
-          <p className="text-[12.5px] leading-relaxed text-muted">
-            These six lessons and their assessments were written to demonstrate the Academy.
-            They are <strong className="font-semibold text-fg">sample material</strong>, not
-            official church teaching and not the Head Pastor&rsquo;s material. The church&rsquo;s
-            own sermon summaries are published separately in the{" "}
-            <a href="/sermons" className="font-semibold text-fg underline decoration-rule underline-offset-2">
-              sermon library
-            </a>
-            , and are not course material.
+        {teachings.some((teaching) => isSampleTeaching(teaching.slug)) && (
+          <p className="mt-8 rounded-2xl border border-rule bg-subtle px-5 py-4 text-[13px] leading-relaxed text-muted">
+            <strong className="font-semibold text-fg">Sample teachings</strong> and their assessments
+            demonstrate the Academy. They are not official church teaching or the Head Pastor&rsquo;s material.
+            For published church messages, visit the{" "}
+            <Link href="/sermons" className="link-underline text-fg">sermon library</Link>.
           </p>
-        </div>
+        )}
 
         <div className="mt-10 space-y-12">
           {grouped.map((group) => (
@@ -197,7 +184,7 @@ export default async function AcademyPage() {
               },
               {
                 title: "Recognition with integrity",
-                body: "Monthly rankings reflect learning participation. The Head Pastor approves winners before any announcement.",
+                body: "Learning rankings are available in the members’ portal and reflect learning participation, not spiritual worth.",
               },
             ].map((item) => (
               <div key={item.title}>
@@ -235,10 +222,11 @@ function TeachingCard({
       href={`/academy/${teaching.slug}`}
       className="card card-hover group flex flex-col p-5"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Badge tone={teaching.level === "foundations" ? "gold" : "neutral"}>
           {LEVEL_LABEL[teaching.level] ?? teaching.level}
         </Badge>
+        {isSampleTeaching(teaching.slug) && <Badge>Sample teaching</Badge>}
         {isComplete ? (
           <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide text-ok-fg">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

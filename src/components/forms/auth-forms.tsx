@@ -77,7 +77,7 @@ export function LoginForm({ next }: { next: string }) {
         </Link>
       </p>
       <p className="mt-3 text-center text-[11.5px] text-muted">
-        Password reset is handled by the church office while email delivery is being configured.
+        Contact the church office if you need help with your password.
       </p>
     </div>
   );
@@ -144,7 +144,7 @@ export function RegisterForm() {
 
         <Check
           name="leaderboardConsent"
-          label="Show my name on the monthly leaderboard"
+          label="Show my name in the members’ monthly ranking"
           hint="Optional. Without this you appear as “A member of the Embassy”. You can change this later."
         />
         <Check

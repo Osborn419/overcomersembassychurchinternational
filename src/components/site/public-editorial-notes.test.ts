@@ -51,6 +51,7 @@ const VISION_MODULE = "./vision-statement.tsx";
 const TERMS_MODULE = "../../app/(site)/legal/terms/page.tsx";
 const { VisionStatement } = await import(VISION_MODULE);
 const { default: TermsPage } = await import(TERMS_MODULE);
+const { SiteFooter } = await import("@/components/site/footer");
 
 /** Markup a visitor's browser would receive for each page. */
 const visionHtml = renderToStaticMarkup(React.createElement(VisionStatement));
@@ -102,9 +103,8 @@ test("the vision page never reveals the recorded phrase or how it was reworded",
   assertNoEditorialNotes(visionHtml, "the vision section");
 });
 
-test("the vision page states the mission position without discussing approval", () => {
-  assert.match(visionHtml, /does not give a separate mission statement/);
-  assert.match(visionHtml, /none is published/i);
+test("the vision page omits the unwritten mission and the provisional ministry expression", () => {
+  assert.doesNotMatch(visionHtml, /mission statement|awaiting his confirmation|where the empowerment will take over/i);
 });
 
 test("the vision component does not serialise the recorded phrase into the page", () => {
@@ -121,6 +121,13 @@ test("the vision component does not serialise the recorded phrase into the page"
     !source.includes('"To make the hopeless hope"'),
     "the recorded phrase must not appear in the component",
   );
+});
+
+test("the shared footer links to published pages instead of explaining content gaps", () => {
+  const footer = renderToStaticMarkup(React.createElement(SiteFooter));
+  assert.match(footer, /href="\/about#vision"/);
+  assert.match(footer, /href="\/about\/pastor"/);
+  assert.doesNotMatch(footer, /Vision &amp; Mission|about#beliefs|Everything the church has supplied|left blank rather than invented/i);
 });
 
 /* ------------------------------------------------------------------ terms */

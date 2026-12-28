@@ -3,7 +3,7 @@ import { getEvents, type EventRecord } from "@/lib/content";
 import { programmeDateLong } from "@/lib/confirmed-programmes";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
-import { displayProgrammeTitle, featuredProgramme, mergeProgrammes, type Programme } from "@/lib/programmes";
+import { activePromotionHeadline, displayProgrammeTitle, featuredProgramme, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { ProgrammeCountdown } from "@/components/site/programme-countdown";
 import { hasValidStart } from "@/lib/countdown";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
@@ -22,16 +22,23 @@ export async function ProgrammeStrip() {
   const eventBySlug = new Map<string, EventRecord>(
     events.map((event): [string, EventRecord] => [event.slug, event]),
   );
-  const mediaByEvent = await getEventMedia(events.map((event) => event.id)).catch(
+  const mediaIds = list.flatMap((programme) => {
+    const event = eventBySlug.get(programme.slug);
+    return programme.source === "published" && event ? [event.id] : [];
+  });
+  const mediaByEvent = await getEventMedia(mediaIds).catch(
     () => new Map<string, EventMedia>(),
   );
   const mediaFor = (programme: Programme): EventMedia => {
+    if (programme.source !== "published") return EMPTY_EVENT_MEDIA;
     const event = eventBySlug.get(programme.slug);
     return event ? mediaByEvent.get(event.id) ?? EMPTY_EVENT_MEDIA : EMPTY_EVENT_MEDIA;
   };
 
-  const featured = featuredProgramme(list) ?? list[0];
-  const serverNow = new Date().toISOString();
+  const now = new Date();
+  const featured = featuredProgramme(list, now) ?? list[0];
+  const headline = activePromotionHeadline(featured, now);
+  const serverNow = now.toISOString();
   const featuredMedia = mediaFor(featured);
   const featuredHasMedia = Boolean(
     featuredMedia.poster || featuredMedia.photos.length > 0 || featuredMedia.video,
@@ -72,9 +79,9 @@ export async function ProgrammeStrip() {
               <p className="eyebrow text-[color:var(--t-accent)]">
                 {featured.isFeatured ? "Featured programme" : "Next at the Embassy"}
               </p>
-              {featured.promotionHeadline && (
+              {headline && (
                 <p className="mt-3 text-[13px] font-medium leading-relaxed text-[color:var(--t-accent)]">
-                  {featured.promotionHeadline}
+                  {headline}
                 </p>
               )}
               <p className="mt-3 text-[12px] font-semibold uppercase tracking-[0.15em] text-muted">

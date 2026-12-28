@@ -53,8 +53,8 @@ export default async function PrayerAdminPage() {
       <header>
         <h1 className="font-display text-2xl text-fg">Prayer requests</h1>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">
-          Confidential pastoral care. These requests are never published. Sharing a testimony requires
-          the member&apos;s explicit consent, which is shown below where given.
+          Keep prayer requests within the intended pastoral audience. Willingness to discuss a
+          testimony is not permission to publish a request or a testimony.
         </p>
         {!canReadPrivatePrayer(actor) && (
           <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-muted">
@@ -80,7 +80,7 @@ export default async function PrayerAdminPage() {
               <Badge tone={normaliseVisibility(request.visibility) === "head_pastor" ? "ink" : "neutral"}>
                 {normaliseVisibility(request.visibility) === "head_pastor" ? "Especially private — Head Pastor only" : "Pastoral team"}
               </Badge>
-              {request.consent_publish && <Badge tone="success">Consented to share anonymously</Badge>}
+              {request.consent_publish && <Badge tone="success">Open to discussing an anonymous testimony</Badge>}
               <span className="text-[10.5px] text-muted">{formatInTimezone(request.created_at)}</span>
             </div>
             <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed text-fg-soft">{request.body}</p>

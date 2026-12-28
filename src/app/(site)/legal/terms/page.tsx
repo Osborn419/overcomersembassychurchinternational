@@ -40,8 +40,8 @@ export default function TermsPage() {
           <ul>
             <li>Quiz scores are calculated by the server. Attempts are recorded and cannot be altered by the browser.</li>
             <li>Attempt limits and time limits are set per quiz by the Quiz Administrator.</li>
-            <li>The monthly leaderboard measures participation in learning; it is not a statement about anyone's spiritual standing.</li>
-            <li>Winners are reviewed and approved by the Head Pastor before any public announcement.</li>
+            <li>The monthly leaderboard in the members’ portal measures participation in learning; it is not a statement about anyone's spiritual standing.</li>
+            <li>The Head Pastor reviews winners before the church issues member recognition.</li>
           </ul>
 
           <h2>Content</h2>

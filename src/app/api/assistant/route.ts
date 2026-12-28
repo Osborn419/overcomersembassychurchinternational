@@ -73,7 +73,7 @@ async function loadPublishedContext(): Promise<{
     published: {
       faqs: faqs.map((faq) => ({ question: faq.question, answer: faq.answer })),
       ministries: ministries.map((m) => ({ name: m.name, summary: m.summary })),
-      branches: branches.map((b) => ({ name: b.name, city: b.city, region: b.region, notes: b.notes })),
+      branches: branches.filter((b) => !b.isHeadquarters).map((b) => ({ name: b.name, city: b.city, region: b.region, notes: b.notes })),
       teachings: teachings.map((t) => ({
         title: t.title,
         slug: t.slug,

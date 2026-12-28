@@ -5,7 +5,7 @@
 import { q, queryOne } from "@/lib/db";
 import { ensureMigrated } from "@/lib/db/migrate";
 import { parseJsonValue, readRow, readRows } from "@/lib/db/normalise";
-import type { Block } from "@/lib/blocks";
+import { parseBlocks, type Block } from "@/lib/blocks";
 import type { ScoringRules } from "@/lib/academy/scoring";
 import { previewContentMode } from "@/lib/preview-mode";
 
@@ -135,6 +135,23 @@ export interface MediaLinkRecord {
   isOfficial: boolean;
 }
 
+/** Older, verified About rows contain a seeded editorial note under “History”. */
+function publicPageBody(slug: string, value: unknown): Block[] {
+  const blocks = parseBlocks(value);
+  if (slug !== "about") return blocks;
+
+  const isHistoryPlaceholder = (block: Block) =>
+    block.type === "note" && /^The church has not supplied its history yet\b/i.test(block.text.trim());
+  return blocks.filter((block, index) => {
+    if (isHistoryPlaceholder(block)) return false;
+    if (block.type !== "h2" || block.text.trim() !== "History") return true;
+    // Remove the heading only if there is no real history beneath it.
+    const nextHeading = blocks.findIndex((next, i) => i > index && next.type === "h2");
+    const section = blocks.slice(index + 1, nextHeading === -1 ? undefined : nextHeading);
+    return section.some((next) => !isHistoryPlaceholder(next));
+  });
+}
+
 export async function getPage(slug: string): Promise<PageRecord | null> {
   if (previewContentMode()) {
     // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
@@ -144,7 +161,7 @@ export async function getPage(slug: string): Promise<PageRecord | null> {
   await ensureMigrated();
   const row = await queryOne(
     `SELECT slug, title, excerpt, body, content_status, updated_at
-       FROM pages WHERE slug = $1 AND is_published = true`,
+       FROM pages WHERE slug = $1 AND is_published = true AND content_status = 'verified'`,
     [slug],
   );
   if (!row) return null;
@@ -160,7 +177,7 @@ export async function getPage(slug: string): Promise<PageRecord | null> {
     slug: normalised.slug,
     title: normalised.title,
     excerpt: normalised.excerpt,
-    body: (parseJsonValue(normalised.body) as Block[]) ?? [],
+    body: publicPageBody(normalised.slug, normalised.body),
     contentStatus: normalised.content_status,
     updatedAt: normalised.updated_at,
   };
@@ -193,7 +210,7 @@ export async function getBranches(includeDrafts = false): Promise<BranchRecord[]
       `SELECT id, slug, name, city, region, country, address_line, latitude, longitude,
               phone, email, is_headquarters, content_status, notes
          FROM branches
-        WHERE ($1::boolean = true OR is_published = true)
+        WHERE ($1::boolean = true OR (is_published = true AND content_status = 'verified'))
         ORDER BY is_headquarters DESC, name ASC`,
       [includeDrafts],
     ),
@@ -370,7 +387,11 @@ export async function getSeries(): Promise<string[]> {
   return rows.map((row) => row.series);
 }
 
-export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]> {
+/** Default to public notices. Only authenticated portal routes request member notices. */
+export async function getAnnouncements(
+  limit = 5,
+  audience: "public" | "members" = "public",
+): Promise<AnnouncementRecord[]> {
   if (previewContentMode()) {
     // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
     return [];
@@ -400,11 +421,13 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
       `SELECT id, title, body, importance, category, publish_at, revision
          FROM announcements
         WHERE is_published = true
+          AND (($2 = 'members' AND audience IN ('members', 'public'))
+            OR (audience = 'public' AND category <> 'recognition'))
           AND (publish_at IS NULL OR publish_at <= now())
           AND (expires_at IS NULL OR expires_at > now())
         ORDER BY publish_at DESC NULLS LAST, created_at DESC, id DESC
         LIMIT $1`,
-      [limit],
+      [limit, audience],
     ),
   ).map((row) => ({
     id: row.id,
@@ -779,7 +802,7 @@ export async function getMinistries() {
   }>(
     await q(
       `SELECT id, slug, name, summary, body, leader_name, contact_email, content_status
-         FROM ministries WHERE is_published = true ORDER BY sort_order ASC`,
+         FROM ministries WHERE is_published = true AND content_status = 'verified' ORDER BY sort_order ASC`,
     ),
   ).map((row) => ({
     id: row.id,
@@ -793,39 +816,10 @@ export async function getMinistries() {
   }));
 }
 
-/** Public recognition history — only published cycles are ever returned. */
-export async function getPublishedRecognition(limit = 12) {
-  if (previewContentMode()) {
-    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
-    return [];
-  }
-
-  await ensureMigrated();
-  const rows = await q(
-    `SELECT period, winners, announcement, published_at
-       FROM recognition_cycles
-      WHERE status = 'published'
-      ORDER BY period DESC LIMIT $1`,
-    [limit],
-  );
-  return readRows<{
-    period: string;
-    winners: { winners: { rank: number; displayName: string; points: number; quizzesCompleted: number }[] } | null;
-    announcement: string | null;
-    published_at: string | null;
-  }>(rows).map((row) => ({
-    period: row.period,
-    winners: row.winners?.winners ?? [],
-    announcement: row.announcement,
-    publishedAt: row.published_at,
-  }));
-}
-
 export interface PlatformSettings {
   timezone: string;
   scoring: ScoringRules;
   minimumPoints: number;
-  publicByDefault: boolean;
   registrationsOpen: boolean;
 }
 
@@ -839,7 +833,6 @@ export async function getSettings(): Promise<PlatformSettings> {
       timezone: DEFAULT_SCORING_RULES.timezone,
       scoring: DEFAULT_SCORING_RULES,
       minimumPoints: 10,
-      publicByDefault: false,
       // Registration writes to the database, so it cannot be offered here.
       registrationsOpen: false,
     };
@@ -861,7 +854,6 @@ export async function getSettings(): Promise<PlatformSettings> {
     timezone,
     scoring: { ...DEFAULT_SCORING_RULES, ...storedScoring, timezone },
     minimumPoints: Number(map.get("recognition.minimumPoints") ?? 10),
-    publicByDefault: Boolean(map.get("privacy.publicByDefault") ?? false),
     registrationsOpen: Boolean(map.get("registrations.open") ?? true),
   };
 }

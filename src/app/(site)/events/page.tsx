@@ -6,7 +6,7 @@ import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { JsonLd } from "@/components/site/json-ld";
 import { programmeEventJsonLdList } from "@/lib/structured-data";
-import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
+import { Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { ProgrammeCalendar } from "@/components/site/programme-calendar";
 import { getEvents, type EventRecord } from "@/lib/content";
 import {
@@ -274,15 +274,6 @@ export default async function EventsPage() {
           </div>
         </section>
 
-        {/* ---------------------------------------------------------- clarity */}
-        <section className="border-t border-rule bg-subtle py-14">
-        <div className="container-page">
-          <AwaitingConfirmation
-              subject="Guest ministers & programme order"
-              needs="The order of service and guest ministers have not been supplied. Confirmed dates and times are shown above; additional details will appear when the church supplies them."
-          />
-        </div>
-      </section>
     </>
   );
 }

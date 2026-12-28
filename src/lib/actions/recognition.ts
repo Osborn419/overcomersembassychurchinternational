@@ -67,9 +67,9 @@ export async function publishRecognitionAction(
     }
     await publishCycle(actor, period, announcement);
     revalidatePath("/admin/recognition");
-    revalidatePath("/leaderboard");
-    revalidatePath("/");
-    return { ok: true, message: "Published. Certificates were issued and the church announcement is live." };
+    revalidatePath("/portal/leaderboard");
+    revalidatePath("/portal/announcements");
+    return { ok: true, message: "Published in the members’ portal. Certificates were issued." };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }

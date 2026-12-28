@@ -1,5 +1,7 @@
 "use client";
 
+import { Notice } from "@/components/ui";
+import { CHURCH } from "@/lib/church";
 import { FormShell, Field, Check } from "./form-shell";
 import { submitPrayerRequest } from "@/lib/actions/public";
 
@@ -14,10 +16,14 @@ export function PrayerForm({
     <FormShell
       action={submitPrayerRequest}
       submitLabel="Send to the pastoral team"
-      footnote="Prayer requests are stored securely and are never shown publicly. The pastoral team is bound by confidentiality."
     >
       {(state) => (
         <>
+          <Notice tone="info" title="For sensitive matters, please call">
+            Ask to speak to the pastoral team on{" "}
+            <a href={`tel:${CHURCH.contact.phoneDial}`} className="link-underline">{CHURCH.contact.phone}</a>
+            {" "}rather than sharing sensitive details online.
+          </Notice>
           {!signedIn && (
             <Field
               label="Your name"
@@ -45,18 +51,18 @@ export function PrayerForm({
           />
 
           <fieldset>
-            <legend className="field-label">Who may read this?</legend>
+            <legend className="field-label">Who is this request for?</legend>
             <div className="space-y-2">
               {[
                 {
                   value: "pastoral_team",
-                  label: "The pastoral team only",
-                  hint: "Recommended. A pastor or authorised pastoral worker will read and pray.",
+                  label: "Pastoral team",
+                  hint: "Available to authorised pastoral staff in the website’s staff area.",
                 },
                 {
                   value: "private",
                   label: "Keep it especially private",
-                  hint: "Read by the Head Pastor only. Other pastors and administrators cannot open it, and every read is recorded.",
+                  hint: "In the staff area, only the protected Head Pastor account can open it. Staff-area reads are recorded.",
                 },
               ].map((option, index) => (
                 <label
@@ -83,8 +89,8 @@ export function PrayerForm({
 
           <Check
             name="consentPublish"
-            label="I would be willing for this testimony to be shared (with my name hidden) if it is answered"
-            hint="Optional. Even with consent, nothing is published without a pastor's review and your final confirmation."
+            label="I’m open to discussing a separate anonymous testimony if my prayer is answered"
+            hint="Optional. This does not publish your prayer request or give permission to publish a testimony."
           />
         </>
       )}

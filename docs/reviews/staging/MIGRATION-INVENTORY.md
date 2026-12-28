@@ -70,7 +70,7 @@ the backfill), which is why its preflight row count must be read before it is ap
 production's `testimonies` held 0 rows on the day this inventory was generated, and that is the only
 reason the `NOT NULL` steps are safe.
 
-The read-only go/no-go procedure for these six is `DATABASE_URL=... npm run db:release-check`
+The read-only go/no-go procedure for these seven is `DATABASE_URL=... npm run db:release-check`
 (`docs/runbooks/migration-release-010-014.md`); it never writes, never migrates, and exits 0 for GO,
 1 for NO-GO and 2 when the ledger cannot be read.
 
@@ -93,6 +93,7 @@ The order below is the order in `MIGRATIONS`; the runner applies it exactly.
 13. `014_client_role_lockdown`
 14. `015_programme_promotion_audio`
 15. `016_academy_ai_and_best_scores`
+16. `017_announcement_revision`
 
 Three dependencies are worth stating because they are the ones an operator could get wrong:
 
@@ -127,4 +128,6 @@ history is a faithful stand-in for the real schema.
 > `010, 012, 013, 014, 015, 016, 017` — see `RELEASE_MIGRATIONS` in
 > `src/lib/db/release-check.ts` and the runbook
 > `docs/runbooks/migration-release-010-014.md`, which are the living sources. Production's
-> applied list is unchanged: still the nine migrations above.
+> applied list is unchanged: still the nine migrations above. The current schema
+> inventory has **16** migrations and **53** public tables excluding the ledger
+> (36 + 4 + 8 + 3 + 1 + 1); the historical projection of 50 is not a current check.

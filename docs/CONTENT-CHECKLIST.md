@@ -26,9 +26,8 @@
 > The current, authoritative records are `docs/ASSETS.md` and
 > `docs/premium-visual-review/PHOTOGRAPHS.md`.
 
-Nothing on this list has been invented on the site. Each item currently appears publicly as
-"awaiting confirmation". As each one is confirmed, update the relevant admin screen and mark
-it **verified**.
+This is the historical checklist. Use the publication notes below for current guidance.
+Keep unconfirmed items in the editorial workflow, not in public content.
 
 ## Brand & identity
 
@@ -108,3 +107,30 @@ it **verified**.
       unchanged, and no page claims that legal review has taken place.
 - [ ] Data retention expectations for prayer requests and member records.
 - [ ] Domain, hosting and database ownership details, to be held by the church.
+
+## Site publication notes — 2026-12-28
+
+- Keep biography drafts, the unwritten history and approved-beliefs gaps, and
+  the provisional Word of Faith expression here or in the editorial reviews,
+  not in the public pages, navigation or footer. List additional locations and
+  ministries only after their records are verified and published. The Sakumono
+  headquarters and Plus Code are confirmed; add a postal address only if the
+  church supplies one.
+- No guest minister for the 31st Night Service is verified in the repository.
+  Check the published event's summary, promotion headline and linked poster
+  together before any public claim. The confirmed date, time and venue do not
+  depend on approval of a guest list.
+- The December 13 website tour is a recording of an earlier version. Keep the
+  written guides current and review the recording before presenting it as a
+  walkthrough of any newer menus or About content.
+- Academy sample lessons and their assessments are demonstrations. Have the
+  church publish approved teaching separately; a sample's publication flag
+  does not establish doctrinal approval.
+- Keep names, scores and recognition notices behind member sign-in. The ranking
+  preference and the Head Pastor's approval of a cycle are not consent for open
+  web publication. Review existing free-text public announcements and any
+  previously cached or indexed content during release approval.
+- The website's prayer and privacy wording describes application controls only.
+  Treat the [documented database exposure](reviews/production/database-audit.md)
+  as a release blocker until containment is verified and a recoverable
+  production backup is demonstrated. See the [containment runbook](security/incident-containment.md).

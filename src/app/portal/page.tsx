@@ -23,7 +23,7 @@ export default async function PortalDashboard() {
       getMyAttempts(actor.id, 4),
       getNotifications(actor.id, 4),
       getProfile(actor.id),
-      getAnnouncements(3),
+      getAnnouncements(3, "members"),
       getEvents(),
       getTeachings(),
       getLeaderboard(period, { viewerId: actor.id, limit: 5 }),

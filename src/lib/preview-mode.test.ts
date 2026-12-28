@@ -127,7 +127,6 @@ test("every public content read completes with no database connected", async () 
     assert.deepEqual(await content.getMediaLinks(), []);
     assert.deepEqual(await content.getGivingChannels(), []);
     assert.deepEqual(await content.getMinistries(), []);
-    assert.deepEqual(await content.getPublishedRecognition(), []);
     assert.equal(await content.getEventBySlug("anything"), null);
   });
 });
@@ -139,8 +138,6 @@ test("settings in preview are documented defaults, with registration closed", as
     const settings = await getSettings();
 
     assert.equal(settings.timezone, "Africa/Accra");
-    // Nothing invented: the privacy default stays private.
-    assert.equal(settings.publicByDefault, false);
     // Registration writes to a database that does not exist here.
     assert.equal(settings.registrationsOpen, false);
   });
@@ -203,22 +200,12 @@ test("every guarded read short-circuits before touching the database", () => {
   const source = readFileSync("src/lib/content.ts", "utf8");
   const bodies = source.split(/^export async function /m).slice(1);
 
-  let guarded = 0;
+  assert.ok(bodies.length > 0);
   for (const body of bodies) {
     const name = body.slice(0, body.indexOf("("));
     const guardAt = body.indexOf("previewContentMode()");
-    if (guardAt === -1) continue; // not a read path
-    guarded += 1;
-
-    for (const forbidden of ["ensureMigrated()", "await q(", "await queryOne("]) {
-      const at = body.indexOf(forbidden);
-      if (at === -1) continue;
-      assert.ok(
-        guardAt < at,
-        `${name}: the preview guard must run before ${forbidden}`,
-      );
-    }
+    assert.ok(guardAt >= 0, `${name}: must handle a database-free preview`);
+    const dbAt = body.search(/await (?:q|queryOne)(?:<|\()|await ensureMigrated\(/);
+    assert.ok(dbAt === -1 || guardAt < dbAt, `${name}: the preview guard must run before database access`);
   }
-
-  assert.equal(guarded, 17, "all 17 read functions carry the guard");
 });
