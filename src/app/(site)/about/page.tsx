@@ -120,8 +120,8 @@ export default async function AboutPage() {
               * The Head Pastor's own words replace the earlier working
               * expression. That text described a vision the church had not
               * supplied; it is not the church's vision and it is not repeated
-              * here. His recording is the source, and the one phrase whose sense
-              * is unsettled is shown as spoken rather than tidied up.
+              * here. His recording is the source; where the church owner has
+              * authorised a rephrasing, the approved wording is published.
               */}
             <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">
               The vision of {CHURCH.name}, in the Head Pastor&rsquo;s own words.
@@ -145,7 +145,7 @@ export default async function AboutPage() {
               <div className="mt-8">
                 <AwaitingConfirmation
                   subject="Final approved wording"
-                  needs="The vision aims above are quoted from his recording. A separate mission statement, and his confirmation of the third aim and of “where the empowerment will take over by the Word of Faith”, are still awaited — so they are not published as settled wording."
+                  needs="The vision aims above are published in the wording the church owner has approved. A separate mission statement, and confirmation of “where the empowerment will take over by the Word of Faith”, are still awaited — so they are not published as settled wording."
                 />
               </div>
             )}

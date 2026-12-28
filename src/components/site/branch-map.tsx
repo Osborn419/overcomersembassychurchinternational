@@ -139,7 +139,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
                 fontSize="11.5"
                 fontFamily="Inter Variable, system-ui, sans-serif"
               >
-                The map activates the moment the church supplies verified locations
+                The map activates when the church publishes verified coordinates
               </text>
             </g>
           )}

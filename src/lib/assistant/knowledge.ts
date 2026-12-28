@@ -18,7 +18,7 @@ import { CHURCH, dayName, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES } from
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
-import { MINISTRY_MEDIUM, VISION_AIMS } from "@/lib/vision";
+import { MINISTRY_MEDIUM, VISION_AIMS, visionPublicWording } from "@/lib/vision";
 
 export type AssistantLink = {
   /** Short label a visitor can tap. */
@@ -51,7 +51,7 @@ export const ASSISTANT_LINKS = {
   assistantGuide: { label: "How to use the assistant", href: "/help#assistant", note: "The written guide to this assistant." },
   register: { label: "Create an account", href: "/register", note: "Join the members' platform." },
   login: { label: "Sign in", href: "/login", note: "Return to your portal." },
-  branches: { label: "Branches", href: "/branches", note: "Branch information; only what the church has confirmed." },
+  branches: { label: "Our Location", href: "/branches", note: "The church's current location in Sakumono and its global vision." },
   ministries: { label: "Ministries", href: "/ministries", note: "Departments and ministries, as supplied." },
   live: { label: "Live & recordings", href: "/live", note: "Scheduled livestreams and published recordings." },
   faq: { label: "FAQ", href: "/faq", note: "Frequently asked questions published by the church." },
@@ -156,16 +156,24 @@ export function buildKnowledgeBase(
           .join("\n")
       : "A full list of ministries has not been published yet. Point visitors to /ministries or the church office.";
 
+  /**
+   * The church currently operates ONE location, in Sakumono. Additional branches
+   * are described only once the church has officially established and published
+   * them, so this list stays empty until then.
+   */
+  const otherBranches = (published.branches ?? []).filter(
+    (branch) => !branch.name.toLowerCase().includes("headquarters"),
+  );
   const branchLines =
-    published.branches && published.branches.length > 0
-      ? published.branches
+    otherBranches.length > 0
+      ? otherBranches
           .slice(0, 10)
           .map((branch) => {
             const where = [branch.city, branch.region].filter(Boolean).join(", ");
             return `- ${branch.name}${where ? ` (${where})` : ""}${branch.notes ? ` — ${branch.notes.slice(0, 180)}` : ""}`;
           })
           .join("\n")
-      : "Branch-level addresses and service times have not been supplied. Do not state times for branches.";
+      : "No additional branch has been established yet. The church operates from its single current location in Sakumono; do not describe branches across the world as already existing.";
 
   const faqLines =
     published.faqs && published.faqs.length > 0
@@ -190,12 +198,14 @@ export function buildKnowledgeBase(
     "Published biography page: /about/pastor.",
     "",
     "=== WHERE THE CHURCH MEETS ===",
-    `Plus Code ${SUNDAY_VENUE.plusCode}, ${SUNDAY_VENUE.region}.`,
-    `Full Plus Code: 6CQXJWPW+398.`,
-    "No street address, postal address or GPS coordinates have been supplied beyond the Plus Code. Do not invent one.",
+    `The church currently operates from ONE location: Sakumono, in the Tema Metropolitan Assembly area of the ${SUNDAY_VENUE.region}, Ghana.`,
+    `Plus Code ${SUNDAY_VENUE.plusCode}. Full Plus Code: 6CQXJWPW+398.`,
+    "The Plus Code is the precise locator the church supplied. No street or postal address has been supplied; do not invent one.",
     "Directions page: /visit. It offers a Get directions link that opens Google Maps with the Plus Code.",
     "",
-    "=== BRANCHES (published only) ===",
+    "=== CURRENT LOCATION AND GLOBAL VISION ===",
+    "The church is currently established in Ghana, with a vision to establish branches across Ghana and around the world in the future. As the church grows, new locations will be announced when they are officially established.",
+    "Do not describe branches across the world as already existing. Published additional locations, if any:",
     branchLines,
     "",
     "=== MINISTRIES (published only) ===",
@@ -205,7 +215,7 @@ export function buildKnowledgeBase(
     serviceLine("sunday-morning"),
     serviceLine("wednesday-midweek"),
     "All times are Ghana time (Africa/Accra). They do not shift for the visitor's timezone.",
-    "Branch-level service times have not been supplied. Do not state times for branches.",
+    "Service times for any future branch have not been supplied. Do not state times for branches.",
     "",
     "=== PROGRAMMES (published in the church calendar, or confirmed directly) ===",
     programmeSection(programmes),
@@ -214,9 +224,9 @@ export function buildKnowledgeBase(
     liveLine,
     "",
     "=== VISION AND MISSION ===",
-    "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
+    "The vision, as the church publishes it (recorded for the church, approx. 0:00-0:51):",
     ...VISION_AIMS.map((aim, index) =>
-      `${index + 1}. "${aim.spoken}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
+      `${index + 1}. "${visionPublicWording(aim)}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
     ),
     `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}", kept as spoken and awaiting confirmation of its exact wording. "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
     "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
@@ -256,13 +266,13 @@ export function buildKnowledgeBase(
     "Private prayer requests go through /prayer and are never shown publicly.",
     "",
     "=== USING THE WEBSITE ===",
-    "Menu: Home, About, Services, Sermons, Events, Academy, Branches, New Here, Contact, then Sign in / Join.",
+    "Menu: Home, About, Services, Sermons, Events, Academy, Our Location, New Here, Contact, then Sign in / Join.",
     "The Help and Tutorial Centre at /help has written guides for visitors, members and administrators, plus a written guide to this assistant.",
     `The official website video tutorial runs ${Math.round(SITE_TOUR_VIDEO.durationSeconds / 60)} minutes and is published on the Help page and in the footer.`,
     "The administrator area is reachable at /admin but is sign-in only. Never describe credentials, recovery codes, security settings or how to get around a sign-in.",
     "",
     "=== NOT SUPPLIED (say this rather than inventing) ===",
-    "Unpublished details of the Head Pastor's biography; a street address; branch addresses and branch service times; a separate mission statement and the final approved wording of the vision; the statement of faith; unconfirmed ministries; social media accounts; bank or card giving details; office hours; unpublished sermon recordings.",
+    "Unpublished details of the Head Pastor's biography; a street or postal address; service times for any future branch; a separate mission statement; the statement of faith; unconfirmed ministries; social media accounts; bank or card giving details; office hours; unpublished sermon recordings.",
     "",
     "=== IF YOU CANNOT HELP ===",
     `Point the visitor to the church office on ${CHURCH.contact.phone} (WhatsApp ${CHURCH.contact.whatsappUrl}) or ${CHURCH.contact.email}, and to the Help Centre at /help.`,

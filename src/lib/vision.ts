@@ -10,9 +10,10 @@
  *
  * Three rules this module exists to enforce:
  *
- *   1. His words are quoted, not rewritten. Where a phrase is unclear ("to make
- *      the hopeless hope") it is kept exactly as spoken and marked, never
- *      quietly corrected into better English.
+ *   1. His words are preserved for traceability. Where the church owner has
+ *      approved a rephrasing, the approved wording is what the public site and
+ *      the Church Assistant publish, while the original recorded phrase stays
+ *      here as the source of record.
  *   2. No mission statement is manufactured. The recording does not contain a
  *      separate one, so the site says so.
  *   3. Sentences that describe one initiative (the Teaching Academy) are not
@@ -26,14 +27,22 @@ export const VISION_SOURCE = {
 } as const;
 
 export type VisionAim = {
-  /** Exactly as spoken, kept as a quotation. */
+  /** Exactly as recorded. Kept as the source of record for traceability. */
   spoken: string;
-  /** A cleaner rendering, only where it does not change the meaning. */
+  /**
+   * The wording the public site publishes, where the church owner has approved a
+   * rephrasing. `null` means the recorded phrase is published as it stands.
+   */
   editorial: string | null;
   /** True when the sense is not settled and the Head Pastor must confirm it. */
   awaitingConfirmation: boolean;
   note?: string;
 };
+
+/** The wording a visitor reads: the approved rephrasing, or the recorded phrase. */
+export function visionPublicWording(aim: VisionAim): string {
+  return aim.editorial ?? aim.spoken;
+}
 
 export const VISION_AIMS: VisionAim[] = [
   {
@@ -49,15 +58,15 @@ export const VISION_AIMS: VisionAim[] = [
   {
     spoken: "To make the hopeless hope",
     /*
-     * Kept verbatim on purpose. "Make the hopeless hope" is not standard English
-     * and the intended sense is not certain from the excerpt alone, so the site
-     * shows his words and offers the reading below as a proposal — not as the
-     * church's statement.
+     * The recorded phrase is not standard English. The church owner has since
+     * authorised the rephrasing below as the public wording, so the site and the
+     * Church Assistant publish "To bring hope to the hopeless." while the
+     * original phrase stays here as the source of record.
      */
-    editorial: null,
-    awaitingConfirmation: true,
+    editorial: "To bring hope to the hopeless.",
+    awaitingConfirmation: false,
     note:
-      "Kept exactly as spoken. A proposed reading is “to bring hope to the hopeless”, which the Head Pastor has not yet confirmed.",
+      "Published as “To bring hope to the hopeless.”, the wording the church owner authorised. The recorded phrase “To make the hopeless hope” is retained above for source traceability.",
   },
 ];
 

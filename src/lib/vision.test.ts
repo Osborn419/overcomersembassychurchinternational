@@ -15,6 +15,7 @@ import {
   MISSION_STATEMENT,
   VISION_AIMS,
   VISION_SOURCE,
+  visionPublicWording,
 } from "@/lib/vision";
 
 test("the vision carries exactly the three aims stated in the recording", () => {
@@ -32,13 +33,20 @@ test("aims that were clear are published without alteration or reinterpretation"
   }
 });
 
-test("the unclear aim is kept as spoken and marked for confirmation", () => {
+test("the third aim publishes the owner-approved rephrasing", () => {
   const third = VISION_AIMS[2]!;
-  assert.equal(third.spoken, "To make the hopeless hope", "the awkward wording is preserved");
-  assert.equal(third.awaitingConfirmation, true);
-  assert.equal(third.editorial, null, "the proposed reading is not adopted as his wording");
-  assert.match(third.note ?? "", /to bring hope to the hopeless/);
-  assert.match(third.note ?? "", /confirm/i);
+  // The recorded phrase is preserved for traceability...
+  assert.equal(third.spoken, "To make the hopeless hope");
+  // ...and the approved wording is what the public site reads.
+  assert.equal(third.editorial, "To bring hope to the hopeless.");
+  assert.equal(visionPublicWording(third), "To bring hope to the hopeless.");
+  assert.equal(third.awaitingConfirmation, false, "no public confirmation warning remains");
+  assert.match(third.note ?? "", /authorised/i);
+});
+
+test("the public wording helper falls back to the recorded phrase", () => {
+  assert.equal(visionPublicWording(VISION_AIMS[0]!), "To equip people into ministry");
+  assert.equal(visionPublicWording(VISION_AIMS[1]!), "To raise global leaders");
 });
 
 test("no mission statement is manufactured", () => {

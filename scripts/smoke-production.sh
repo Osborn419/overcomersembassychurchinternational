@@ -107,6 +107,30 @@ expect_page() {
   fi
 }
 
+# expect_absent <path> <needle>... - 200, and none of the needles appear
+expect_absent() {
+  local path="$1"
+  shift
+  local body="$workdir/body" headers="$workdir/headers" code found=""
+  code="$(request "$path" "$body" "$headers")"
+
+  if [ "$code" != "200" ]; then
+    report_fail "$path answered HTTP ${code:-none} instead of 200"
+    return
+  fi
+
+  local needle
+  for needle in "$@"; do
+    grep -qiF -- "$needle" "$body" && found="$found \"$needle\""
+  done
+
+  if [ -n "$found" ]; then
+    report_fail "$path still contains:$found"
+  else
+    report_pass "$path 200, none of the $# removed fragment(s) present"
+  fi
+}
+
 # expect_codes <path> <allowed...> - anonymous visitor gets a gate, not a portal
 expect_codes() {
   local path="$1"
@@ -186,7 +210,7 @@ expect_page "/about" \
   "tel:+233534155343" \
   "To equip people into ministry" \
   "To raise global leaders" \
-  "To make the hopeless hope" \
+  "To bring hope to the hopeless." \
   "The Word of Faith" \
   "does not give a separate mission statement"
 expect_page "/services" \
@@ -198,6 +222,12 @@ expect_page "/sermons" \
   "No recording has been supplied yet"
 expect_page "/events" \
   "Events"
+expect_page "/branches" \
+  "Our Current Location" \
+  "JWPW+398" \
+  "Our Global Vision" \
+  "established in Ghana" \
+  "new locations will be announced when they are officially established"
 expect_page "/contact" \
   "WhatsApp the church office" \
   "https://wa.me/233534155343" \
@@ -222,7 +252,9 @@ expect_page "/help" \
   "5 min 18 s" \
   "#t=156" \
   "Download the video (MP4)"
-expect_page "/legal/privacy" "Privacy"
+expect_page "/legal/privacy" "Privacy" "What we collect"
+# The public page must read as finished; the legal-review warning is removed.
+expect_absent "/legal/privacy" "working platform document" "should receive appropriate legal review"
 expect_page "/robots.txt" "Sitemap"
 
 echo

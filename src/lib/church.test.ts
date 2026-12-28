@@ -123,7 +123,9 @@ test("the giving warning covers the name check, the never-ask rule and the offic
 
 test("the gaps inventory no longer claims supplied facts are missing", () => {
   assert.doesNotMatch(PENDING_VERIFICATION.serviceTimes!.needs, /not (yet )?supplied/i);
-  assert.match(PENDING_VERIFICATION.serviceTimes!.needs, /headquarters schedule .* is confirmed/i);
+  assert.match(PENDING_VERIFICATION.serviceTimes!.needs, /current location's weekly schedule .* is confirmed/i);
+  assert.match(PENDING_VERIFICATION.branches!.needs, /single current location/i);
+  assert.doesNotMatch(PENDING_VERIFICATION.branches!.needs, /every branch/i);
   assert.match(PENDING_VERIFICATION.giving!.needs, /two approved MTN Mobile Money accounts are published/i);
   assert.match(
     PENDING_VERIFICATION.contact!.needs,

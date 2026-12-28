@@ -103,12 +103,12 @@ export function SiteFooter() {
             </div>
           </div>
           <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-muted">
-              Everything the church has supplied is published: its location, service times, the
-              December programmes, the sermon summaries, its own photographs, its email, telephone
-              and WhatsApp line, and its two approved giving accounts. Where a section is empty it
-              is because the information has not been supplied — the biography, statement of faith,
-              ministries, social accounts and postal address are left blank rather than invented.
-              The monthly leaderboard reflects learning participation only — never spiritual worth.
+            Everything the church has supplied is published: its current location, service times,
+            the December programmes, the sermon summaries, its own photographs, its email, telephone
+            and WhatsApp line, and its two approved giving accounts. Where a section is empty it is
+            because the information has not been supplied — the biography, statement of faith,
+            ministries and social accounts are left blank rather than invented. The monthly
+            leaderboard reflects learning participation only — never spiritual worth.
           </p>
         </div>
       </div>

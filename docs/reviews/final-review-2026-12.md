@@ -90,8 +90,9 @@ Checked sentence by sentence against the supplied facts. Two problems were found
    statement that is still awaited.
 
 Confirmed present and correct: name, Head Pastor, motto, venue and Plus Code, both service times in
-Ghana time, telephone, WhatsApp, email, the three vision aims with the “awaiting his confirmation”
-badge, the Word of Faith quotation, and the explicit statement that no mission statement is
+Ghana time, telephone, WhatsApp, email, the three vision aims (aim 3 published in the wording the
+church owner authorised, “To bring hope to the hopeless.”, with the recorded phrase preserved
+internally), the Word of Faith quotation, and the explicit statement that no mission statement is
 published. Nothing invents a biography, a history, a mission or a doctrine. The full table, plus the
 editorial sentences the church may want to confirm, is in
 [`about-accuracy-audit.md`](./about-accuracy-audit.md).

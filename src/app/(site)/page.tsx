@@ -464,7 +464,7 @@ export default async function HomePage() {
                 Plan my visit
               </ButtonLink>
               <ButtonLink href="/branches" variant="outline" size="sm">
-                Find a branch
+                Find our location
               </ButtonLink>
             </div>
           </div>

@@ -1,6 +1,8 @@
 /**
- * The vision, as the Head Pastor stated it — quoted, labelled and honest about
- * the one phrase that is not settled.
+ * The vision, in the wording the church publishes.
+ *
+ * Each aim keeps its recorded source phrase internally; where the church owner
+ * has authorised a rephrasing, the approved wording is what appears here.
  *
  * This is a server component with no interactivity: the vision is a statement,
  * and it must be readable (and indexable) without JavaScript.
@@ -11,6 +13,7 @@ import {
   MISSION_STATEMENT,
   VISION_AIMS,
   VISION_SOURCE,
+  visionPublicWording,
 } from "@/lib/vision";
 
 export function VisionStatement() {
@@ -28,7 +31,7 @@ export function VisionStatement() {
             <div>
               <p className="text-[15.5px] leading-relaxed text-fg">
                 <span aria-hidden className="text-muted">“</span>
-                {aim.spoken}
+                {visionPublicWording(aim)}
                 <span aria-hidden className="text-muted">”</span>
                 {aim.awaitingConfirmation && (
                   <span className="ml-2 rounded-full border border-[color:var(--t-warn-bd,#e8d9b0)] bg-[color:var(--t-warn-bg,#fbf5e6)] px-2 py-0.5 align-middle text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[color:var(--t-warn-fg,#6b5314)]">
@@ -71,8 +74,8 @@ export function VisionStatement() {
       </div>
 
       <p className="text-[11px] leading-relaxed text-muted">
-        {VISION_SOURCE.attribution} · {VISION_SOURCE.recording}. Quoted as spoken; nothing has been
-        added to it.
+        {VISION_SOURCE.attribution} · {VISION_SOURCE.recording}. The recorded wording is preserved for
+        traceability; the published wording is approved by the church owner.
       </p>
     </div>
   );

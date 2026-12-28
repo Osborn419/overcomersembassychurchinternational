@@ -24,12 +24,6 @@ export default function PrivacyPage() {
 
       <div className="container-page max-w-3xl py-16">
         <div className="prose-sacred">
-          <p className="not-prose rounded-xl border border-warn-bd bg-warn-bg px-4 py-3 text-[12.5px] leading-relaxed text-warn-fg">
-            <strong>About this notice.</strong> This is a working platform document describing how
-            this website handles personal information. It should receive appropriate legal review
-            before the website is launched publicly.
-          </p>
-
           <h2>What we collect</h2>
           <ul>
             <li>Account details: your name, email address, and optionally your phone number, city and country.</li>

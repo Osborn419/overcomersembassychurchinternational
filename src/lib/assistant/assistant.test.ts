@@ -50,7 +50,7 @@ test("the knowledge base carries every published fact the assistant may quote", 
 test("the knowledge base tells the assistant what has NOT been supplied", () => {
   assert.match(KNOWLEDGE_BASE, /NOT SUPPLIED/);
   assert.match(KNOWLEDGE_BASE, /biography/i);
-  assert.match(KNOWLEDGE_BASE, /No street address/i);
+  assert.match(KNOWLEDGE_BASE, /No street or postal address has been supplied/i);
   assert.match(KNOWLEDGE_BASE, /No bank account|bank account/i);
   // The assistant must be told never to invent, in the system prompt itself.
   assert.match(SYSTEM_PROMPT, /Never invent/i);
@@ -278,10 +278,11 @@ test("the starter questions are real questions a visitor would ask", () => {
 
 /* ---------------------------------------------------------------- vision */
 
-test("the assistant knows the vision as the Head Pastor stated it", async () => {
-  const { VISION_AIMS, MINISTRY_MEDIUM } = await import("@/lib/vision");
+test("the assistant knows the vision in the wording the church publishes", async () => {
+  const { VISION_AIMS, MINISTRY_MEDIUM, visionPublicWording } = await import("@/lib/vision");
   for (const aim of VISION_AIMS) {
-    assert.ok(KNOWLEDGE_BASE.includes(aim.spoken), `vision aim missing: ${aim.spoken}`);
+    const wording = visionPublicWording(aim);
+    assert.ok(KNOWLEDGE_BASE.includes(wording), `vision aim missing: ${wording}`);
   }
   assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.name));
   assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.repeatedExpression));

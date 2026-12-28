@@ -196,14 +196,14 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
       "Approved biography, calling, ministry history and any official quotes. Photography is supplied; the written biography is not.",
   },
   branches: {
-    subject: "Branch locations & GPS",
+    subject: "Location details",
     needs:
-      "Verified street addresses and GPS coordinates for the headquarters and every branch.",
+      "The church's single current location is published with its verified Plus Code and map. A street or postal address has not been supplied, and no additional branch has been established yet.",
   },
   serviceTimes: {
-    subject: "Branch-level service schedules",
+    subject: "Service times for future branches",
     needs:
-      "The headquarters schedule on this site is confirmed. Times for each branch are still needed.",
+      "The current location's weekly schedule on this site is confirmed. Times for any future branch will be published once that branch is established.",
   },
   beliefs: {
     subject: "Approved vision, mission & beliefs statement",
@@ -261,7 +261,7 @@ export const NAVIGATION = {
     { href: "/sermons", label: "Sermons" },
     { href: "/events", label: "Events" },
     { href: "/academy", label: "Academy" },
-    { href: "/branches", label: "Branches" },
+    { href: "/branches", label: "Our Location" },
     { href: "/visit", label: "New Here" },
     { href: "/contact", label: "Contact" },
   ],
@@ -290,7 +290,7 @@ export const NAVIGATION = {
       heading: "Connect",
       links: [
         { href: "/visit", label: "Plan a Visit" },
-        { href: "/branches", label: "Branches" },
+        { href: "/branches", label: "Our Location" },
         { href: "/contact", label: "Contact" },
         { href: "/help", label: "Help & Tutorials" },
         { href: "/help#video-tutorial", label: "Website Video Guide" },
