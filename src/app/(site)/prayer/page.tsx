@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { PrayerForm } from "@/components/forms/prayer-form";
 import { getActor } from "@/lib/auth/session";
 
@@ -19,6 +20,7 @@ export default async function PrayerPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Prayer Request", path: "/prayer" }]} />
       <PageHero
         eyebrow="Pastoral care"
         title="Let us pray with you."

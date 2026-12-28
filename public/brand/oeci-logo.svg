@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1150" height="300" viewBox="0 0 1150 300" role="img" aria-labelledby="oeci-logo-title">
+  <title id="oeci-logo-title">Overcomers Embassy Church International</title>
+  <text font-family="Playfair Display Variable, Playfair Display, Georgia, 'Times New Roman', serif" font-size="70" fill="#0B1428">
+    <tspan x="252" y="132">Overcomers Embassy</tspan>
+    <tspan x="252" y="218">Church International</tspan>
+  </text>
+  <rect x="254" y="248" width="64" height="2.5" fill="#C8A45C"/>
+  <text x="334" y="256" font-family="Inter Variable, Helvetica, Arial, sans-serif" font-size="21" letter-spacing="6.5" fill="#0B1428" fill-opacity="0.7">WE ARE ON TOP</text>
+</svg>

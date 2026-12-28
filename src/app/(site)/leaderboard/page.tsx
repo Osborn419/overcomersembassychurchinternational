@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { ButtonLink } from "@/components/ui";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -16,6 +17,7 @@ export const metadata: Metadata = publicPageMetadata({
 export default function PublicLeaderboardPage() {
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Monthly Recognition", path: "/leaderboard" }]} />
       <PageHero
         eyebrow="Recognition"
         title="Monthly learning recognition."

@@ -13,7 +13,14 @@ import { CHURCH } from "@/lib/church";
 import { isSampleTeaching } from "@/lib/academy/provenance";
 
 export const metadata: Metadata = publicPageMetadata({
-  title: `${CHURCH.name} — ${CHURCH.motto}`,
+  /*
+   * The tab and the search result both start here. The church's name is kept
+   * whole and the town follows it, because that is what someone searching for a
+   * church types. The motto keeps its own place in the hero, in the social
+   * artwork and in the footer — screaming it in a browser tab was neither
+   * readable nor useful in a search result.
+   */
+  title: "Overcomers Embassy Church International | Sakumono, Accra",
   description:
     "Worship, the Word and a family of overcomers. Explore sermons, the Overcomers Teaching Academy, service times and members' portal.",
   path: "/",
@@ -353,8 +360,7 @@ export default async function HomePage() {
               intro="Worship, teaching, prayer and the ordinary moments between — photographs of our own congregation at Sakumono, never stock imagery."
             />
             <p className="max-w-[26ch] text-[12.5px] leading-relaxed text-muted">
-              Every frame here is a genuine OECI photograph, supplied by the church, which holds and has
-              confirmed the right to publish it.
+              Our people, our gatherings, our home at Sakumono — photographed at the Embassy.
             </p>
           </div>
           <div className="mt-12">

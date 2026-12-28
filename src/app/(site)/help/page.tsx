@@ -258,7 +258,7 @@ export default function HelpPage() {
 
             {area.boundary && (
               <div className="mt-5">
-                <Notice tone="warning" title="What this guide deliberately leaves out">
+                <Notice tone="warning" title="What this guide does not cover">
                   {area.boundary}
                 </Notice>
               </div>

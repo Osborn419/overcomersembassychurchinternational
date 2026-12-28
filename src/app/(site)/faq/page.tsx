@@ -52,8 +52,8 @@ export default async function FaqPage() {
         <div className="space-y-10">
           {groups.length === 0 ? (
             <EmptyState
-              title="No answers published yet"
-              body="The church office is preparing the first answers. In the meantime, the contact form reaches the office directly."
+              title="Ask us anything"
+              body="Our most-asked questions are published here as the church office answers them. If you need an answer now, the contact form reaches the office directly and someone will reply."
             />
           ) : (
             groups.map((group) => (

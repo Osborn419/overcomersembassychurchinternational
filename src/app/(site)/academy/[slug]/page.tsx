@@ -13,6 +13,7 @@ import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getTeachingBySlug } from "@/lib/content";
 import { markdownToBlocks } from "@/lib/blocks";
 import { getActor } from "@/lib/auth/session";
+import { isAdminRole } from "@/lib/rbac";
 import { q, queryOne } from "@/lib/db";
 import { getAudioForTeachingSlug } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
@@ -137,11 +138,14 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
           )}
           <Blocks blocks={blocks} />
 
-          {teaching.contentStatus === "placeholder" && (
+          {/* Review state is an internal matter. It is shown to an administrator
+              reviewing the teaching and to nobody else: a visitor should never
+              read the site's own editorial status. */}
+          {teaching.contentStatus === "placeholder" && isAdminRole(actor?.role ?? "") && (
             <div className="mt-8">
-              <Notice tone="warning" title="Draft content">
-                This teaching has not yet been approved by the Quiz Administrator. It is visible
-                here for review only.
+              <Notice tone="warning" title="Draft — administrator view only">
+                This teaching has not yet been approved by the Quiz Administrator. Visitors do not
+                see this notice.
               </Notice>
             </div>
           )}

@@ -6,7 +6,7 @@ import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { JsonLd } from "@/components/site/json-ld";
 import { publicPageMetadata } from "@/lib/site-metadata";
 import { programmeEventJsonLd } from "@/lib/structured-data";
-import { AwaitingConfirmation, Badge, ButtonLink } from "@/components/ui";
+import { Badge, ButtonLink } from "@/components/ui";
 import { getEvents } from "@/lib/content";
 import { EMPTY_EVENT_MEDIA, getEventMedia } from "@/lib/media/store";
 import { formatInTimezone } from "@/lib/academy/periods";
@@ -232,7 +232,6 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
 
   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
-  const missing = !entry.venue || !entry.startsAt;
   const headline = activePromotionHeadline(entry, now);
 
   return (
@@ -375,12 +374,19 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                     {entry.timeNote}
                   </dd>
                 </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-muted">Venue</dt>
-                  <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
-                    {entry.venue ?? "Not supplied"}
-                  </dd>
-                </div>
+                {/* The venue line appears only when the programme has one of
+                    its own. "Not supplied" in a guest-facing detail list reads
+                    as an unfinished page; the confirmed address for the church
+                    is on the location page, and the caption under the poster
+                    already falls back to the date rather than a blank. */}
+                {entry.venue && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Venue</dt>
+                    <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
+                      {entry.venue}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Category</dt>
                   <dd className="text-right capitalize text-fg-soft">{event.category}</dd>
@@ -416,13 +422,6 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                   </p>
                 )}
               </div>
-            )}
-
-            {missing && (
-              <AwaitingConfirmation
-                subject="Programme details"
-                needs="Some details for this programme have not been supplied, so they are shown as not supplied rather than guessed."
-              />
             )}
 
             <ButtonLink href="/events" variant="outline" className="w-full">

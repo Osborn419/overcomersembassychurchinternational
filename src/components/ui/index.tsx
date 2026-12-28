@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { LogoMark } from "@/components/brand/logo";
 
 /* Shared, server-renderable UI primitives. Small on purpose: fast on slow networks. */
 
@@ -85,13 +86,16 @@ export function EmptyState({
 }) {
   return (
     <div className="card flex flex-col items-center px-6 py-14 text-center">
+      {/*
+        The church's own mark, not a generic "+" glyph. An empty state is often
+        the first thing a visitor sees in a new section, and a medical-looking
+        plus sign in a gold circle read as a missing-image icon.
+      */}
       <div
         aria-hidden
-        className="mb-4 flex h-11 w-11 items-center justify-center rounded-full border border-rule bg-subtle text-gold-deep"
+        className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-rule bg-subtle text-gold-deep"
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M12 3v18M3 12h18" strokeLinecap="round" />
-        </svg>
+        <LogoMark size={22} decorative />
       </div>
       <h2 className="text-lg text-fg">{title}</h2>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">{body}</p>

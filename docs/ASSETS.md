@@ -32,9 +32,13 @@ the homepage, About, the gallery, ministries and events — not only in the gall
 
 | Asset | Path | Status |
 | --- | --- | --- |
-| Official church mark | `public/brand/oeci-mark.svg` and `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. |
-| Application icons | `public/icons/*` | Derived from the official mark. |
-| Social preview | `public/og-image.jpg` | Typographic artwork. Contains no photograph. |
+| Reference artwork | `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. Kept untouched as the reference the vector is built from. |
+| Standalone symbol | `public/brand/oeci-symbol.svg` (+ `-mono.svg`, `oeci-mark.svg`) | The church's mark alone, rebuilt as clean vector on the measured proportions of the reference artwork. Transparent, no tile, no frame. Used for site identity. |
+| Full church logo | `public/brand/oeci-logo.svg` / `.png` | Symbol plus wordmark, for print, email and partner use. Never used as an icon. |
+| Application icons | `public/icons/*`, `public/favicon.ico` | Rendered from the standalone symbol by `npm run brand`. |
+| Social preview | `public/og-image.jpg` | Landscape 1200×630 artwork. Contains no photograph. Never used as an icon. |
+
+See `docs/BRAND-ASSETS.md` for how the three assets are kept separate and how they are regenerated.
 | Pastor portraits | `public/images/people/head-pastor-*.webp` (4 files) | Genuine, church-confirmed. No photographer named. Gated — see below. |
 | Congregation | `public/images/people/congregation-*.webp` (3 files) | Genuine, church-confirmed. Gated — see below. |
 | Teaching | `public/images/people/teaching-pulpit.webp` | Genuine, church-confirmed. Camera watermark preserved. Gated. |

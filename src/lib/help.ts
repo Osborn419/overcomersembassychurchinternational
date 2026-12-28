@@ -131,7 +131,7 @@ const VISITORS: HelpArea = {
           text: "Check the Events page again before travelling in case the schedule changes.",
         },
       ],
-      ifStuck: "If an event page shows no venue, the church has not supplied one yet — call before travelling.",
+      ifStuck: "If a programme page does not list a venue, confirm the location with the church office before travelling.",
     },
     {
       id: "watch-sermons",

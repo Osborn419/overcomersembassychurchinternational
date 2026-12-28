@@ -184,9 +184,9 @@ export type PlaceholderNotice = {
  */
 export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
   logo: {
-    subject: "High-resolution logo",
+    subject: "Source artwork for the logo",
     needs:
-      "The official mark is in use. A vector (SVG) or 1200px+ version is still needed for PWA icons, social previews and large display use.",
+      "The mark is now vector (SVG) and every icon and social image is generated from it, so nothing is blocked. If the church holds the original artwork file — a designer's SVG, EPS or AI file, or a 1200px+ raster — sending it would let the drawn vector be checked against the source it was rebuilt from.",
   },
   pastorProfile: {
     subject: "Head Pastor's biography",

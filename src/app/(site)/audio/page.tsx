@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { EmptyState } from "@/components/ui";
 import { getPublishedAudio } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Audio Library",
   description:
     "Listen to sermons, teachings and programme recordings from Overcomers Embassy Church International.",
-};
+  path: "/audio",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +20,7 @@ export default async function AudioPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Audio Library", path: "/audio" }]} />
       <PageHero
         eyebrow="Audio Library"
         title="Listen, and keep growing."
@@ -26,8 +30,8 @@ export default async function AudioPage() {
         <div className="container-page">
           {recordings.length === 0 ? (
             <EmptyState
-              title="No recordings published yet"
-              body="The church's audio library is being prepared. Published sermons, teachings and programme recordings will appear here to listen to."
+              title="The audio library opens soon"
+              body="Messages, teachings and programme recordings are added here as the Media Team finishes them. In the meantime, join us at any of our weekly gatherings, or study with the Teaching Academy."
             />
           ) : (
             <div className="grid gap-5 md:grid-cols-2" data-testid="audio-library">

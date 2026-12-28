@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
-import { AwaitingConfirmation, Badge } from "@/components/ui";
+import { Badge } from "@/components/ui";
 import { Blocks } from "@/components/content/blocks";
 import { getGivingChannels } from "@/lib/content";
-import { GIVING_ACCOUNTS, GIVING_SAFETY, PENDING_VERIFICATION } from "@/lib/church";
+import { GIVING_ACCOUNTS, GIVING_SAFETY } from "@/lib/church";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Giving",
@@ -116,12 +116,6 @@ export default async function GivingPage() {
               </div>
             )}
 
-            <div className="mt-6">
-              <AwaitingConfirmation
-                subject={PENDING_VERIFICATION.giving.subject}
-                needs={PENDING_VERIFICATION.giving.needs}
-              />
-            </div>
           </div>
         </div>
 
@@ -129,9 +123,9 @@ export default async function GivingPage() {
           <div className="card p-6">
             <p className="eyebrow">Where these came from</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              Both accounts were supplied by the church and are published on this page and
-              nowhere else. No card, bank or international channel is offered, because none has
-              been supplied.
+              Both accounts are the church&rsquo;s own, supplied directly by the church and
+              published here. If you would like to give by another method, speak to the church
+              office and they will tell you what is available.
             </p>
           </div>
           <div className="rounded-2xl border border-rule bg-subtle p-6">

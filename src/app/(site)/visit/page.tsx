@@ -5,9 +5,8 @@ import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { VisitForm } from "@/components/forms/visit-form";
 import { ChurchLocation } from "@/components/site/church-location";
-import { AwaitingConfirmation } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { PENDING_VERIFICATION, CHURCH } from "@/lib/church";
+import { CHURCH } from "@/lib/church";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -84,10 +83,6 @@ export default async function VisitPage() {
             <WhatsAppButton className="mt-4 w-full" size="sm" label="Ask on WhatsApp" />
           </div>
 
-          <AwaitingConfirmation
-            subject={PENDING_VERIFICATION.serviceTimes.subject}
-            needs={PENDING_VERIFICATION.serviceTimes.needs}
-          />
         </aside>
       </div>
     </>

@@ -3,7 +3,7 @@
    offline fallback page. Never caches authenticated API responses. */
 
 // Drop old cached public pages that could contain member rankings or notices.
-const VERSION = "oeci-v4";
+const VERSION = "oeci-v5";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 const OFFLINE_URL = "/offline";
@@ -15,7 +15,7 @@ self.addEventListener("install", (event) => {
           OFFLINE_URL,
           "/manifest.webmanifest",
           "/icons/logo-mark.svg",
-          "/brand/oeci-mark.svg",
+          "/brand/oeci-symbol.svg",
           "/icons/icon-192.png",
         ]),
     ),

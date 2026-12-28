@@ -102,8 +102,8 @@ export default async function LivePage() {
             {upcoming.length === 0 ? (
               <div className="mt-3">
                 <EmptyState
-                  title="Nothing scheduled"
-                  body="When the church schedules the next stream, it appears here with its start time."
+                  title="Our next stream will appear here"
+                  body="When a live broadcast is scheduled, its date and start time are shown here. Until then, you are welcome to join us in person at any of our weekly gatherings."
                 />
               </div>
             ) : (
