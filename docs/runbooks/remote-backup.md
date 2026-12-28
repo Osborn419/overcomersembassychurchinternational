@@ -23,6 +23,31 @@ runner and is destroyed when it finishes.
 The archive is **never** uploaded as a workflow artifact. Artifacts expire; a backup
 that expires is not a backup. Only the verification report is attached to the run.
 
+## Two entry points, one backup
+
+The same `scripts/backup/remote-backup.ts` runs from two workflow files, because of a GitHub rule
+rather than a preference: `workflow_dispatch` is only offered for a workflow that exists on the
+**default branch**. Until PR #22 merges, `main` has no such workflow.
+
+| Copy | Where | What it can do today | Publishes with |
+|---|---|---|---|
+| `.github/workflows/production-backup.yml` | this repository | dispatchable once this branch is the default branch | `BACKUP_PUBLISH_TOKEN`, a fine-grained PAT scoped to the backup repository |
+| `ops/backup-repo/.github/workflows/production-backup.yml` | the private operations repository, on its default branch | usable now: it checks this repository out at a commit listed in `ops/backup-repo/approved-commits.txt` | `github.token`, because the releases live in that repository |
+
+The operations copy exists so that a reviewed commit can be backed up before the merge, and so that
+an arbitrary push cannot become production backup code: only an approved SHA runs with production
+secrets available (`src/lib/backup/ops-repository.ts`). Whichever copy you dispatch, the refused
+conditions are the same, and `src/lib/backup/workflow.test.ts` asserts both files: manual dispatch
+only, protected environment, typed confirmation, serialised and bounded runs, no archive in
+artifacts, only the implemented adapter offered, and no write permission at workflow level.
+
+Both copies provide the restore target themselves. `remote-backup.ts` restores into
+`127.0.0.1:5432`, so each job starts a **disposable PostgreSQL 17 service container**
+(`postgres:17`, `POSTGRES_HOST_AUTH_METHOD=trust`, loopback only, destroyed with the job) and puts
+the PGDG PostgreSQL 17 client first on `PATH` — otherwise the runner's preinstalled 16 tools would
+dump against a 17 server unnoticed. A run cannot verify anything if it has no server to restore
+into, which is why that service is part of the safety envelope and not an optimisation.
+
 ## Owner-side setup — choose exactly one adapter
 
 The workflow refuses to run until one of these exists. Pick the one whose account you
@@ -43,7 +68,13 @@ already have; none requires a purchase.
 4. Dispatch with `storage: github-release`, `target: <owner>/oeci-backups`. The target is
    **required**: it is never inferred from the repository running the workflow. Before a
    single byte is published, the script asks the API whether that repository is private
-   and stops if it is not.
+   and stops if it is not. The workflow asks the same question *before* it dumps, so a run
+   aimed at a public repository costs production nothing.
+5. Give the `production-backup` environment a **required reviewer** and leave it there. The
+   preflight job reads `repos/<this repo>/environments/production-backup` and refuses with
+   exit 2 if the environment does not exist or has no `required_reviewers` rule: an
+   environment nobody has protected approves nothing. It also refuses if `target` names the
+   application repository itself.
 
 Each run creates one release tagged `backup-<timestamp>` holding the encrypted archive
 and its `.sha256`. Delete old releases only after an older restore has been verified.
@@ -96,12 +127,55 @@ service is the quietest window this church has).
 ## Running it
 
 1. *Actions → Production backup (remote, encrypted, verified) → Run workflow*.
-2. First run `mode: verify-only` — it checks the connection, the certificate and the
+2. Type `backup production` into **confirm**. The job is conditional on that exact string;
+   the workflow refuses with exit 2 without it, in addition to the environment approval.
+3. First run `mode: verify-only` — it checks the connection, the certificate and the
    environment without dumping anything.
-3. Then `mode: full`, with the storage adapter and target.
-4. Approve the run when the `production-backup` environment asks.
-5. Read the report in the run summary: `VERIFIED` or `FAILED` with the differences
-   listed. On `FAILED`, nothing is published to storage.
+4. Then `mode: full`, with the storage adapter and target.
+5. Approve the run when the `production-backup` environment asks.
+6. Read the report in the run summary: `VERIFIED` or `FAILED` with the differences
+   listed. On `FAILED`, nothing is published to storage. Only the log is attached to the
+   run (`backup.log`); the job then checks that no archive, certificate, manifest or
+   plaintext dump survived it.
+
+**Status of this workflow.** The script, the engine and both workflow copies are in the
+repository and their envelope is asserted by `src/lib/backup/workflow.test.ts`. It has never
+run against production: no backup repository, token or passphrase exists yet, so the first
+dispatch stops at the preflight that names the missing owner configuration. That refusal is
+the intended behaviour, not a failure — see the next line.
+
+### The refusal gates, and how they were checked
+
+The workflow cannot be dispatched from a branch that is not the default branch — GitHub only
+offers `workflow_dispatch` for a workflow that exists on the default branch, which is the same
+limitation that makes the operations repository necessary. So the gates were checked by
+**executing the step bodies taken out of the YAML** with a stubbed `gh`, on 2026-12-27. Sixteen
+cases, sixteen as specified; every refusal exits **2**, the preflight code, and nothing in these
+steps opens a database connection:
+
+| Situation | Expected | Result |
+| --- | --- | --- |
+| `confirm` not exactly `backup production` | exit 2 | exit 2 |
+| `confirm` typed correctly | proceed | proceed |
+| `target` empty | exit 2 | exit 2 |
+| `target` not shaped like `owner/repo` | exit 2 | exit 2 |
+| `target` names the application repository itself | exit 2 | exit 2 |
+| `target` names a separate repository | proceed | proceed |
+| `production-backup` environment does not exist | exit 2 | exit 2 |
+| environment exists with no required reviewer | exit 2 | exit 2 |
+| environment exists with a required reviewer | proceed | proceed |
+| none of the four mandatory secrets set | exit 2 | exit 2 |
+| `BACKUP_PASSPHRASE` shorter than 20 characters | exit 2 | exit 2 |
+| all four secrets present and the passphrase long enough | proceed | proceed |
+| destination reports `private: false` | exit 2 | exit 2 |
+| destination metadata unreadable (API failure) | exit 2 | exit 2 |
+| destination metadata is not JSON | exit 2 | exit 2 |
+| destination reports `private: true` | proceed | proceed |
+
+The last three are the point of the gate: an unreadable destination is treated as **not
+approved**, never as probably fine. The same privacy question is asked again by
+`scripts/backup/remote-backup.ts` before it uploads, and it verifies the bytes again after
+upload by downloading the asset and comparing SHA-256 and size.
 
 Exit codes from the script: **2** = preflight refusal (nothing was read), **1** =
 failure at any later step (nothing is published unless the verdict was `verified`).

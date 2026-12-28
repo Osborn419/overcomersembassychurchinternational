@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Failure-path tests for scripts/backup-production.ps1, on Windows PowerShell 5.1.
 

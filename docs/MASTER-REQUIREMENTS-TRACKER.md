@@ -499,12 +499,16 @@ evidence script contains no writing statement.
 ## 12c. Remote backup, and the corrected key strategy
 
 **Remote backup (no load on the owner's PC).** `.github/workflows/production-backup.yml`
-is manual-dispatch only and sits behind the protected `production-backup` environment.
-It dumps through the verified Session Pooler on 5432 with `verify-full`, pipes the dump
-straight into AES-256 (`openssl enc -pbkdf2 -iter 600000`), checksums the ciphertext,
-restores into a throwaway PostgreSQL 17 service container, and compares tables, row
-counts, row digests, grants, policies, RLS, constraints, sequences and the migration
-ledger before publishing. Nothing touches the owner's computer; the archive is never
+is manual-dispatch only and sits behind the protected `production-backup` environment,
+which the preflight job additionally proves has a required reviewer. It dumps through the
+verified Session Pooler on 5432 with `verify-full`, pipes the dump straight into
+**AES-256-CBC with HMAC-SHA256 over the header and the ciphertext** (encrypt-then-MAC in
+`src/lib/backup/archive.ts`: scrypt N=2^15,r=8,p=1 into a master key, then HKDF-SHA256 into
+separate encryption and authentication keys; decryption authenticates before it decrypts),
+checksums the ciphertext with a streaming SHA-256, restores it into a disposable PostgreSQL
+17, and compares tables, row counts, row digests, grants, policies, RLS, constraints,
+sequences and the migration ledger before publishing. Nothing touches the owner's computer;
+the archive is never
 a CI artifact (artifacts expire). `src/lib/backup/remote.ts` holds the catalog query,
 the comparison and the report; `scripts/backup/remote-backup.ts` is the runner CLI;
 `src/lib/backup/remote.test.ts` (6 tests) proves a lost table, a changed count, changed
@@ -513,6 +517,15 @@ archive fails, and that no connection string reaches the report. Setup for three
 adapters — private GitHub release (default, no new account), S3-compatible bucket, SFTP
 — is in `docs/runbooks/remote-backup.md`. **Blocked on the owner choosing one and adding
 the environment secrets.**
+
+> Corrected here, 2026-12-27. This section previously said the dump is encrypted with
+> `openssl enc -pbkdf2 -iter 600000`. It is not, and it must not be: `openssl enc` provides
+> no authentication tag, so a modified archive cannot be detected before it is restored. The
+> implemented construction is the encrypt-then-MAC format above, and `src/lib/backup/archive.test.ts`
+> proves that a single changed byte anywhere in the file is refused. Both workflow copies
+> (`production-backup.yml` here and the operations repository's) now start the disposable
+> PostgreSQL 17 the CLI restores into; the operations copy previously installed only a client
+> and so could never have completed a `full` run.
 
 **Corrected key strategy.** The project already holds both new-format keys
 (`publishable` and `secret`) beside the legacy `anon`/`service_role` JWTs, so the earlier

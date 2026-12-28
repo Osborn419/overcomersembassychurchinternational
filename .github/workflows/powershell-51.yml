@@ -298,6 +298,23 @@ jobs:
   # one-row psql result arrives as a bare string, so this suite pins the row
   # shape, the full-length and full-digest comparisons, and the captured
   # expected failure. No PostgreSQL, no 7-Zip, no credentials.
+  backup-tool-runner-tests:
+    name: backup tool runner regression tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the tool-runner suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'This job must run Windows PowerShell 5.1.' }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-tool-runner.tests.ps1
+          $code = $LASTEXITCODE
+          Write-Host "Tool-runner suite exit code: $code"
+          if ($code -ne 0) { throw "backup tool runner suite failed with exit $code" }
+
   backup-verify-tests:
     name: backup verification regression tests
     runs-on: windows-latest
@@ -378,4 +395,41 @@ jobs:
         with:
           name: backup-production-guards-log
           path: ${{ runner.temp }}/guards.log
+          if-no-files-found: warn
+
+  # The Stage 0 rehearsal writes a decrypted dump and then has to remove it, on the
+  # interrupted paths as well as the ordinary ones. This suite pins the restore contract
+  # (a file, never a .NET stdin pipe) and exercises the cleanup rules for real. No
+  # PostgreSQL, no 7-Zip, no network, no credentials.
+  backup-stage0-tests:
+    name: Stage 0 rehearsal regression tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the Stage 0 suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'This job must run Windows PowerShell 5.1.' }
+
+          $log = Join-Path $env:RUNNER_TEMP 'stage0-suite.log'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-stage0-rehearsal.tests.ps1 *>&1 |
+              Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          Write-Host "Stage 0 suite exit code: $code"
+          if ($code -ne 0) {
+              $tail = ((Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' ')
+              if ($tail.Length -gt 6000) { $tail = $tail.Substring(0, 6000) }
+              Write-Host ('::error title=stage0-suite::exit ' + $code + ' :: ' + $tail)
+              throw "Stage 0 rehearsal suite failed with exit $code"
+          }
+
+      - name: Attach the Stage 0 suite transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage0-suite-log
+          path: ${{ runner.temp }}/stage0-suite.log
           if-no-files-found: warn

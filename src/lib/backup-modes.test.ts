@@ -8,9 +8,12 @@
  *                verify-full TLS preflight on port 5432.
  *
  * These are structural assertions on the files the owner will actually run.
- * They cannot prove PowerShell behaves, but they do prove that the rehearsal
- * cannot reach production - even by accident - and that the production path
- * cannot lose its TLS preflight.
+ * They cannot prove PowerShell behaves - the stage0-windows-51 job of
+ * .github/workflows/backup-drill-windows.yml runs the rehearsal for real on Windows
+ * PowerShell 5.1 with PostgreSQL 17 and 7-Zip - but they do prove that the rehearsal
+ * cannot reach production, even by accident, that it never returns to the hand-rolled
+ * .NET pipes Windows PowerShell 5.1 rejects, and that the production path cannot lose
+ * its TLS preflight.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -72,13 +75,21 @@ test("the rehearsal uses loopback only, on two different ports", () => {
   assert.equal(/-p\s*55432/.test(SCRIPT), false, "no command may hard-code the source port");
   assert.equal(/-p\s*55433/.test(SCRIPT), false, "no command may hard-code the restore port");
   assert.match(SCRIPT, /'-p'\s*,\s*\$SourcePort|' -p ' \+ \$SourcePort/, "pg_dump/psql use the source port variable");
-  assert.match(SCRIPT, /-p ' \+ \$RestorePort/, "restore uses the restore port variable");
+  /* An int concatenated into a command line is fine in PowerShell, and the current script
+     casts it explicitly; either way the port must come from the variable, never a literal. */
+  assert.match(SCRIPT, /-p ' \+ (\[string\])?\$RestorePort/, "restore uses the restore port variable");
 
   assert.match(SCRIPT, /'-A',\s*'trust'/, "the throwaway clusters use local trust auth");
   assert.match(SCRIPT, /listen_addresses=/, "the clusters are bound to the loopback interface");
 });
 
-test("the rehearsal checks every native exit code and never uses a shell pipeline", () => {
+/* Windows PowerShell 5.1 is the reason this test exists. It rejects a stdin pipe that .NET
+   creates for pg_restore, and a .NET pipe from pg_dump into 7-Zip put three bytes in front of
+   the PGDMP signature. An earlier revision of the rehearsal did both by hand and only ever got
+   parsed in CI; the corrected form delegates to the tested runner in backup-verify.ps1 and is
+   now executed by the stage0-windows-51 job. These assertions pin the corrected form, so a
+   regression back to hand-rolled .NET streams fails here rather than on the owner's machine. */
+test("the rehearsal checks every native exit code and never drives a native process itself", () => {
   assert.match(
     SCRIPT,
     /\$code = \$LASTEXITCODE\s*\r?\n\s*if \(\$code -ne 0\)/,
@@ -87,12 +98,28 @@ test("the rehearsal checks every native exit code and never uses a shell pipelin
   assert.equal(
     SCRIPT.includes("cmd.exe"),
     false,
-    "no shell pipeline: dump and restore are joined with .NET streams",
+    "the script builds no shell command runner of its own; it calls the tested helper",
   );
-  for (const marker of ["$LASTEXITCODE", "HasExited", "WaitForExit", "Kill()"]) {
-    assert.ok(SCRIPT.includes(marker), `the script must use ${marker} when cleaning up children`);
+  assert.equal(
+    SCRIPT.includes("System.Diagnostics.Process"),
+    false,
+    "no hand-rolled native process: PowerShell 5.1 rejects a .NET stdin pipe into pg_restore",
+  );
+  assert.equal(
+    SCRIPT.includes("BaseStream"),
+    false,
+    "no .NET stream copy: it corrupted the PGDMP header on Windows",
+  );
+  assert.match(SCRIPT, /\. \$verifyLibrary/, "the rehearsal uses the tested tool runner from backup-verify.ps1");
+  assert.ok(
+    (SCRIPT.match(/Invoke-ShellLineToLog/g) ?? []).length >= 3,
+    "dump, decrypt and restore each run through the bounded shell runner",
+  );
+  /* Bounded means the outcome is read, not assumed: every runner call in the script is
+     followed by a check of its exit code or its timeout flag. */
+  for (const marker of ["TimedOut", "ExitCode"]) {
+    assert.ok(SCRIPT.includes(marker), `the script must read ${marker} from every tool run`);
   }
-  /* The verdict is computed in one tested place, never printed inline. */
   assert.equal(
     /STAGE 0 (PASSED|FAILED)/.test(SCRIPT),
     false,

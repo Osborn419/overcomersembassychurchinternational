@@ -261,6 +261,18 @@ try {
     Assert-True (Test-Path -LiteralPath $keepArchive) 'the archive is kept when asked for'
     Assert-True (-not (Test-Path -LiteralPath $keepDir)) 'but the cluster directory is still removed'
 
+    # The decrypted dump is removed even when the work root and the logs are kept.
+    $plainWork = Join-Path $root 'plain-work'
+    New-Item -ItemType Directory -Path $plainWork | Out-Null
+    $plainDump = Join-Path $plainWork 'restore-dump.custom'
+    [System.IO.File]::WriteAllBytes($plainDump, [byte[]](80, 71, 68, 77, 80))
+    $plainLogs = Join-Path $plainWork 'tool-logs-test'
+    New-Item -ItemType Directory -Path $plainLogs | Out-Null
+    $plainResult = Invoke-ClusterCleanup -Clusters @() -PgCtlPath (Join-Path $root 'no-pg_ctl.exe') -WorkRoot $plainWork -ToolLogDir $plainLogs -PlaintextDump $plainDump -KeepToolLogs
+    Assert-True (-not (Test-Path -LiteralPath $plainDump)) 'the decrypted dump is removed on a failed run'
+    Assert-True (Test-Path -LiteralPath $plainLogs) 'the tool logs of a failed run are kept'
+    Assert-True ($plainResult.Ok -eq $true) 'keeping the logs is not a cleanup failure'
+
 }
 catch {
     $detail = $_.Exception.Message

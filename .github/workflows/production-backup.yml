@@ -1,0 +1,303 @@
+name: Production backup (remote, encrypted, verified)
+
+# This is the workflow docs/runbooks/remote-backup.md describes: a production dump that
+# runs nowhere near the owner's PC. It is manual dispatch only - there is no push, pull
+# request, schedule or release trigger, because an unattended production dump is not a
+# safe thing to own. The dump job sits behind the protected `production-backup`
+# environment, so a human has to approve it before a production credential is available.
+#
+# Before PR #22 is merged this file cannot be dispatched from here: GitHub only offers
+# `workflow_dispatch` for a workflow that exists on the default branch. The same backup
+# runs in the meantime from the private operations repository, whose copy of this
+# workflow checks this repository out at a commit listed in ops/backup-repo/approved-commits.txt.
+# See src/lib/backup/ops-repository.ts for why that arrangement exists, and
+# docs/runbooks/remote-backup.md for the owner-side setup of each entry point.
+#
+# What the run does, in order: prove the owner configuration exists, prove the
+# destination is private, dump through the verified session pooler, encrypt-then-MAC the
+# stream, restore it into a disposable PostgreSQL 17, compare both catalogs, and publish
+# only when the verdict is "verified". The script enforces those steps; this file only
+# makes sure it runs with the right tools, the right environment and no leftovers.
+#
+# Nothing here reads a production credential unless the owner has configured one, and a
+# run without that configuration stops at preflight with exit code 2.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type exactly "backup production" to allow a real dump'
+        required: true
+        type: string
+      mode:
+        description: 'verify-only checks the connection, the certificate and the environment without dumping; full dumps, restores, compares and publishes'
+        required: true
+        default: verify-only
+        type: choice
+        options: [verify-only, full]
+      storage:
+        description: 'Destination adapter. github-release is the only one implemented end to end'
+        required: true
+        default: github-release
+        type: choice
+        options: [github-release]
+      target:
+        description: 'The dedicated PRIVATE backup repository, as owner/repo. Never inferred'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  # Read-only, and only so the preflight can prove the environment is protected before a
+  # production credential is ever handed to a job.
+  actions: read
+
+# Two runs at once would race for the same ports, the same production lock timeout and
+# the same release tag. They are queued, never cancelled: a cancelled backup run is the
+# one outcome nobody can read afterwards.
+concurrency:
+  group: oeci-production-backup
+  cancel-in-progress: false
+
+jobs:
+  # No secrets are available to this job, by design: environment secrets belong to the
+  # protected job below. What it can do is refuse the run early on the configuration that
+  # is visible, so an unconfigured repository never reaches a job that could hold a
+  # production credential.
+  preflight:
+    name: Refuse when the owner configuration is missing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the typed confirmation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM" != "backup production" ]; then
+            echo "::error title=Not confirmed::The confirm input must be typed exactly: backup production"
+            exit 2
+          fi
+
+      - name: Require a named destination, never an inferred one
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TARGET" ]; then
+            echo "::error title=No destination::target must name the dedicated private backup repository (owner/repo)."
+            exit 2
+          fi
+          if ! printf '%s' "$TARGET" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'; then
+            echo "::error title=Bad destination::target must look like owner/repo (got a value of the wrong shape)."
+            exit 2
+          fi
+          if [ "$TARGET" = "$GITHUB_REPOSITORY" ]; then
+            echo "::error title=Wrong destination::The application repository is not a backup destination. Backups belong in their own private repository."
+            exit 2
+          fi
+
+      - name: Require the protected environment, not merely a named one
+        run: |
+          set -euo pipefail
+          body="$(gh api "repos/${GITHUB_REPOSITORY}/environments/production-backup" 2>/dev/null || true)"
+          if [ -z "$body" ]; then
+            echo "::error title=Environment missing::The environment production-backup does not exist. Create it under Settings -> Environments, add a required reviewer, then add the secrets named in docs/runbooks/remote-backup.md."
+            exit 2
+          fi
+          if ! printf '%s' "$body" | grep -q 'required_reviewers'; then
+            echo "::error title=Environment unprotected::production-backup exists but has no required reviewer, so it approves nothing. Add a required reviewer before running this."
+            exit 2
+          fi
+          echo "The production-backup environment exists and requires a reviewer."
+
+      - name: Show the tooling this runner offers
+        run: |
+          set -euo pipefail
+          node --version
+          gh --version | head -1
+          docker --version
+
+  backup:
+    name: Dump, encrypt, restore, compare, publish
+    needs: preflight
+    if: inputs.confirm == 'backup production'
+    runs-on: ubuntu-24.04
+    # The runbook's own limit: a longer run is cancelled and nothing is published.
+    timeout-minutes: 60
+    environment:
+      name: production-backup
+      url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # The comparison target: a throwaway PostgreSQL 17 that dies with this job. Loopback
+    # only, trust authentication, and no port published beyond the job's own network
+    # namespace, so nothing outside this runner can reach it.
+    services:
+      pg17:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Mandatory owner configuration, checked before anything connects anywhere. The
+      # script refuses on its own too; this stops the run without starting a dump at all
+      # and names the missing secret, which is what the runbook promises.
+      - name: Refuse when a mandatory secret is missing
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+          PUBLISH_TOKEN: ${{ secrets.BACKUP_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=0
+          check() {
+            local name="$1" value="$2" minimum="$3"
+            if [ -z "$value" ]; then
+              echo "::error title=Missing secret::${name} is not set in the production-backup environment. See docs/runbooks/remote-backup.md."
+              missing=$((missing + 1))
+              return
+            fi
+            if [ "$minimum" -gt 0 ] && [ "${#value}" -lt "$minimum" ]; then
+              echo "::error title=Weak secret::${name} is shorter than ${minimum} characters."
+              missing=$((missing + 1))
+            fi
+          }
+          check BACKUP_DATABASE_URL "$DATABASE_URL" 0
+          check BACKUP_PASSPHRASE "$PASSPHRASE" 20
+          check BACKUP_SSL_CA "$SSL_CA" 0
+          check BACKUP_PUBLISH_TOKEN "$PUBLISH_TOKEN" 0
+          if [ "$missing" -ne 0 ]; then
+            echo "Refusing to run: ${missing} mandatory secret(s) are missing from the production-backup environment."
+            exit 2
+          fi
+          echo "All mandatory owner configuration is present."
+
+      # The archive is encrypted for one destination. If that destination is public, an
+      # encrypted backup is still a production copy in public storage, so ask before
+      # dumping rather than after: a refused run should not have cost production a lock.
+      - name: Require the destination repository to be private
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_PUBLISH_TOKEN }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          body="$(gh api "repos/${TARGET}" 2>/dev/null || true)"
+          if [ -z "$body" ]; then
+            echo "::error title=Unreadable destination::${TARGET} could not be read with BACKUP_PUBLISH_TOKEN. Refusing rather than guessing."
+            exit 2
+          fi
+          private_flag="$(printf '%s' "$body" | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(t).private))}catch{process.stdout.write("unreadable")}});')"
+          if [ "$private_flag" != "true" ]; then
+            echo "::error title=Destination not private::${TARGET} reports private=${private_flag}. A production backup goes to private storage only."
+            exit 2
+          fi
+          echo "Destination ${TARGET} is private."
+
+      - name: Install the PostgreSQL 17 client tools
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+            https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          # PGDG puts 17 in /usr/lib/postgresql/17/bin. First on PATH, or the runner's
+          # preinstalled 16 client would quietly dump against a 17 server.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Confirm the client is 17 and the disposable server is 17
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          pg_dump --version | grep -q " 17\." || { echo "pg_dump is not 17"; exit 1; }
+          pg_restore --version | grep -q " 17\." || { echo "pg_restore is not 17"; exit 1; }
+          for i in $(seq 1 60); do
+            if pg_isready -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          psql -h 127.0.0.1 -p 5432 -U postgres -X -A -t -c "SHOW server_version" \
+            | grep -q "^17\." || { echo "the restore target is not PostgreSQL 17"; exit 1; }
+          echo "Disposable restore target is PostgreSQL 17 on 127.0.0.1:5432."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The backup itself. Everything the run proves is printed to the log, which is the
+      # only thing attached to the run: the archive never becomes an artifact, because an
+      # expiring artifact is not a backup and a published one is not private.
+      - name: Dump, authenticate, restore, compare, publish
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          BACKUP_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+          BACKUP_TARGET: ${{ inputs.target }}
+          BACKUP_STORAGE: ${{ inputs.storage }}
+          BACKUP_MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ secrets.BACKUP_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
+            scripts/backup/remote-backup.ts 2>&1 | tee -a "$RUNNER_TEMP/backup.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Attach the report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/backup.log
+          retention-days: 90
+          if-no-files-found: warn
+
+      # A passing run deletes its own working directory. This is the positive check that
+      # it really did, and it also covers the paths where the script stopped early and
+      # never reached its cleanup. Nothing encrypted or plaintext may outlive the job.
+      - name: Prove nothing was left behind
+        if: always()
+        run: |
+          set -euo pipefail
+          # Only the names this backup creates. A general search would one day match an
+          # application file (a PWA manifest is called manifest.json) and fail a run that
+          # left nothing behind.
+          scan() { find "$1" \( -name 'oeci-backup-*' -o -name '*.dump.enc' -o -name 'oeci-production.dump*' \
+            -o -name 'restore-dump*' -o -name 'backup-report.md' -o -name 'ca.pem' \) -print 2>/dev/null || true; }
+          leftovers="$(scan "$RUNNER_TEMP")
+          $(scan "$GITHUB_WORKSPACE")"
+          if [ -n "$leftovers" ]; then
+            echo "Removing the working directories of an interrupted run:"
+            printf '%s\n' "$leftovers"
+            rm -rf "${RUNNER_TEMP}"/oeci-backup-* 2>/dev/null || true
+            leftovers="$(scan "$RUNNER_TEMP")
+            $(scan "$GITHUB_WORKSPACE")"
+            if [ -n "$leftovers" ]; then
+              echo "::error title=Leftovers::An archive, dump or certificate survived this run: ${leftovers}"
+              exit 1
+            fi
+          fi
+          echo "No archive, certificate or plaintext dump survived the run."
+
+      - name: Empty the temporary directory
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}"/oeci-backup-* "${RUNNER_TEMP}"/backup.log || true

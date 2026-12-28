@@ -59,6 +59,23 @@ jobs:
     environment:
       name: production-backup
       url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # scripts/backup/remote-backup.ts restores into 127.0.0.1:5432, and the comparison is
+    # only worth what the server underneath it is worth. Without this service the run had
+    # a client and nothing to restore into: createdb failed and the archive was never
+    # proven restorable. Loopback only, trust authentication, destroyed with the job.
+    services:
+      pg17:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Check out the approved application commit
         uses: actions/checkout@v4
@@ -80,6 +97,23 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
           pg_dump --version
+          # PGDG installs 17 under /usr/lib/postgresql/17/bin. First on PATH, or the
+          # runner's preinstalled 16 client dumps against a 17 server unnoticed.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Confirm the client and the disposable server are both 17
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          pg_dump --version | grep -q " 17\." || { echo "pg_dump is not 17"; exit 1; }
+          pg_restore --version | grep -q " 17\." || { echo "pg_restore is not 17"; exit 1; }
+          for i in $(seq 1 60); do
+            if pg_isready -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          psql -h 127.0.0.1 -p 5432 -U postgres -X -A -t -c "SHOW server_version" \
+            | grep -q "^17\." || { echo "the restore target is not PostgreSQL 17"; exit 1; }
+          echo "Disposable restore target is PostgreSQL 17 on 127.0.0.1:5432."
 
       - uses: actions/setup-node@v4
         with:
@@ -95,6 +129,7 @@ jobs:
           BACKUP_MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
           node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
             scripts/backup/remote-backup.ts | tee -a "$RUNNER_TEMP/backup.log"
           exit "${PIPESTATUS[0]}"
