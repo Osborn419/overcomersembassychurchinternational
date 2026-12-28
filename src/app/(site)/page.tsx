@@ -87,19 +87,30 @@ export default async function HomePage() {
               </ButtonLink>
             </div>
 
-            <dl className="mt-14 grid max-w-lg animate-[var(--animate-fade)] grid-cols-3 gap-6 border-t border-[color:var(--t-band-rule)] pt-7 [animation-delay:300ms]">
+            <div
+              className="mt-14 grid animate-[var(--animate-fade)] gap-4 border-t border-[color:var(--t-band-rule)] pt-7 sm:grid-cols-3 sm:gap-5 [animation-delay:300ms]"
+              aria-label="Our church at a glance"
+            >
               {[
-                { value: "6", label: "Academy teachings", hint: "Foundation → Leadership" },
-                { value: "6", label: "Marked quizzes", hint: "Server-side marking" },
-                { value: "1", label: "Global family", hint: "Ghana & the nations" },
-              ].map((stat) => (
-                <div key={stat.label}>
-                  <dd className="font-display text-2xl text-[color:var(--t-band-accent)]">{stat.value}</dd>
-                  <dt className="mt-1 text-[12px] font-medium text-band-fg">{stat.label}</dt>
-                  <dd className="text-[10.5px] text-band-muted">{stat.hint}</dd>
-                </div>
+                { label: "Biblical teaching", hint: "Rooted in the Word.", href: "/sermons" },
+                { label: "Learning and growth", hint: "Growing through the Teaching Academy.", href: "/academy" },
+                { label: "A global family", hint: "Ghana and the nations.", href: "/about" },
+              ].map((highlight) => (
+                <Link
+                  key={highlight.label}
+                  href={highlight.href}
+                  className="group min-w-0 rounded-md outline-offset-4 focus-visible:outline-2 focus-visible:outline-gold"
+                >
+                  <span className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-band-fg sm:block">
+                    <span aria-hidden className="h-px w-5 shrink-0 bg-[color:var(--t-band-accent)] sm:mb-2 sm:block sm:w-6" />
+                    {highlight.label}
+                  </span>
+                  <span className="mt-1 block text-[11.5px] leading-relaxed text-band-muted sm:mt-2">
+                    {highlight.hint}
+                  </span>
+                </Link>
               ))}
-            </dl>
+            </div>
           </div>
 
           {/* The Head Pastor, as the face of the welcome. The portrait frame is
