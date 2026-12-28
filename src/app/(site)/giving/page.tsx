@@ -123,9 +123,8 @@ export default async function GivingPage() {
           <div className="card p-6">
             <p className="eyebrow">Where these came from</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
-              Both accounts are the church&rsquo;s own, supplied directly by the church and
-              published here. If you would like to give by another method, speak to the church
-              office and they will tell you what is available.
+              Only the church’s two approved MTN Mobile Money accounts are shown. Online card,
+              bank and international payment channels are not offered on this platform.
             </p>
           </div>
           <div className="rounded-2xl border border-rule bg-subtle p-6">

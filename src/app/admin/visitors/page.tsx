@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { Badge, EmptyState, Notice, Stat } from "@/components/ui";
-import { VisitorForm } from "@/components/admin/ops-forms";
+import { RegisterVisitRequestForm, VisitorForm } from "@/components/admin/ops-forms";
 import {
   FOLLOW_UP_STATUSES,
   listAllFollowUps,
@@ -10,6 +10,7 @@ import {
   visitorDashboard,
   type ListVisitorOptions,
 } from "@/lib/ops/visitors";
+import { listVisitRequests } from "@/lib/ops/visit-requests";
 
 export const metadata = { title: "Visitors" };
 export const dynamic = "force-dynamic";
@@ -44,9 +45,10 @@ export default async function VisitorsPage({
    * dashboard is arithmetic over those two lists rather than a round of COUNT
    * queries, so the numbers can never disagree with the list underneath them.
    */
-  const [visitors, followUps] = await Promise.all([
+  const [visitors, followUps, visitRequests] = await Promise.all([
     listVisitors({ search, filter, status, limit: 150 }),
     listAllFollowUps(),
+    listVisitRequests({ status: "new", limit: 100 }),
   ]);
   const dash = visitorDashboard(visitors, followUps, today);
   const filtered = Boolean(search || status || filter !== "all");
@@ -223,6 +225,48 @@ export default async function VisitorsPage({
           </section>
         </div>
       </div>
+
+      <section className="card overflow-hidden" aria-labelledby="visit-requests-heading">
+        <div className="border-b border-rule px-5 py-4">
+          <h2 id="visit-requests-heading" className="text-[13px] font-semibold text-fg">
+            Public visit requests ({visitRequests.length})
+          </h2>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+            These are requests to visit, not attendance records. Record the actual first visit before linking one to the guest register.
+          </p>
+        </div>
+        {visitRequests.length === 0 ? (
+          <p className="px-5 py-5 text-[12px] text-muted">No new public visit requests.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {visitRequests.map((request) => (
+              <li key={request.id} className="grid gap-4 px-5 py-4 lg:grid-cols-[1.4fr_1fr]">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[12.5px] font-semibold text-fg">{request.fullName}</p>
+                    <Badge tone={request.consentFollowUp ? "success" : "neutral"}>
+                      {request.consentFollowUp ? "Follow-up consent" : "No follow-up consent"}
+                    </Badge>
+                    {request.needsPrayer && <Badge tone="gold">Prayer requested</Badge>}
+                  </div>
+                  <p className="mt-1 text-[11.5px] text-muted">
+                    {[request.email, request.phone].filter(Boolean).join(" · ") || "No contact details given"}
+                  </p>
+                  <p className="mt-1 text-[11.5px] text-muted">
+                    Expected {request.visitDate ?? "date not given"} · {request.partySize} {request.partySize === 1 ? "person" : "people"}
+                    {request.branchName ? ` · ${request.branchName}` : ""}
+                    {request.serviceLabel ? ` · ${request.serviceLabel}` : ""}
+                  </p>
+                  {request.notes && <p className="mt-2 text-[11.5px] leading-relaxed text-fg-soft">{request.notes}</p>}
+                </div>
+                <div>
+                  <RegisterVisitRequestForm requestId={request.id} today={today} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

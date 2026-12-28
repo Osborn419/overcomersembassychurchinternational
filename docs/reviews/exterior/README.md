@@ -1,10 +1,17 @@
-# Church exterior photograph — enhancement for review
+# Church exterior photograph — source and review history
 
-**Status: candidate. Not approved, not published, not wired into the site.**
-The live site still serves the original file. Nothing in `public/` or `src/` has changed.
+**Final decision (2026-12-28):** the live “The Embassy” gallery uses
+`public/images/people/church-premises.webp`, an optimized WebP derived directly
+from the exact Arena-supplied daytime original archived at
+`docs/photographs/OECI-daytime-exterior-original.jpeg` (SHA-256 `647582b1…`).
+The night original is preserved separately at
+`docs/photographs/church-premises-night-original.webp` and
+`docs/reviews/exterior/church-premises-original.webp` (SHA-256 `88397eeb…`).
+The composite and refined review files were discarded; the earlier Library
+candidate is not used by the site.
 
-This folder exists so the Head Pastor can judge the enhancement before anything is
-replaced. It is review material, not a website asset.
+The sections below are historical review material and do not describe the
+current gallery asset.
 
 ---
 

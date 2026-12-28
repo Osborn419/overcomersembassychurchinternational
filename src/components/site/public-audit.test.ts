@@ -22,6 +22,7 @@ const stubs: Record<string, string> = {
   "next/image": new URL("./test-support/next-image-stub.mjs", import.meta.url).href,
   "next/navigation": import.meta.resolve("next/navigation.js"),
   "next/cache": import.meta.resolve("next/cache.js"),
+  "next/server": new URL("./test-support/next-server-stub.mjs", import.meta.url).href,
 };
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -204,6 +205,9 @@ test("public audit regressions on an isolated database", async (t) => {
           await q(`INSERT INTO quizzes (teaching_id, slug, title, is_published)
                    SELECT id, 'sample-quiz-fixture', 'Sample quiz fixture', true
                    FROM teachings WHERE slug = 'foundations-of-faith'`);
+          await q(`INSERT INTO questions (quiz_id, prompt, type, options, correct, review_status)
+                   SELECT id, 'Sample question', 'true_false', '[]'::jsonb, 'true'::jsonb, 'approved'
+                   FROM quizzes WHERE slug = 'sample-quiz-fixture'`);
           const list = await render(AcademyPage());
           assert.match(list, /Sample teaching/);
           assert.match(list, /Church lesson fixture/);

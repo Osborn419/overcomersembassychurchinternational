@@ -89,6 +89,10 @@ const PRODUCTION_TABLES = [
   "teachings", "testimonies", "visit_requests",
 ];
 
+if (process.env.NODE_ENV === "production") {
+  throw new Error("The staging rehearsal refuses NODE_ENV=production.");
+}
+
 const results = { startedAt: new Date().toISOString(), phases: {}, failures: [], checks: [] };
 const pass = (label, detail = "") => {
   results.checks.push({ label, ok: true, detail });
@@ -112,6 +116,9 @@ async function runTs(script, env) {
         env: {
           ...process.env,
           NODE_ENV: "development",
+          DATABASE_URL: "",
+          STAGING_ONLY: "",
+          STAGING_FORCE: "",
           DB_DRIVER: "postgres",
           DB_SSL_NO_VERIFY: "true",
           PG_POOL_MAX: "2",
@@ -363,12 +370,13 @@ try {
     JSON.stringify(freshRun.ledger) === JSON.stringify([...freshRun.order].sort()),
     `${freshRun.ledger.length} of ${totalMigrations} migrations recorded`,
   );
-  /* 53 = every table the 16 migrations create (002–017), table for table with
-     docs/reviews/staging/MIGRATION-INVENTORY.md. Keep in step with that document
-     and with the inventory test if a migration ever adds or drops a table. */
+  /* 55 = every table the 18 migrations create (002–020), table for table with
+     docs/reviews/staging/MIGRATION-INVENTORY.md. Migrations 017 and 019 add no
+     tables; 020 adds campaigns and placements. Keep in step with that document
+     and the inventory test. */
   check(
     "fresh install creates the full schema",
-    freshTables.length === 53,
+    freshTables.length === 55,
     `${freshTables.length} application tables + schema_migrations = ${freshTables.length + 1}`,
   );
 
@@ -384,6 +392,23 @@ try {
     "upgrade starts from the exact production state",
     JSON.stringify(toProduction.ledger) === JSON.stringify([...PRODUCTION_LEDGER].sort()),
     toProduction.ledger.join(", "),
+  );
+
+  // Migration 019 must repair only the two exact legacy seed rows. Similar
+  // custom or non-Accra schedules are not ours to rewrite. An old expected
+  // visit must retain its distinction from attendance and start without consent.
+  await query(
+    PORT,
+    upgrade,
+    `INSERT INTO service_times
+       (label, day_of_week, start_time, end_time, timezone, is_published, content_status)
+     VALUES
+       ('Sunday Service', 0, '08:20', '10:30', 'Africa/Accra', true, 'verified'),
+       ('Midweek Service', 3, '19:20', '21:00', 'Africa/Accra', true, 'verified'),
+       ('Custom Sunday', 0, '09:00', '10:00', 'Africa/Accra', true, 'verified'),
+       ('Sunday Service', 0, '08:20', '10:30', 'UTC', true, 'verified');
+     INSERT INTO visit_requests (full_name, email)
+     VALUES ('Legacy Expected Visit', 'legacy@example.invalid');`,
   );
 
   const tablesBeforeUpgrade = await tableNames(PORT, upgrade);
@@ -422,6 +447,40 @@ try {
     "upgraded schema matches a fresh install table for table",
     JSON.stringify(upgradeTables) === JSON.stringify(freshTables),
     `${upgradeTables.length} tables`,
+  );
+
+  const migration019Rows = await rows(
+    PORT,
+    upgrade,
+    `SELECT
+       (SELECT count(*) FROM service_times
+         WHERE label = 'Sunday Service' AND day_of_week = 1
+           AND start_time = '08:20' AND end_time = '10:30' AND timezone = 'Africa/Accra')::int
+         AS sunday_normalized,
+       (SELECT count(*) FROM service_times
+         WHERE label = 'Midweek Service' AND day_of_week = 4
+           AND start_time = '19:20' AND end_time = '21:00' AND timezone = 'Africa/Accra')::int
+         AS wednesday_normalized,
+       (SELECT count(*) FROM service_times
+         WHERE label = 'Custom Sunday' AND day_of_week = 0)::int AS custom_untouched,
+       (SELECT count(*) FROM service_times
+         WHERE label = 'Sunday Service' AND day_of_week = 0 AND timezone = 'UTC')::int
+         AS other_timezone_untouched,
+       (SELECT count(*)::int FROM visit_requests
+         WHERE full_name = 'Legacy Expected Visit'
+           AND consent_follow_up = false AND contact_preference = 'none'
+           AND visitor_record_id IS NULL) AS legacy_request_preserved`,
+  );
+  const migration019 = migration019Rows[0] ?? {};
+  results.phases.migration019 = migration019;
+  check(
+    "019 normalizes only the exact legacy schedules and preserves expected-visit consent",
+    migration019.sunday_normalized === 1 &&
+      migration019.wednesday_normalized === 1 &&
+      migration019.custom_untouched === 1 &&
+      migration019.other_timezone_untouched === 1 &&
+      migration019.legacy_request_preserved === 1,
+    JSON.stringify(migration019),
   );
 
   /* --------------------------------------------------- P3 re-run safety */
@@ -501,6 +560,22 @@ try {
     `INSERT INTO attendance_sessions (kind, title, occurs_on) VALUES ('service', 'x', '2026-12-03');
      INSERT INTO attendance_records (session_id, display_name, status)
      SELECT id, 'x', 'maybe' FROM attendance_sessions WHERE title = 'x' LIMIT 1`,
+    "23514",
+  );
+  await expectFailure(
+    PORT,
+    upgrade,
+    "visit-request consent without a contact method",
+    `INSERT INTO visit_requests (full_name, consent_follow_up, contact_preference)
+     VALUES ('Contradictory Consent', true, 'none')`,
+    "23514",
+  );
+  await expectFailure(
+    PORT,
+    upgrade,
+    "visit-request contact without follow-up consent",
+    `INSERT INTO visit_requests (full_name, consent_follow_up, contact_preference)
+     VALUES ('Unconsented Contact', false, 'whatsapp')`,
     "23514",
   );
   await expectFailure(
@@ -946,14 +1021,20 @@ try {
       "013_pastor_biography",
       "014_client_role_lockdown",
       "015_programme_promotion_audio",
+      "016_academy_ai_and_best_scores",
+      "017_announcement_revision",
+      "019_service_and_visitor_integration",
+      "020_media_promotions",
     ],
     readOnly: true,
     observedAt: "2026-12-03",
   };
   check(
-    `production is ${results.phases.production.pending.length} migrations behind the code`,
-    PRODUCTION_LEDGER.length === 9,
-    `${PRODUCTION_LEDGER.length} applied, ${results.phases.production.pending.length} pending`,
+    `recorded production baseline is ${results.phases.production.pending.length} migrations behind the code`,
+    PRODUCTION_LEDGER.length === 9 &&
+      JSON.stringify([...PRODUCTION_LEDGER, ...results.phases.production.pending].sort()) ===
+        JSON.stringify([...freshRun.order].sort()),
+    `${PRODUCTION_LEDGER.length} applied in the recorded baseline, ${results.phases.production.pending.length} pending`,
   );
 } catch (error) {
   fail("rehearsal completed", error.stack?.split("\n")[0] ?? String(error));

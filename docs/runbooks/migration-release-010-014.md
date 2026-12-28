@@ -1,16 +1,16 @@
-# Production migration release: 010, 012, 013, 014, 015, 016, 017
+# Production migration release: 010, 012, 013, 014, 015, 016, 017, 019, 020
 
-**Not yet applied to production.** This is the procedure to apply the seven pending
+**Not yet applied to production.** This is the procedure to apply the nine pending
 migrations, verify them, and undo the release if it goes wrong. Every step has a
 fail-closed check. A step that fails stops the release.
 
 > The file name still says `010-014` for historical reasons. This document covers the
-> full seven-migration release. Use it, not any older copy.
+> full nine-migration release. Use it, not any older copy.
 
 ## The rule
 
 **Do not merge PR #22 into `main`, and do not deploy the integrated application, until
-all seven migrations have been safely applied and verified against production.**
+all nine migrations have been safely applied and verified against production.**
 
 The application refuses to serve database-backed pages while any migration in the
 inventory is unrecorded (`ensureMigrated` in `src/lib/db/migrate.ts`). Code that reaches
@@ -21,8 +21,8 @@ is the step that would release that code, so it is the last step, not the first.
 
 | Moment | Ledger entries | Pending migrations |
 |---|---|---|
-| Before the release (production today) | **9** | **7** |
-| After the release | **16** | **0** |
+| Before the release (production today) | **9** | **9** |
+| After the release | **18** | **0** |
 
 Production today: `002_core` to `009_media_upload_sessions` and `011_programme_confirmation`.
 
@@ -37,16 +37,21 @@ Production today: `002_core` to `009_media_upload_sessions` and `011_programme_c
 | `015_programme_promotion_audio` | Programme promotion columns on `events`; `audio_recordings`; the 31st Night Service event (`ON CONFLICT (slug) DO NOTHING`) | Audio publishing and promoted programmes read these |
 | `016_academy_ai_and_best_scores` | Question review columns; `quiz_best_scores`; idempotent backfill of best scores from finalised attempts (no attempt is deleted) | The academy leaderboard and official best-score rules read it |
 | `017_announcement_revision` | One column, `announcements.revision` (`integer NOT NULL DEFAULT 0`), plus its `>= 0` CHECK. Additive and read-only in effect: no row is rewritten, no table is created, no announcement's content changes | The public announcement pop-up keys each dismissal on `id@revision`, so an edited announcement is shown again as an updated one while an unchanged one stays dismissed |
+| `019_service_and_visitor_integration` | Consent/contact fields and a guest-register link on `visit_requests`, a consent CHECK, and exact legacy service-day normalisation | Keeps an expected visit distinct from actual attendance and preserves the visitor's follow-up choice without exposing it through public Data API roles |
+| `020_media_promotions` | `promotion_campaigns` and `promotion_placements`, scheduling/approval metadata, indexes and RLS | The Media & Promotions Manager and its approved, scheduled public placements read these tables |
+
+**Migration-number coordination:** 015 belongs to audio/media, 018 belongs to the open payments workstream in PR #39, this branch uses 019 and adds 020. It does not include or renumber the payments migration. If PR #39 lands first, retain its 018 immediately before 019 and keep 020 after 019; re-read the live ledger and update the expected counts and release list before release. The separate combined disposable check (`docs/reviews/staging/COMBINED-MIGRATION-018-020.md`) verified 19 migrations and 62 tables in that order; those are not this branch's counts. Never reuse or renumber either migration.
 
 **014 is not the last migration.** It is the whole-schema lockdown for everything that
-exists when it runs. `015` and `016` were written after it, so each creates its own
+exists when it runs. `015`, `016` and `020` were written after it, so each creates its own
 tables with RLS enabled and the client-role grants revoked, in the same migration. `017`
 creates no table at all — it adds one column to `announcements`, a table `014` already
-closed — so it has nothing to close. This is why the post-release checks in step 6 cover
-`audio_recordings` and `quiz_best_scores` explicitly, not only "every table".
+closed — so it has nothing new to close. `019` adds columns and an index to existing tables and normalises exact legacy service-day matches; its RLS and grants come from `014`. This is why the post-release checks in step 4 cover
+`audio_recordings`, `quiz_best_scores`, `visit_requests`, `promotion_campaigns` and `promotion_placements` explicitly, not only "every table".
 
 Order is fixed by the `MIGRATIONS` array and must not be changed:
-`010` → `012` → `013` → `014` → `015` → `016` → `017`.
+`010` → `012` → `013` → `014` → `015` → `016` → `017` → `019` → `020`.
+If payments PR #39 has landed first, its `018` remains immediately before `019`; `020` follows `019`.
 
 ## 0. Preflight (read-only)
 
@@ -54,8 +59,8 @@ Order is fixed by the `MIGRATIONS` array and must not be changed:
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect **`GO`**, a **9-entry ledger**, **seven pending** migrations
-(`010, 012, 013, 014, 015, 016, 017`), and an informational note that tables are still
+Expect **`GO`**, a **9-entry ledger**, **nine pending** migrations
+(`010, 012, 013, 014, 015, 016, 017, 019, 020`), and an informational note that tables are still
 readable through `anon` and `authenticated`.
 
 `NO-GO` prints the blocker and the release stops. Each blocker is handled as follows:
@@ -75,6 +80,12 @@ Things that are **not** blockers, because the migration repairs them itself:
 
 - Null `author_name` values: 012 fills them from `member_name`, then `'Member'`.
 - Null `status` values: 012 derives them from consent, publication and approval.
+
+**New for 019 — inspect before applying:** its day-of-week updates are restricted to exact
+Sunday `0`/`08:20`/`10:30` and Wednesday `3`/`19:20`/`21:00` rows with the approved labels and
+Africa/Accra timezone. Read those rows first on any non-seeded database. A matching row that is
+not one of the two confirmed OECI services is a blocker, not something the migration may rewrite.
+The migration does not create events, locations, attendance, profiles or member accounts.
 
 Also confirm that the project is not paused and that the application is serving pages.
 
@@ -102,7 +113,7 @@ The report says `independent storage: no` until step 1 is done, and it is right 
 so. The release does not proceed on a backup that exists only on the machine that
 produced it.
 
-## 2. Apply the seven migrations
+## 2. Apply the nine migrations
 
 ```bash
 DATABASE_URL='<production URL>' npm run db:migrate
@@ -112,7 +123,7 @@ The runner applies each pending migration in its own transaction that also inser
 ledger row, so a failure leaves nothing behind and the ledger stays truthful. It applies
 exactly the pending set. There is no manual SQL and no partial file.
 
-Expected output: seven migrations applied, each recorded once, in the order listed above.
+Expected output: nine migrations applied, each recorded once, in the order listed above.
 
 If a migration fails, stop. Read the error, fix its cause, and re-run
 `npm run db:migrate`. The failed migration left nothing behind.
@@ -123,7 +134,7 @@ If a migration fails, stop. Read the error, fix its cause, and re-run
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect **`GO`**, **`pending: (none)`**, a **16-entry ledger**, a `release-complete`
+Expect **`GO`**, **`pending: (none)`**, an **18-entry ledger**, a `release-complete`
 note, and **`exposed to anon/authenticated: 0`**.
 
 ## 4. Verify RLS and grants (read-only SQL)
@@ -143,12 +154,18 @@ SELECT count(*) AS exposed
      OR has_table_privilege('anon', c.oid, 'INSERT')
      OR has_table_privilege('authenticated', c.oid, 'INSERT'));
 
--- the tables created after 014 by 015 and 016 are closed like the rest
+-- the tables created after 014 by 015, 016 and 020 are closed like the rest
 SELECT c.relname, c.relrowsecurity,
        has_table_privilege('anon', c.oid, 'SELECT')
          OR has_table_privilege('authenticated', c.oid, 'SELECT') AS client_readable
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname = 'public' AND c.relname IN ('audio_recordings', 'quiz_best_scores');
+ WHERE n.nspname = 'public' AND c.relname IN ('audio_recordings', 'quiz_best_scores', 'visit_requests', 'promotion_campaigns', 'promotion_placements');
+
+-- approved service numbering, after 019
+SELECT day_of_week, to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI'), timezone
+  FROM public.service_times
+ WHERE content_status = 'verified' AND is_published
+ ORDER BY label;
 
 -- the application's own role still works
 SELECT count(*) FROM public.profiles;
@@ -157,7 +174,7 @@ SELECT count(*) FROM public.profiles;
 SELECT count(*) FROM public.events WHERE slug = '31st-night-service-2026-12-31';
 ```
 
-Expected: `without_rls` = 0; `exposed` = 0; both 015/016 tables show `relrowsecurity`
+Expected: `without_rls` = 0; `exposed` = 0; the 015/016/020 tables show `relrowsecurity`
 = true and `client_readable` = false; `profiles` returns a number; the 31st Night count
 is 1.
 
@@ -173,8 +190,9 @@ Load these pages as an anonymous visitor: `/`, `/events`, `/about/pastor`, `/faq
 Then sign in as an administrator and open one workflow for each area:
 
 - Contact inbox (`/admin`): open a message, add a note.
-- Visitors (`/admin`): open the register.
-- Audio library (`/admin`): open the recordings list.
+- Visitors (`/admin/visitors`): open the register and the public-request handoff.
+- Audio library (`/admin/audio`): open the recordings list and an analyser-equipped preview.
+- Media & Promotions Manager (`/admin/promotions`): submit a private campaign, approve it as Super Admin and check its scheduled public placement and artwork privacy.
 - Academy leaderboard: open the leaderboard page.
 
 A page that fails here is a real failure. The application connects as the table owner,

@@ -20,6 +20,7 @@ const EXPECTED_PERMISSIONS: Record<string, string> = {
   correctAttendance: "attendance.manage",
   removeAttendanceRecord: "attendance.manage",
   recordVisitor: "visitors.manage",
+  registerVisitRequest: "visitors.manage",
   updateVisitorFollowUp: "visitors.manage",
   recordVisitorVisit: "visitors.manage",
   scheduleVisitorFollowUp: "visitors.manage",

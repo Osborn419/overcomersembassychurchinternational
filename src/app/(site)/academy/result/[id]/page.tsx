@@ -98,7 +98,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
       `SELECT aa.question_id, qs.prompt, qs.options, qs.correct, qs.explanation, aa.selected,
               aa.is_correct, aa.points_awarded, qs.points, qs.sort_order
          FROM attempt_answers aa
-         JOIN questions qs ON qs.id = aa.question_id
+         JOIN questions qs ON qs.id = aa.question_id AND qs.review_status = 'approved'
         WHERE aa.attempt_id = $1
         ORDER BY qs.sort_order ASC`,
       [attempt.id],

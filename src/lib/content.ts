@@ -228,7 +228,10 @@ export async function getBranches(includeDrafts = false): Promise<BranchRecord[]
   }>(
     await q(
       `SELECT id, branch_id, label, day_of_week, start_time, end_time, timezone, description
-         FROM service_times WHERE is_published = true ORDER BY sort_order ASC`,
+         FROM service_times
+        WHERE ($1::boolean = true OR (is_published = true AND content_status = 'verified'))
+        ORDER BY sort_order ASC`,
+      [includeDrafts],
     ),
   );
 
@@ -273,11 +276,17 @@ export async function getTeachings(options: { series?: string; limit?: number } 
             t.published_at, qz.id AS quiz_id, qz.slug AS quiz_slug,
             COALESCE(cnt.total, 0) AS question_count
        FROM teachings t
-       LEFT JOIN quizzes qz ON qz.teaching_id = t.id AND qz.is_published = true
+       LEFT JOIN quizzes qz ON qz.teaching_id = t.id AND qz.is_published = true AND qz.content_status = 'verified'
+         AND EXISTS (
+           SELECT 1 FROM questions available
+            WHERE available.quiz_id = qz.id AND available.review_status = 'approved'
+         )
        LEFT JOIN LATERAL (
-         SELECT COUNT(*)::int AS total FROM questions WHERE quiz_id = qz.id
+         SELECT COUNT(*)::int AS total
+           FROM questions counted
+          WHERE counted.quiz_id = qz.id AND counted.review_status = 'approved'
        ) cnt ON true
-      WHERE t.is_published = true
+      WHERE t.is_published = true AND t.content_status = 'verified'
         AND ($1::text IS NULL OR t.series = $1)
       ORDER BY t.published_at DESC NULLS LAST, t.title ASC
       ${options.limit ? "LIMIT " + Number(options.limit) : ""}`,
@@ -320,7 +329,7 @@ export async function getTeachingBySlug(slug: string) {
   const row = await queryOne(
     `SELECT id, slug, title, summary, body, scripture_refs, series, speaker, level,
             estimated_minutes, content_status, published_at
-       FROM teachings WHERE slug = $1 AND is_published = true`,
+       FROM teachings WHERE slug = $1 AND is_published = true AND content_status = 'verified'`,
     [slug],
   );
   if (!row) return null;
@@ -341,8 +350,14 @@ export async function getTeachingBySlug(slug: string) {
 
   const quiz = await queryOne(
     `SELECT id, slug, title, instructions, pass_mark, time_limit_minutes, max_attempts,
-            (SELECT COUNT(*)::int FROM questions WHERE quiz_id = quizzes.id) AS question_count
-       FROM quizzes WHERE teaching_id = $1 AND is_published = true LIMIT 1`,
+            (SELECT COUNT(*)::int FROM questions WHERE quiz_id = quizzes.id AND review_status = 'approved') AS question_count
+       FROM quizzes
+      WHERE teaching_id = $1 AND is_published = true AND content_status = 'verified'
+        AND EXISTS (
+          SELECT 1 FROM questions available
+           WHERE available.quiz_id = quizzes.id AND available.review_status = 'approved'
+        )
+      LIMIT 1`,
     [teaching.id],
   );
 
@@ -382,7 +397,8 @@ export async function getSeries(): Promise<string[]> {
 
   const rows = await q<{ series: string }>(
     `SELECT DISTINCT series FROM teachings
-      WHERE is_published = true AND series IS NOT NULL ORDER BY series`,
+      WHERE is_published = true AND content_status = 'verified' AND series IS NOT NULL
+      ORDER BY series`,
   );
   return rows.map((row) => row.series);
 }

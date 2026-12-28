@@ -76,7 +76,7 @@ test("the release set is exactly the inventory minus production's ledger, in ord
   const inventory = MIGRATIONS.map((migration) => migration.name);
   const release = inventory.filter((name) => !PRODUCTION_LEDGER.includes(name));
   assert.deepEqual(RELEASE_MIGRATIONS, release);
-  assert.equal(RELEASE_MIGRATIONS.length, 7, "seven migrations are pending in this release");
+  assert.equal(RELEASE_MIGRATIONS.length, 9, "nine migrations are pending in this release");
   assert.deepEqual(RELEASE_MIGRATIONS, [
     "010_message_delivery",
     "012_church_operations",
@@ -85,6 +85,8 @@ test("the release set is exactly the inventory minus production's ledger, in ord
     "015_programme_promotion_audio",
     "016_academy_ai_and_best_scores",
     "017_announcement_revision",
+    "019_service_and_visitor_integration",
+    "020_media_promotions",
   ]);
   assert.equal(PRODUCTION_LEDGER.length, 9, "production records nine migrations");
 });
@@ -302,9 +304,9 @@ test("a database with nothing applied reports what would be applied", async (t) 
   assert.ok(codes(report).includes("unexpected-pending"), "the unexpected migrations are named");
 });
 
-/* ---------------------------------------------------- the complete seven-step release */
+/* ---------------------------------------------------- the complete nine-step release */
 
-test("all seven pending migrations apply in order and the result verifies as GO", async (t) => {
+test("all nine pending migrations apply in order and the result verifies as GO", async (t) => {
   const pg = await openProductionShape();
   t.after(() => pg.close());
 
@@ -314,7 +316,7 @@ test("all seven pending migrations apply in order and the result verifies as GO"
 
   const report = await releaseCheck(await queryOn(pg));
 
-  assert.equal(report.ledger.length, 16, "sixteen migrations are recorded");
+  assert.equal(report.ledger.length, 18, "eighteen migrations are recorded");
   assert.deepEqual(report.pending, [], "nothing is pending");
   assert.equal(report.verdict, "GO");
   assert.ok(codes(report).includes("release-complete"));
@@ -341,9 +343,9 @@ test("after the release every public table has RLS on and no client-role grant",
               OR has_table_privilege('authenticated', c.oid, 'INSERT')) AS exposed
        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind = 'r'
-        AND c.relname IN ('audio_recordings', 'quiz_best_scores', 'visitor_records', 'pastor_biography_facts', 'attendance_records')`,
+        AND c.relname IN ('audio_recordings', 'quiz_best_scores', 'visitor_records', 'pastor_biography_facts', 'attendance_records', 'promotion_campaigns', 'promotion_placements')`,
   );
-  assert.equal(tables.rows.length, 5, "the tables introduced after 014 are present");
+  assert.equal(tables.rows.length, 7, "the tables introduced after 014 are present");
   for (const row of tables.rows) {
     assert.equal(row.relrowsecurity, true, `${row.relname} has RLS on`);
     assert.equal(row.exposed, false, `${row.relname} grants nothing to anon or authenticated`);

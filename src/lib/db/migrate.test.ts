@@ -293,17 +293,11 @@ test("every real migration re-runs cleanly against an already-present schema", a
     const tables = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public'",
     );
-    // 54 = the original 32, plus owner_recovery_codes (007), media_assets and
-    // event_media (008), media_upload_sessions and media_upload_chunks (009),
-    // contact_message_notes, contact_message_events, message_outbox and
-    // contact_message_write_failures (010), attendance_sessions,
-    // attendance_records, visitor_records, visitor_visits, visitor_follow_ups,
-    // live_streams, faqs and giving_records (012), pastor_biography_facts,
-    // pastor_biography_sections and pastor_biography_revisions (013),
-    // audio_recordings (015, the audio library) and quiz_best_scores (016, the
-    // authoritative best score per participant and quiz).
+    // 56 = 55 application tables plus schema_migrations. The inventory test
+    // separately pins the exact table list; 020 adds promotion_campaigns and
+    // promotion_placements to the previous 53 application tables.
 
-    assert.equal(tables[0]?.n, 54, "the full schema is present");
+    assert.equal(tables[0]?.n, 56, "the full schema is present");
 
     const recorded = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM schema_migrations",

@@ -12,6 +12,7 @@ import { markAttempt, shuffleWithSeed, type StoredQuestion, type SubmittedAnswer
 import { periodKey } from "./periods";
 import { rebuildMonthlyScores } from "./scoring";
 import { recomputeQuizBestScore, type OfficialBestRecord } from "./best-scores";
+import { questionsForAttempt } from "./questions";
 
 export interface AttemptState {
   ok: boolean;
@@ -75,13 +76,27 @@ export async function startAttempt(
         time_limit_minutes: number | null;
         max_attempts: number | null;
         shuffle_questions: boolean;
+        teaching_is_published: boolean;
+        teaching_content_status: string;
+        quiz_content_status: string;
       }>(
-        `SELECT id, slug, is_published, time_limit_minutes, max_attempts, shuffle_questions
-           FROM quizzes WHERE id = $1`,
+        `SELECT qz.id, qz.slug, qz.is_published, qz.time_limit_minutes, qz.max_attempts,
+                qz.shuffle_questions, qz.content_status AS quiz_content_status,
+                t.is_published AS teaching_is_published,
+                t.content_status AS teaching_content_status
+           FROM quizzes qz
+           JOIN teachings t ON t.id = qz.teaching_id
+          WHERE qz.id = $1`,
         [quizId],
       );
       const quiz = quizRows[0];
-      if (!quiz || !quiz.is_published) {
+      if (
+        !quiz ||
+        !quiz.is_published ||
+        quiz.quiz_content_status !== "verified" ||
+        !quiz.teaching_is_published ||
+        quiz.teaching_content_status !== "verified"
+      ) {
         return { kind: "error" as const, message: "This assessment is not available." };
       }
 
@@ -117,11 +132,11 @@ export async function startAttempt(
       }
 
       const questions = await tx.query<{ id: string }>(
-        "SELECT id FROM questions WHERE quiz_id = $1 ORDER BY sort_order ASC",
+        "SELECT id FROM questions WHERE quiz_id = $1 AND review_status = 'approved' ORDER BY sort_order ASC",
         [quiz.id],
       );
       if (questions.length === 0) {
-        return { kind: "error" as const, message: "This assessment has no questions yet." };
+        return { kind: "error" as const, message: "This assessment is not available." };
       }
       const order = quiz.shuffle_questions
         ? shuffleWithSeed(questions.map((question) => question.id), `${actor.id}:${quiz.id}`)
@@ -207,10 +222,30 @@ export async function submitAttempt(
 
       const expired = attempt.deadline_at ? new Date(attempt.deadline_at) < new Date() : false;
 
-      const quizRows = await tx.query<{ pass_mark: number }>(
-        "SELECT pass_mark FROM quizzes WHERE id = $1",
+      const quizRows = await tx.query<{
+        pass_mark: number;
+        is_published: boolean;
+        teaching_is_published: boolean;
+        teaching_content_status: string;
+        quiz_content_status: string;
+      }>(
+        `SELECT qz.pass_mark, qz.is_published, qz.content_status AS quiz_content_status,
+                t.is_published AS teaching_is_published,
+                t.content_status AS teaching_content_status
+           FROM quizzes qz JOIN teachings t ON t.id = qz.teaching_id
+          WHERE qz.id = $1`,
         [attempt.quiz_id],
       );
+      const quiz = quizRows[0];
+      if (
+        !quiz ||
+        !quiz.is_published ||
+        quiz.quiz_content_status !== "verified" ||
+        !quiz.teaching_is_published ||
+        quiz.teaching_content_status !== "verified"
+      ) {
+        return { kind: "error" as const, message: "This assessment is not available. No score was recorded." };
+      }
 
       const questionRows = await tx.query<{
         id: string;
@@ -222,11 +257,13 @@ export async function submitAttempt(
         points: number;
         sort_order: number;
       }>(
-        "SELECT id, prompt, type, options, correct, explanation, points, sort_order FROM questions WHERE quiz_id = $1",
+        `SELECT id, prompt, type, options, correct, explanation, points, sort_order
+           FROM questions
+          WHERE quiz_id = $1 AND review_status = 'approved'`,
         [attempt.quiz_id],
       );
 
-      const questions: StoredQuestion[] = questionRows.map((row) => ({
+      const approvedQuestions: StoredQuestion[] = questionRows.map((row) => ({
         id: row.id,
         prompt: row.prompt,
         type: row.type as StoredQuestion["type"],
@@ -236,13 +273,20 @@ export async function submitAttempt(
         points: row.points,
         sort_order: row.sort_order,
       }));
+      const questions = questionsForAttempt(approvedQuestions, attempt.question_order);
+      if (!questions || questions.length === 0) {
+        return {
+          kind: "error" as const,
+          message: "The assessment questions have changed. No score was recorded; please contact the Quiz Administrator.",
+        };
+      }
 
       const submitted: SubmittedAnswer[] = questions.map((question) => ({
         questionId: question.id,
         selected: formData.getAll(`q_${question.id}`).map(String),
       }));
 
-      const result = markAttempt(questions, submitted, quizRows[0]?.pass_mark ?? 70);
+      const result = markAttempt(questions, submitted, quiz.pass_mark);
       const period = attempt.period ?? periodKey(new Date());
 
       await tx.query(

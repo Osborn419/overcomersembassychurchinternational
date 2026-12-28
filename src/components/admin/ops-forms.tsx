@@ -18,6 +18,7 @@ import {
   recordVisitor,
   recordVisitorFollowUpOutcome,
   recordVisitorVisit,
+  registerVisitRequest,
   scheduleVisitorFollowUp,
   assignVisitorFollowUp,
   removeAttendanceRecord,
@@ -205,6 +206,33 @@ export function VisitorForm({ today }: { today: string }) {
             label="The visitor agreed to be contacted about their visit."
             hint="Leave unticked if they did not. A guest without consent keeps a record but is never scheduled for follow-up."
             error={state.fieldErrors?.consentFollowUp}
+          />
+        </>
+      )}
+    </FormShell>
+  );
+}
+
+/** Record the actual visit before linking a public request to the guest register. */
+export function RegisterVisitRequestForm({ requestId, today }: { requestId: string; today: string }) {
+  return (
+    <FormShell
+      action={registerVisitRequest}
+      submitLabel="Record visit & link request"
+      pendingLabel="Linking…"
+      resetOnSuccess
+      footnote="This records an actual visit, not a member account. Follow-up remains limited to the visitor’s recorded consent."
+    >
+      {(state) => (
+        <>
+          <input type="hidden" name="requestId" value={requestId} />
+          <Field
+            label="Actual first visit"
+            name="actualFirstVisitOn"
+            type="date"
+            required
+            defaultValue={today}
+            error={state.fieldErrors?.actualFirstVisitOn}
           />
         </>
       )}

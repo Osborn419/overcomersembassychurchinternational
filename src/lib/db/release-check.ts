@@ -1,13 +1,14 @@
 /**
  * Release checks for the pending production migrations.
  *
- * The migrations in `MIGRATIONS` are applied as one ordered set. Seven of them have
+ * The migrations in `MIGRATIONS` are applied as one ordered set. Nine of them have
  * never been applied to production: `010_message_delivery`, `012_church_operations`,
  * `013_pastor_biography`, `014_client_role_lockdown`, `015_programme_promotion_audio`,
- * `016_academy_ai_and_best_scores` and `017_announcement_revision`. 014 is the
- * whole-schema lockdown but it is not last: 015 and 016 create their own tables,
- * born with RLS on and client-role grants revoked, and 017 adds one additive column
- * to `announcements` (which 014 already closed) and creates no table of its own.
+ * `016_academy_ai_and_best_scores`, `017_announcement_revision`,
+ * `019_service_and_visitor_integration` and `020_media_promotions`. 014 is the
+ * whole-schema lockdown but it is not last: 015, 016 and 020 create their own tables,
+ * born with RLS on and client-role grants revoked. 017 and 019 add columns or indexes
+ * to existing tables (which 014 already closed) and create no table of their own.
  *
  * Before they are applied, the database has to be inspected for anything that would
  * make a migration fail halfway, or silently leave the schema different from what the
@@ -57,6 +58,8 @@ export const RELEASE_MIGRATIONS = [
   "015_programme_promotion_audio",
   "016_academy_ai_and_best_scores",
   "017_announcement_revision",
+  "019_service_and_visitor_integration",
+  "020_media_promotions",
 ];
 
 /** Production's ledger before the release (read-only, verified). */

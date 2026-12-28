@@ -243,6 +243,35 @@ test("replacing the poster keeps the event's other media and releases the old fi
   }
 });
 
+test("replacing event media never deletes artwork still attached to a campaign", async () => {
+  const { db, close } = await freshDb();
+  try {
+    const eventId = await makeEvent(db, "shared-campaign-artwork");
+    const artwork = await makeAsset(db, "campaign.jpg", "image", JPEG);
+    await replaceEventMedia(
+      eventId,
+      { posterAssetId: artwork, photoAssetIds: [], videoAssetId: null, videoUrl: null },
+      db,
+    );
+    await db.query(
+      `INSERT INTO promotion_campaigns (slug, title, destination_url, media_asset_id)
+       VALUES ('shared-campaign', 'Shared campaign', '/events/shared-campaign', $1)`,
+      [artwork],
+    );
+
+    const replaced = await replaceEventMedia(
+      eventId,
+      { posterAssetId: null, photoAssetIds: [], videoAssetId: null, videoUrl: null },
+      db,
+    );
+    assert.equal(replaced.released, 0);
+    const remaining = await db.query<{ id: string }>("SELECT id FROM media_assets WHERE id = $1", [artwork]);
+    assert.equal(remaining.length, 1, "the campaign's artwork remains stored");
+  } finally {
+    await close();
+  }
+});
+
 test("an external video link is stored without a file", async () => {
   const { db, close } = await freshDb();
   try {

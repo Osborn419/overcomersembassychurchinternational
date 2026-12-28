@@ -5,6 +5,7 @@ import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { EmptyState } from "@/components/ui";
 import { getPublishedAudio } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Audio Library",
@@ -26,12 +27,13 @@ export default async function AudioPage() {
         title="Listen, and keep growing."
         intro="Sermons, teachings and programme recordings from the Embassy — press play whenever you are ready."
       />
+      <PromotionPlacements slot="audio_library" />
       <section className="bg-canvas py-16 sm:py-20">
         <div className="container-page">
           {recordings.length === 0 ? (
             <EmptyState
-              title="The audio library opens soon"
-              body="Messages, teachings and programme recordings are added here as the Media Team finishes them. In the meantime, join us at any of our weekly gatherings, or study with the Teaching Academy."
+              title="No audio recordings are currently published"
+              body="Please check this library after a sermon, teaching or programme recording is published."
             />
           ) : (
             <div className="grid gap-5 md:grid-cols-2" data-testid="audio-library">

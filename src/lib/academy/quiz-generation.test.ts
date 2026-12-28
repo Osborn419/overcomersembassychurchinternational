@@ -187,6 +187,14 @@ test("structural security: answer keys never sent during attempts, AI drafts nev
   const attemptPage = readFileSync(join(ROOT, "src/app/(site)/academy/attempt/[id]/page.tsx"), "utf8");
   assert.doesNotMatch(attemptPage, /SELECT .*correct.* FROM questions/i);
   assert.doesNotMatch(attemptPage, /SELECT .*explanation.* FROM questions/i);
+  assert.match(attemptPage, /review_status = 'approved'/);
+
+  const academyActions = readFileSync(join(ROOT, "src/lib/academy/actions.ts"), "utf8");
+  assert.match(academyActions, /review_status = 'approved'/);
+  assert.match(academyActions, /questionsForAttempt\(approvedQuestions, attempt\.question_order\)/);
+  const content = readFileSync(join(ROOT, "src/lib/content.ts"), "utf8");
+  assert.match(content, /available\.review_status = 'approved'/);
+  assert.match(content, /counted\.review_status = 'approved'/);
 
   const route = readFileSync(join(ROOT, "src/app/api/admin/academy/quizzes/[id]/generate/route.ts"), "utf8");
   assert.match(route, /requirePermission\(actor, "quizzes\.manage"\)/);

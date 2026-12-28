@@ -177,7 +177,7 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Approvals |
 |---|---|---|---|---|---|
 | SEC-1 | Nonce CSP, frame-ancestors allow-list, HSTS, security headers | **Live** | `src/middleware.ts` | — | — |
-| SEC-2 | Row Level Security on production tables | **Blocked / in progress** | Production inspection found 37 public tables with `anon` grants and **0 with RLS** (`docs/STAGE-1-INSPECTION.md`, `docs/security/`) | Migration `010` is written and **not applied** | Backup evidence + security review + explicit owner authorisation |
+| SEC-2 | Row Level Security on production tables | **Blocked / in progress** | Recorded read-only baseline on 2026-12-03 found 36 public tables; disposable rehearsal proves the lockdown migrations, not a fresh production state (`docs/reviews/staging/`) | Migrations `010`, `012`–`017` and `019` are written and **not applied**; re-read the live ledger | Verified backup + security review + explicit owner authorisation for the complete pending set |
 | SEC-3 | Verified TLS on the backup path (`verify-full`, CA, no 6543) | **Verified locally** | `docs/OPERATIONS.md`, `src/lib/db/tls.test.ts`, `connection-identity.ts` | First live production backup still gated on Stage 0 | Owner runs Stage 0 |
 | SEC-4 | Backup and restore rehearsal (Stage 0 → Stage 3) | **Verified locally; Stage 0 fix awaiting an owner re-run** | `scripts/backup-stage0-rehearsal.ps1`, `backup-verify.ps1`, `backup-cluster-cleanup.ps1`, 3 PowerShell CI suites | Owner must re-run Stage 0 on Windows 11; 7-Zip and Windows PowerShell 5.1 remain unproven on the real machine | — |
 | SEC-5 | Production smoke and monitoring | **Live** | `production-smoke.yml` (read-only weekly + manual), run `49314986988` | Extend smoke to assert `/events#calendar` and the next-programme spotlight | — |
@@ -218,7 +218,7 @@ The full flow, including who reads what and the exact tests, is documented in
 | Google Play developer account | MOB-1 | Church |
 | Apple Developer Program | MOB-2 | Church |
 | Head Pastor's biography, in writing | PASTOR-2 | Head Pastor |
-| Written authorisation to apply migration `010` after backup evidence | SEC-2, SEC-6 | Head Pastor / leadership |
+| Written authorisation to apply the complete pending migration set after backup evidence | SEC-2, SEC-6 | Head Pastor / leadership |
 | Successful Stage 0 run on Windows 11 | SEC-4, first production backup | Owner |
 
 ---
@@ -318,7 +318,7 @@ verified locally*; nothing here is deployed to production, and no production mig
 | Testimonies | **Verified locally** | `/admin/testimonies`, `/testimonies`, `src/lib/ops/testimonies.ts`, `src/lib/actions/testimony.ts` | Public submission with explicit consent, honeypot and rate limit. Publishing requires *both* consent and pastoral approval; private stays pastoral-only; the public query filters on both. Migration widens the legacy table rather than forking it. |
 | Giving ledger and reconciliation | **Verified locally** | `/admin/giving`, `/admin/giving/export`, `src/lib/ops/finance.ts` | Integer pesewas. Mobile Money entries require a transaction reference, are de-duplicated on it, and read `recorded` — never `verified` — until a finance officer verifies against the statement. Receipt numbers `OECI-YYYYMMDD-NNNN`. CSV export is `finance.manage` only and writes an audit entry. |
 | Provider adapters (MoMo + cards) | **Blocked (provider)** | `providerStatus()`, `verifyWebhookSignature()` in `src/lib/ops/finance.ts` | A signed-webhook verifier exists and is unit-tested with a locally generated secret (HMAC-SHA256, five-minute replay window, constant-time compare). **No merchant account, no keys, no live checkout.** The adapter reports `configured:false` and `liveCheckoutEnabled:false`; the public giving page keeps its "no online payment" copy. |
-| Reports | **Partial** | `/admin/reports` gains a "Church operations" block (attendance by month, visitors awaiting contact, giving recorded/verified this month), each figure permission-gated and computed from stored rows; the existing page prints | Attendance and visitor figures need `attendance.manage`, giving figures need `finance.view`. Date-range filters for the whole page and a CSV of every section remain outstanding (see 10.3). |
+| Reports | **Verified locally** | `/admin/reports`, `/admin/reports/export`, `src/lib/reports.ts` | One shared builder supplies the page and CSV with identical per-block authorization and date ranges. Attendance, visitors, prayer and giving use separate access rules; unauthorized blocks and private prayer/donor details are omitted. |
 | Permissions and roles | **Verified locally** | `src/lib/rbac.ts` | Seven new permissions — `attendance.manage`, `visitors.manage`, `live.manage`, `faq.manage`, `testimonies.review`, `finance.manage` — granted by role, not by page visibility. Every server action re-checks the permission server-side. |
 | Weekday label bug | **Fixed** | `src/lib/church.ts` (`dayName`), `/services`, `/events`, `/branches`, about panel, assistant knowledge | Stored days are 1-based; several call sites indexed a zero-based array, so the Sunday service rendered as "Monday". One helper is now the only conversion; `ops.test.ts` asserts Sunday→Sunday and Wednesday→Wednesday. |
 | Assistant enable flag | **Adopted from PR #27** | `src/lib/assistant/feature.ts`, `src/app/api/assistant/route.ts`, `(site)/layout.tsx` | The public assistant stays behind its own switch instead of riding on the presence of a provider key. Merged, not re-implemented. |
@@ -341,11 +341,9 @@ verification.
 
 | Item | Why it is open |
 |---|---|
-| Combined reports page: one date range across every area, and a CSV per section | The reports page now carries the operations figures and prints; the unified date-range filter and the per-section CSV are not built. |
 | Notifications centre (in-app, preferences, delivery queues) | Not started in this pass. The inbox already has a durable outbox with retries and visible failures; the member-facing centre does not exist. |
-| Media & Promotions Manager (campaigns, placement slots, approval) | Not started. Programme media upload already works. |
-| Member self-service for own attendance/profile | Portal profile editing exists; attendance self-view does not. |
-| PWA offline attendance queue | Not started. Public content caching exists; a check-in queue needs conflict handling before it can be offered. |
+| Media & Promotions Manager (campaigns, placement slots, approval) | **Closed locally in PR #40.** Campaign scheduling, placements, approval/rejection/archive and private artwork are implemented; production release remains gated. |
+| Member profile administration | Attendance self-view is read-only; profile administration remains a separate staff workflow. |
 | AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
 | Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
 | Online giving | No merchant account. Nothing in the platform can take a payment, and the UI says so. |
@@ -398,10 +396,10 @@ requirement is only marked done when the code, a route and a test exist.
 | 3 | Attendance, admin entry, guests, corrections with audit | **Done** | `/admin/attendance`, print view, migration 012 |
 | 4 | Ministry and department management | **Partial** | Public ministries exist; there is no admin CRUD for departments or leaders |
 | 5 | Member self-service attendance | **Done (read-only)** | `/portal/attendance` shows a member's own record; editing stays with the office, audited |
-| 6 | Safe offline attendance synchronisation | **Not built** | Needs conflict handling and duplicate protection before it can be offered; recording nothing offline is the current safeguard |
+| 6 | Safe offline attendance synchronisation | **Built and tested locally** | Durable per-member queue, bounded retry/attention states and idempotent own-attendance sync; not enabled as a production claim |
 | 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
 | 8 | Online giving architecture | **Blocked (provider)** | Signed-webhook verifier tested; no merchant account, so `liveCheckoutEnabled:false` |
-| 9 | Media and Promotions Manager with scheduling and approval | **Not built** | Programme media upload exists; campaigns, placement slots and promotion approval do not |
+| 9 | Media and Promotions Manager with scheduling and approval | **Verified locally** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; disposable browser/database checks passed. Not deployed |
 | 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
 | 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
 | 12 | Public Church Assistant | **Blocked (provider key)** | Endpoint returns `configured:false`; enable flag from PR #27 merged |
@@ -415,7 +413,7 @@ requirement is only marked done when the code, a route and a test exist.
 | 20 | Google sign-in | **Blocked (provider)** | Needs an OAuth client and consent-screen verification from the church's Google account |
 | 21 | Self-service password reset | **Not built** | Requires working outbound email first; without it the reset link cannot be delivered |
 | 22 | PWA improvements and store preparation | **Partial** | Installable PWA, offline fallback, no private caching; no store packages (no developer accounts) |
-| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 31 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
+| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 37 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
 | 24 | SEO and final quality audit | **Done / ongoing** | Canonicals, sitemap (incl. `/live`, `/faq`, `/testimonies`, `/about/pastor`), noindex on private routes; final audit repeats after any further work |
 | 25 | Tutorial and Help Centre updated after completion | **Partial** | `/help` exists with the 5:18 video; it has not been extended for the new operations screens |
 | 26 | Head Pastor biography | **Built, publication gated** | See §11 |
@@ -585,10 +583,9 @@ from the last 14 days only, `ON CONFLICT DO NOTHING`, and a per-item outcome of
 recorded / duplicate / rejected. 17 tests (12 for the queue, 5 against the real schema).
 
 **Release gate — built.** `npm run db:release-check` is read-only and answers GO or
-NO-GO for `010`/`012`/`013`/`014`: the ledger, the pending set, unknown ledger entries,
-the Supabase roles `014` revokes from, testimony rows that `012` would reject, a
-duplicate `testimonies_status`, and how many tables the client roles can still read.
-6 tests. The procedure is `docs/runbooks/migration-release-010-014.md`.
+NO-GO for the complete pending set through `020_media_promotions`: the
+ledger, unknown entries, Supabase roles, testimony preconditions and client-role exposure.
+The procedure is `docs/runbooks/migration-release-010-014.md`.
 
 **Production backup — built.** `scripts/backup-production.ps1` is one command: dump and
 encrypt in a single stream, checksum, encryption proof, restore into a disposable
@@ -602,12 +599,14 @@ by Windows PowerShell 5.1 failure-path tests.
 
 **Status: rehearsed on a disposable cluster; nothing applied to production.**
 
-- Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (53/53 checks from a single run).
+- Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (**64/64 checks** from the final single run).
 - Inventory and order: `docs/reviews/staging/MIGRATION-INVENTORY.md`, pinned by
   `src/lib/db/migration-inventory.test.ts` so it cannot go stale silently.
-- Production (read-only, same day): `002…009` + `011` applied, **36 tables**; `010`, `012`, `013`
-  and the new `014` pending. The rehearsal rebuilt that exact state — 36 tables, table for table —
-  and then applied the four pending migrations, ending at 49 application tables and 50 ledger rows.
+- Recorded production baseline (read-only on 2026-12-03, not a fresh production read): `002…009` + `011`
+  applied, **36 tables**; `010`, `012`, `013`, `014`, `015`, `016`, `017`, `019` and `020` are pending
+  relative to that recorded baseline. The rehearsal rebuilt that state table for table and applied the
+  nine pending migrations, ending at **55 application tables and 18 ledger rows**. Re-read the live
+  ledger before any real release.
 - Fresh install, upgrade, re-run, constraints, synthetic seeds, RLS, roles, permissions and a
   `pg_dump`/`pg_restore` round trip all passed; the restore matched the source on rows, policies,
   grants, constraints, RLS flags and migration history.
@@ -617,5 +616,26 @@ by Windows PowerShell 5.1 failure-path tests.
   were protected. `014_client_role_lockdown` revokes the whole schema from those roles, withdraws
   the matching default privileges and enables row level security everywhere. The application
   connects as the table owner and is unaffected.
+- Migration numbering is coordinated across workstreams: audio/media uses 015, payments PR #39 uses 018,
+  this remediation uses `019_service_and_visitor_integration`, and the Media & Promotions Manager adds
+  `020_media_promotions`. No number is reused or renumbered; the combined 015 → 018 → 019 → 020
+  disposable check is recorded separately.
 - Not done, deliberately: no production migration, no production backup claim, no new paid service.
   The recommended sequence and rollback procedure are in §8 of the evidence pack.
+
+## 14. Current operations, publication and report remediation
+
+- Public visit requests remain expected visits, not attendance or member profiles. The staff handoff is
+  row-locked and transactional; staff supply the actual visit date, repeat submissions are idempotent, and
+  returning visitors can record a return visit without creating another member profile.
+- Follow-up consent and contact preference are validated together in the form, application and migration
+  019. Spam traps run after rate limiting and before any write or audit entry.
+- Academy attempts and results expose only approved questions in stored order, and public content reads
+  require verified publication. Drafts, unverified quizzes and answer keys remain inaccessible.
+- Reports use one authorization-aware builder for the page and CSV. `reports.view` opens the page but does
+  not grant every block: attendance uses `attendance.manage`, visitors use `visitors.manage`, prayer uses
+  its visibility rules, and giving is aggregate-only under `finance.view`.
+- The final disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run, legacy-row
+  safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It covered 18
+  migrations and 55 application tables on this branch. Migrations 019, 020 and the other pending
+  migrations remain **unapplied to production**.

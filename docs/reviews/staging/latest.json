@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-28T17:59:02.280Z",
+  "startedAt": "2026-12-28T21:40:04.893Z",
   "phases": {
     "fresh": {
       "applied": [
@@ -18,9 +18,11 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
-      "tableCount": 53,
+      "tableCount": 55,
       "tables": [
         "achievements",
         "activity_log",
@@ -58,6 +60,8 @@
         "permissions_catalogue",
         "prayer_requests",
         "profiles",
+        "promotion_campaigns",
+        "promotion_placements",
         "questions",
         "quiz_best_scores",
         "quizzes",
@@ -105,7 +109,9 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
       "tablesBefore": 36,
       "tablesBeforeList": [
@@ -146,7 +152,14 @@
         "testimonies",
         "visit_requests"
       ],
-      "tableCount": 53
+      "tableCount": 55
+    },
+    "migration019": {
+      "sunday_normalized": 1,
+      "wednesday_normalized": 1,
+      "custom_untouched": 1,
+      "other_timezone_untouched": 1,
+      "legacy_request_preserved": 1
     },
     "rerun": {
       "freshReExecuted": [
@@ -165,7 +178,9 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
       "upgradeReExecuted": [
         "002_core",
@@ -183,7 +198,9 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
       "ledgerAfter": [
         "002_core",
@@ -201,14 +218,16 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ]
     },
     "constraints": {
-      "total": 567,
-      "foreignKeys": 83,
-      "checks": 37,
-      "uniques": 15,
+      "total": 596,
+      "foreignKeys": 89,
+      "checks": 42,
+      "uniques": 17,
       "unvalidated": 0
     },
     "seed": {
@@ -290,7 +309,7 @@
       "givingTotal": 125000
     },
     "rls": {
-      "tables": 54,
+      "tables": 56,
       "enabled": [
         "achievements",
         "activity_log",
@@ -328,6 +347,8 @@
         "permissions_catalogue",
         "prayer_requests",
         "profiles",
+        "promotion_campaigns",
+        "promotion_placements",
         "questions",
         "quiz_best_scores",
         "quizzes",
@@ -533,6 +554,16 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "promotion_campaigns",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "promotion_placements",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "questions",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
@@ -677,7 +708,7 @@
       "adminBornTableAcl": "service_role=arwdDxtm/supabase_admin,supabase_admin=arwdDxtm/supabase_admin"
     },
     "permissions": {
-      "permissionCount": 35,
+      "permissionCount": 37,
       "roleMatrix": [
         {
           "role": "super_admin",
@@ -694,6 +725,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -719,7 +752,7 @@
             "activity.view",
             "settings.manage"
           ],
-          "count": 35,
+          "count": 37,
           "missing": []
         },
         {
@@ -731,6 +764,7 @@
             "ministries.manage",
             "announcements.manage",
             "media.manage",
+            "promotions.manage",
             "audio.manage",
             "audio.publish",
             "messages.manage",
@@ -738,7 +772,7 @@
             "faq.manage",
             "biography.manage"
           ],
-          "count": 11,
+          "count": 12,
           "missing": [
             "teachings.manage",
             "quizzes.manage",
@@ -748,6 +782,7 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.approve",
             "branches.manage",
             "members.view",
             "members.manage",
@@ -777,9 +812,10 @@
             "announcements.manage",
             "events.manage",
             "event.media.manage",
+            "promotions.manage",
             "live.manage"
           ],
-          "count": 8,
+          "count": 9,
           "missing": [
             "content.publish",
             "teachings.manage",
@@ -788,6 +824,7 @@
             "leaderboard.manage",
             "leaderboard.approve",
             "events.approve",
+            "promotions.approve",
             "ministries.manage",
             "branches.manage",
             "messages.manage",
@@ -829,6 +866,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -860,13 +899,14 @@
           "permissions": [
             "events.manage",
             "event.media.manage",
+            "promotions.manage",
             "audio.manage",
             "announcements.manage",
             "reports.view",
             "messages.manage",
             "attendance.manage"
           ],
-          "count": 7,
+          "count": 8,
           "missing": [
             "content.manage",
             "content.publish",
@@ -877,6 +917,7 @@
             "leaderboard.manage",
             "leaderboard.approve",
             "events.approve",
+            "promotions.approve",
             "audio.publish",
             "ministries.manage",
             "branches.manage",
@@ -923,6 +964,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -963,6 +1006,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -1009,6 +1054,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -1047,6 +1094,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "promotions.manage",
+            "promotions.approve",
             "audio.manage",
             "audio.publish",
             "ministries.manage",
@@ -1074,8 +1123,8 @@
           ]
         }
       ],
-      "superAdminCount": 35,
-      "contentAdminCount": 11,
+      "superAdminCount": 37,
+      "contentAdminCount": 12,
       "memberCount": 0,
       "assertions": {
         "super_admin holds every permission": true,
@@ -1091,7 +1140,7 @@
     "backup": {
       "server": "postgres (PostgreSQL) 16.2",
       "differences": [],
-      "restoredTables": 53,
+      "restoredTables": 55,
       "restoredLedger": [
         "002_core",
         "003_engagement",
@@ -1108,10 +1157,12 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
       "rows": 19,
-      "archiveBytes": 164944
+      "archiveBytes": 174816
     },
     "production": {
       "ledger": [
@@ -1168,7 +1219,11 @@
         "012_church_operations",
         "013_pastor_biography",
         "014_client_role_lockdown",
-        "015_programme_promotion_audio"
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision",
+        "019_service_and_visitor_integration",
+        "020_media_promotions"
       ],
       "readOnly": true,
       "observedAt": "2026-12-03"
@@ -1184,12 +1239,12 @@
     {
       "label": "fresh install applies every migration through the application runner",
       "ok": true,
-      "detail": "16 of 16 migrations recorded"
+      "detail": "18 of 18 migrations recorded"
     },
     {
       "label": "fresh install creates the full schema",
       "ok": true,
-      "detail": "53 application tables + schema_migrations = 54"
+      "detail": "55 application tables + schema_migrations = 56"
     },
     {
       "label": "upgrade starts from the exact production state",
@@ -1204,32 +1259,37 @@
     {
       "label": "the runner applies exactly the pending migrations and nothing else",
       "ok": true,
-      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision"
+      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 019_service_and_visitor_integration, 020_media_promotions"
     },
     {
       "label": "upgraded schema matches a fresh install table for table",
       "ok": true,
-      "detail": "53 tables"
+      "detail": "55 tables"
+    },
+    {
+      "label": "019 normalizes only the exact legacy schedules and preserves expected-visit consent",
+      "ok": true,
+      "detail": "{\"sunday_normalized\":1,\"wednesday_normalized\":1,\"custom_untouched\":1,\"other_timezone_untouched\":1,\"legacy_request_preserved\":1}"
     },
     {
       "label": "every migration re-executes cleanly against an existing schema",
       "ok": true,
-      "detail": "16 on fresh, 16 on upgraded"
+      "detail": "18 on fresh, 18 on upgraded"
     },
     {
       "label": "re-running leaves the ledger untouched",
       "ok": true,
-      "detail": "16 rows"
+      "detail": "18 rows"
     },
     {
       "label": "every constraint is validated",
       "ok": true,
-      "detail": "567 constraints"
+      "detail": "596 constraints"
     },
     {
       "label": "foreign keys exist across the operational tables",
       "ok": true,
-      "detail": "83 foreign keys"
+      "detail": "89 foreign keys"
     },
     {
       "label": "constraint rejects an attendance record for a session that does not exist",
@@ -1248,6 +1308,16 @@
     },
     {
       "label": "constraint rejects an unknown attendance status",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects visit-request consent without a contact method",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects visit-request contact without follow-up consent",
       "ok": true,
       "detail": "SQLSTATE 23514 (expected 23514)"
     },
@@ -1339,7 +1409,7 @@
     {
       "label": "row level security is enabled on every protected table",
       "ok": true,
-      "detail": "54 tables"
+      "detail": "56 tables"
     },
     {
       "label": "no RLS-enabled table is left with an owner-only policy gap",
@@ -1474,23 +1544,23 @@
     {
       "label": "the restored database is identical to the source",
       "ok": true,
-      "detail": "19 rows, 53 tables, 16 migrations"
+      "detail": "19 rows, 55 tables, 18 migrations"
     },
     {
-      "label": "production is 5 migrations behind the code",
+      "label": "recorded production baseline is 9 migrations behind the code",
       "ok": true,
-      "detail": "9 applied, 5 pending"
+      "detail": "9 applied in the recorded baseline, 9 pending"
     }
   ],
   "cluster": {
     "version": "postgres (PostgreSQL) 19.0",
     "binDir": "/home/user/overcomersembassychurchinternational/node_modules/@embedded-postgres/linux-x64/native/bin",
     "port": 55440,
-    "dataDir": "/tmp/oeci-staging-U2PRML/pgdata",
+    "dataDir": "/tmp/oeci-staging-kDnXqv/pgdata",
     "loopbackOnly": true,
     "tls": "self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)",
     "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
   },
-  "finishedAt": "2026-12-28T17:59:14.454Z",
+  "finishedAt": "2026-12-28T21:40:15.836Z",
   "ok": true
 }

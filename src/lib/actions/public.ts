@@ -20,6 +20,12 @@ import { configuredEmailTransport } from "@/lib/messages/email";
 import { createContactMessage, deliverDue, recordWriteFailure } from "@/lib/messages/store";
 import { MESSAGE_CATEGORIES, isMessageCategory, newReference } from "@/lib/messages/types";
 import { HONEYPOT_FIELD, STARTED_AT_FIELD, inspectSubmission } from "@/lib/messages/spam";
+import {
+  validateVisitRequestInput,
+  type VisitRequestInput,
+} from "@/lib/ops/visit-requests";
+import { isContactPreference } from "@/lib/ops/visitors-shared";
+import { WEEKLY_SERVICES } from "@/lib/church";
 
 export interface FormState {
   ok: boolean;
@@ -59,43 +65,81 @@ export async function submitVisitRequest(
       return { ok: false, message: "You have sent several requests already. Please try again later." };
     }
 
-    const fullName = String(formData.get("fullName") ?? "").trim();
-    const email = String(formData.get("email") ?? "").trim() || null;
-    const phone = String(formData.get("phone") ?? "").trim() || null;
-    const visitDate = String(formData.get("visitDate") ?? "").trim() || null;
-    const partySize = Number(formData.get("partySize") ?? 1) || 1;
-    const needsPrayer = formData.get("needsPrayer") === "on";
-    const notes = String(formData.get("notes") ?? "").trim() || null;
-    const branchId = String(formData.get("branchId") ?? "").trim() || null;
+    // Match the public contact form: rate-limit first, then silently discard bots.
+    const trap = inspectSubmission({
+      honeypot: formData.get(HONEYPOT_FIELD),
+      startedAt: formData.get(STARTED_AT_FIELD),
+    });
+    if (trap.automated) {
+      console.warn(`[visit] discarded an automated submission (${trap.reason})`);
+      return { ok: true, message: "Thank you — your visit request has been received.", reference: newReference() };
+    }
 
-    const fieldErrors: Record<string, string> = {};
-    if (fullName.length < 2) fieldErrors.fullName = "Please tell us your name.";
-    if (!email && !phone) fieldErrors.contact = "Please give us an email address or a phone number.";
-    if (email && !EMAIL_PATTERN.test(email)) fieldErrors.email = "That email address does not look right.";
-    if (partySize < 1 || partySize > 50) fieldErrors.partySize = "Please enter between 1 and 50 people.";
+    const rawPreference = String(formData.get("contactPreference") ?? "either").trim() || "either";
+    const input: VisitRequestInput = {
+      fullName: String(formData.get("fullName") ?? "").trim(),
+      email: String(formData.get("email") ?? "").trim() || null,
+      phone: String(formData.get("phone") ?? "").trim() || null,
+      branchId: String(formData.get("branchId") ?? "").trim() || null,
+      serviceLabel: String(formData.get("serviceLabel") ?? "").trim() || null,
+      visitDate: String(formData.get("visitDate") ?? "").trim() || null,
+      partySize: Number(String(formData.get("partySize") ?? "1").trim() || "1"),
+      needsPrayer: formData.get("needsPrayer") === "on",
+      notes: String(formData.get("notes") ?? "").trim() || null,
+      consentFollowUp: formData.get("consentFollowUp") === "on",
+      contactPreference: rawPreference,
+    };
+
+    const fieldErrors = validateVisitRequestInput(input);
+    if (input.serviceLabel && !WEEKLY_SERVICES.some((service) => service.name === input.serviceLabel)) {
+      const approved = await queryOne<{ id: string }>(
+        `SELECT id FROM service_times
+          WHERE label = $1 AND is_published = true AND content_status = 'verified'
+          LIMIT 1`,
+        [input.serviceLabel],
+      );
+      if (!approved) fieldErrors.serviceLabel = "Choose a published church gathering.";
+    }
     if (Object.keys(fieldErrors).length > 0) {
       return { ok: false, message: "Please check the highlighted fields.", fieldErrors };
     }
 
+    const consent = input.consentFollowUp === true;
+    const contactPreference = consent && isContactPreference(rawPreference) ? rawPreference : "none";
     const rows = await q<{ id: string }>(
       `INSERT INTO visit_requests
-         (full_name, email, phone, branch_id, visit_date, party_size, needs_prayer, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (full_name, email, phone, branch_id, service_label, visit_date, party_size,
+          needs_prayer, notes, consent_follow_up, contact_preference)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11)
        RETURNING id`,
-      [fullName, email, phone, branchId, visitDate, partySize, needsPrayer, notes],
+      [
+        input.fullName.trim(),
+        input.email?.trim() || null,
+        input.phone?.trim() || null,
+        input.branchId || null,
+        input.serviceLabel?.trim() || null,
+        input.visitDate || null,
+        input.partySize ?? 1,
+        input.needsPrayer === true,
+        input.notes?.trim() || null,
+        consent,
+        contactPreference,
+      ],
     );
 
     await recordActivity(null, {
       action: "visit.request",
       entityType: "visit_request",
       entityId: rows[0]?.id,
-      summary: `New visit request from ${fullName}`,
+      // Do not copy a visitor's name or contact details into the audit log.
+      summary: "New visit request received",
     });
 
     return {
       ok: true,
-      message:
-        "Thank you — your visit is noted. A member of our welcome team will reach out before you come.",
+      message: consent
+        ? "Thank you — your visit request is saved. With your permission, the welcome team can use the contact details you provided."
+        : "Thank you — your visit request is saved. We will not contact you about it because you did not agree to follow-up.",
       reference: rows[0]?.id?.slice(0, 8).toUpperCase(),
     };
   } catch (error) {

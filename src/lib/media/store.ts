@@ -62,6 +62,7 @@ export type AssetRow = {
   byte_size: number;
   checksum: string;
   bytes: Uint8Array | Buffer;
+  uploaded_by: string | null;
 };
 
 function toStoredAsset(row: {
@@ -119,19 +120,20 @@ export async function saveAsset(input: {
 
 export async function getAsset(id: string): Promise<AssetRow | null> {
   const row = await queryOne<AssetRow>(
-    `SELECT id, filename, mime_type, kind, byte_size, checksum, bytes FROM media_assets WHERE id = $1`,
+    `SELECT id, filename, mime_type, kind, byte_size, checksum, bytes, uploaded_by FROM media_assets WHERE id = $1`,
     [id],
   );
   return row ?? null;
 }
 
-/** True when any event or audio recording still points at this asset. */
+/** True when any event, audio recording or promotion still points at this asset. */
 export async function assetInUse(id: string): Promise<boolean> {
   const row = await queryOne<{ n: number }>(
     `SELECT (
        (SELECT COUNT(*)::int FROM event_media WHERE asset_id = $1)
        + (SELECT COUNT(*)::int FROM audio_recordings
            WHERE asset_id = $1 OR cover_asset_id = $1)
+       + (SELECT COUNT(*)::int FROM promotion_campaigns WHERE media_asset_id = $1)
      ) AS n`,
     [id],
   );
@@ -142,16 +144,18 @@ export async function assetInUse(id: string): Promise<boolean> {
  * Delete an asset only when nothing references it. Returns whether it was
  * removed, so the caller can say "still used by another event" honestly.
  */
-export async function deleteAssetIfUnused(id: string): Promise<boolean> {
-  const removed = await q(
-    `DELETE FROM media_assets a
+export async function deleteAssetIfUnused(id: string, db?: Queryable): Promise<boolean> {
+  const sql = `DELETE FROM media_assets a
       WHERE a.id = $1
         AND NOT EXISTS (SELECT 1 FROM event_media m WHERE m.asset_id = a.id)
         AND NOT EXISTS (SELECT 1 FROM audio_recordings r
                          WHERE r.asset_id = a.id OR r.cover_asset_id = a.id)
-      RETURNING a.id`,
-    [id],
-  );
+        AND NOT EXISTS (SELECT 1 FROM promotion_campaigns p
+                         WHERE p.media_asset_id = a.id)
+      RETURNING a.id`;
+  const removed = db
+    ? await db.query<{ id: string }>(sql, [id])
+    : await q<{ id: string }>(sql, [id]);
   return removed.length > 0;
 }
 
@@ -285,6 +289,8 @@ export async function replaceEventMedia(
             AND NOT EXISTS (SELECT 1 FROM event_media m WHERE m.asset_id = a.id)
             AND NOT EXISTS (SELECT 1 FROM audio_recordings r
                              WHERE r.asset_id = a.id OR r.cover_asset_id = a.id)
+            AND NOT EXISTS (SELECT 1 FROM promotion_campaigns p
+                             WHERE p.media_asset_id = a.id)
           RETURNING a.id`,
         [assetId],
       );

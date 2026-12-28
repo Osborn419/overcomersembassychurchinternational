@@ -7,7 +7,7 @@
  * `MIGRATIONS` list, and writes two files:
  *
  *   docs/reviews/staging/MIGRATION-INVENTORY.md  — order, contents, dependencies,
- *                                                  and what is applied in production
+ *                                                  and the recorded production baseline
  *   docs/reviews/staging/STAGING-REHEARSAL.md    — the evidence pack for this run
  *
  * Every figure comes from the run. The production facts (ledger, table list) were
@@ -44,21 +44,22 @@ const rows = (MIGRATIONS as Migration[]).map((migration, index) => ({
   alters: [...migration.sql.matchAll(/ALTER TABLE\s+([a-z_]+)/gi)].map((match) => match[1]),
 }));
 
-const mark = (applied: boolean) => (applied ? "applied" : "**pending**");
+const mark = (applied: boolean) => (applied ? "in baseline" : "**pending in baseline**");
 
 /* ------------------------------------------------------- inventory document */
 
 const inventory = `# Migration inventory
 
-Generated from \`src/lib/db/schema.ts\` for the run that began ${run.startedAt}. Production's
-applied list and table list were read **read-only** through the Supabase connection on the day of
-the run; nothing was written, migrated or changed there.
+Generated from \`src/lib/db/schema.ts\` for the run that began ${run.startedAt}. The production
+applied list and table list are a recorded baseline **observed read-only on
+${run.phases.production.observedAt}**; this rehearsal did not re-read or contact production. Nothing
+was written, migrated or changed there. Re-read the baseline before any real release.
 
 Migrations are applied **in array order** and tracked by **name** in \`schema_migrations\`.
 The numbers are labels, not a sort key: they must never be renumbered, because the ledger
 records names. \`001\` does not exist — the ledger starts at \`002_core\`.
 
-| # | Migration | Tables it creates | Enables RLS | Revokes client roles | Production |
+| # | Migration | Tables it creates | Enables RLS | Revokes client roles | Recorded baseline |
 |---|---|---|---|---|---|
 ${rows
   .map(
@@ -75,10 +76,10 @@ ${rows.map((row) => `${row.order}. \`${row.name}\``).join("\n")}
 
 Three dependencies are worth stating because they are the ones an operator could get wrong:
 
-1. **\`010_message_delivery\` is the RLS step.** It must run before any migration that creates a
+1. **\`010_message_delivery\` closes the tables it creates.** It must run before any migration that creates a
    table, or that table is born with Supabase's default grants. Migrations after it create tables
-   (012, 013), and each of those closes what it creates. **014 then closes everything else**,
-   which is what the staging rehearsal proved was still open.
+   (012, 013, 015, 016 and 020), and each of those closes what it creates. **014_client_role_lockdown
+   then closes everything that predates it**; later table-creating steps repeat that protection.
 2. **\`010\` and \`011\` are independent**, which is why production can legitimately hold 011 without
    010. \`010\` adds columns to \`contact_messages\` and creates its own four tables; \`011\` only adds
    columns to \`events\`. Neither names an object the other creates. Production is missing
@@ -88,14 +89,26 @@ Three dependencies are worth stating because they are the ones an operator could
    holds **0 rows** and has no \`author_name\` column — but it would fail on a deployment with rows.
    The preflight query in the rehearsal report must be run before applying 012 anywhere else.
 
-## Production state (read-only, same day as this run)
+## Recorded production baseline (observed ${run.phases.production.observedAt})
 
 - Applied: ${run.phases.production.ledger.map((name: string) => `\`${name}\``).join(", ")}
 - Pending: ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")}
 - Tables in \`public\` (ledger excluded): **${run.phases.production.tables.length}**
-- Expected after applying the pending ${run.phases.production.pending.length}: **${run.phases.fresh.tableCount}**
+- Pending relative to that baseline: ${run.phases.production.pending.length}
+- Expected after applying those migrations: **${run.phases.fresh.tableCount}**
 
-The rehearsal rebuilt the production state from the migration history and got the same
+**019_service_and_visitor_integration** adds consent/contact and register-link fields plus an index;
+it creates no table. Its service-day updates match only the two exact legacy seeded rows and leave
+all confirmed times unchanged. Inspect matching rows before applying it to any non-seeded database.
+
+**020_media_promotions** adds \`promotion_campaigns\` and \`promotion_placements\`, with RLS and
+client-role revocation on both. Payments migration **018_payments_google_auth_password_reset** is
+owned by PR #39 and is deliberately not inserted into this branch's migration array. Keep the
+coordinated order 015 → 018 → 019 → 020 when those branches are released together; do not renumber
+either migration. The separate combined disposable check is recorded in
+\`COMBINED-MIGRATION-018-020.md\`.
+
+The rehearsal rebuilt the recorded baseline from the migration history and got the same
 **${run.phases.upgrade.tablesBefore}** tables, table for table — which is the evidence that the
 history is a faithful stand-in for the real schema.
 `;
@@ -119,8 +132,9 @@ const report = `# Staging and migration readiness — rehearsal evidence
 **Database:** disposable PostgreSQL ${run.cluster?.version?.replace("postgres (PostgreSQL) ", "") ?? ""} on 127.0.0.1:${run.cluster?.port ?? "?"}, TLS ${run.cluster?.tls ?? "unknown"}
 **Production:** not touched. No write, migration, schema change, data change or deployment was made.
 
-Every figure below was produced by \`scripts/staging/rehearsal.mjs\` in this run. Nothing is
-restated from memory.
+Every rehearsal figure below was produced by \`scripts/staging/rehearsal.mjs\` in this run. The
+production ledger/table fixture is separately labelled with its actual observation date; it is not
+presented as a new read of production.
 
 ## 1. What was built
 
@@ -129,7 +143,7 @@ A throwaway cluster in \`/tmp\`, deleted at the end of the run:
 - loopback only, port ${run.cluster?.port ?? "?"}, ephemeral data directory, self-signed certificate;
 - Supabase's \`anon\`, \`authenticated\` and \`service_role\` roles created **before** any migration, with
   the broad default grants a fresh Supabase project hands out — otherwise a security test proves nothing;
-- five disposables: a fresh install, an upgrade from the production state, a pre-014 comparison
+- five disposables: a fresh install, an upgrade from the recorded production baseline, a pre-014 comparison
   (dropped once measured), a dump source, and a restore target — the last two on a second,
   dump-capable cluster;
 - synthetic records only: invented names, \`example.invalid\` addresses, fake phone numbers, and
@@ -140,7 +154,7 @@ A throwaway cluster in \`/tmp\`, deleted at the end of the run:
 | Phase | Result |
 |---|---|
 | Fresh installation from an empty database | ${run.phases.fresh.applied.length} migrations, ${run.phases.fresh.tableCount} application tables (${run.phases.fresh.tableCount + 1} with the ledger) |
-| Upgrade from the production state | ${run.phases.upgrade.before.length} → ${run.phases.upgrade.after.length} migrations; ${run.phases.upgrade.tablesBefore} → ${run.phases.upgrade.tableCount} tables |
+| Upgrade from the recorded production baseline | ${run.phases.upgrade.before.length} → ${run.phases.upgrade.after.length} migrations; ${run.phases.upgrade.tablesBefore} → ${run.phases.upgrade.tableCount} tables |
 | Re-run every migration against an existing schema | ${run.phases.rerun.freshReExecuted.length} re-executed on fresh, ${run.phases.rerun.upgradeReExecuted.length} on upgraded; ledger unchanged |
 | Constraints | ${run.phases.constraints.total} constraints, ${run.phases.constraints.foreignKeys} foreign keys, ${run.phases.constraints.unvalidated} unvalidated |
 | Synthetic records | ${run.phases.seed.profiles} profiles, ${run.phases.seed.attendanceRecords} attendance rows, ${run.phases.seed.visitors} visitors, ${run.phases.seed.giving} giving rows, ${run.phases.seed.biographySections} biography sections |
@@ -197,7 +211,7 @@ ${Object.entries(permissions.assertions)
 ## 6. Backup and restoration proof
 
 - \`pg_dump --format=custom\` of the seeded database, then \`pg_restore --exit-on-error\` into a
-  **separate, empty** database on the same disposable cluster.
+  **separate, empty** database on the disposable dump-capable cluster (a second loopback cluster).
 - Compared, and identical: ${run.phases.backup?.differences?.length === 0 ? "migration history, table list, row counts and per-table row digests, RLS flags, policies, table grants, constraints, sequence positions" : `differences in ${run.phases.backup?.differences?.join(", ")}`}.
 - The digest is \`md5(string_agg(row::text ORDER BY row::text))\` per table, so a row that changed
   content — not merely moved — would fail the comparison.
@@ -209,15 +223,13 @@ automated backups) still has to be run against the real database by an operator 
 
 ## 7. Remaining risks and blockers
 
-1. **Production is ${run.phases.production.pending.length} migrations behind** — ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")} have never been applied. Until
-   they are, the Data API roles can potentially reach the church's existing tables exactly as
-   described in §4 — the rehearsal measured that state.
+1. **The recorded baseline is ${run.phases.production.pending.length} migrations behind the current schema** — ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")}. Re-read the live ledger before release; this run did not inspect production. The pre-014 rehearsal demonstrates the exposure that baseline had on ${run.phases.production.observedAt}.
 2. **No automated backups on Supabase Free.** The manual \`pg_dump\` procedure in
    \`docs/OPERATIONS.md\` is the backup. It is Windows/PowerShell and has not been run in this
    rehearsal; the rehearsal exercised the same dump/restore primitives on Linux.
-3. **\`012\` tightens \`testimonies\`.** Checked read-only on production on the day of this run:
-   the table holds **0 rows** and has no \`author_name\` column yet, so the \`NOT NULL\` and CHECK
-   additions cannot fail there today. On any other database with rows, preflight them first:
+3. **\`012\` tightens \`testimonies\`.** In the recorded baseline observed ${run.phases.production.observedAt},
+   the table held **0 rows** and had no \`author_name\` column. Re-check the live database before applying it.
+   On any database with rows, preflight them first:
    \`SELECT count(*) FROM public.testimonies WHERE author_name IS NULL OR status NOT IN ('submitted','approved','published','private','rejected');\`
    — it must return 0. Also confirm \`testimonies_status\` does not already exist before 012 runs.
 4. **The two PostgreSQL builds available here cannot do both jobs**: the TLS-capable build has no
@@ -233,14 +245,15 @@ automated backups) still has to be run against the real database by an operator 
 Nothing here has been done. It is the plan this rehearsal supports, and each step is reversible up
 to the point the next begins.
 
-1. **Preflight, read-only.** Confirm the project is awake; run \`npm run db:preflight\`; confirm the
-   ledger still reads \`002…009 + 011\`; run the \`testimonies\` preflight query from §7.3 and confirm 0.
+1. **Preflight, read-only.** Confirm the project is awake; run \`npm run db:release-check\` and
+   \`npm run db:preflight\`; reconcile the live ledger with the recorded \`002…009 + 011\` baseline;
+   run the \`testimonies\` preflight query from §7.3 and confirm 0. Apply 019's exact-row review too.
 2. **Take a backup first.** Follow \`docs/OPERATIONS.md\` (Windows, \`pg_dump\`, SHA-256, restore into a
    scratch cluster and compare). Do not proceed without a restore that matched.
 3. **Apply migrations once, from one place:** \`npm run db:migrate\` with \`DATABASE_URL\` set to
    production. The runner applies, in order, exactly the ${run.phases.production.pending.length} pending migrations —
    ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")} — each in its own transaction with its ledger row.
-4. **Verify immediately, read-only:** ledger has ${run.phases.fresh.tableCount + 1} rows
+4. **Verify immediately, read-only:** ledger has ${run.phases.fresh.applied.length} rows
    (\`${run.phases.fresh.applied.length}\` migrations); \`public\` holds ${run.phases.fresh.tableCount} application
    tables; every table has \`relrowsecurity = true\`; \`anon\`/\`authenticated\` hold no grant on any table;
    the site's public pages and sign-in still work.
@@ -252,7 +265,8 @@ to the point the next begins.
 ## 9. Reproducing this
 
 \`\`\`bash
-npm i --no-save embedded-postgres     # TLS-capable server; pg_dump comes from a local PostgreSQL 16
+npm i --no-save --package-lock=false embedded-postgres
+python3 -m venv /tmp/pgenv && /tmp/pgenv/bin/pip install pgserver  # dump/restore tools
 node scripts/staging/rehearsal.mjs    # writes docs/reviews/staging/latest.json
 node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/staging/report.ts
 \`\`\`

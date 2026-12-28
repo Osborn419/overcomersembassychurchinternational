@@ -22,13 +22,6 @@ export default function TermsPage() {
 
       <div className="container-page max-w-3xl py-16">
         <div className="prose-sacred">
-          {/*
-            No editorial banner here. An earlier version opened with a notice
-            calling these working platform documents and asking for legal review
-            before launch; that is an internal note about the drafting process, not
-            something a visitor should read. The reminder to have the terms
-            reviewed lives in docs/CONTENT-CHECKLIST.md.
-          */}
           <h2>Your account</h2>
           <ul>
             <li>Keep your password private. You are responsible for activity under your account.</li>

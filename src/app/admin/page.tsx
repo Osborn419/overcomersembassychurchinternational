@@ -29,8 +29,7 @@ export default async function AdminOverview() {
     data.members && { label: "Joined in 30 days", value: data.members.joinedIn30Days, href: null },
     data.assessments && { label: "Assessments (30 days)", value: data.assessments.submittedIn30Days, href: can(actor, "results.view") ? "/admin/results" : null },
     data.prayer && { label: "Open prayer requests", value: data.prayer.open, href: can(actor, "prayer.respond") ? "/admin/prayer" : null },
-    // No visitor-request card. It is not merely hidden by permission: the count
-    // is never queried, so nothing can reach this component or the RSC payload.
+    data.visits && { label: "New visit requests", value: data.visits.new, href: can(actor, "visitors.manage") ? "/admin/visitors" : null },
   ].filter((card): card is { label: string; value: number; href: string | null } => Boolean(card));
 
   /*

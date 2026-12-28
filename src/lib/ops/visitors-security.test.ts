@@ -124,29 +124,32 @@ test("the new visitor tables live in migration 012, with RLS, revoked from the c
 });
 
 test("014 stays last in the lockdown sense, and every later migration closes its own tables", () => {
-  /* 014 is still the whole-schema lockdown; 015, 016 and 017 come after it only
-     because they were written later. 015 and 016 create tables and each one
+  /* 014 is still the whole-schema lockdown; later migrations come after it only
+     because they were written later. 015, 016 and 020 create tables and each one
      enables RLS and revokes the client roles on what it creates, so nothing is
-     born reachable. 017 creates no table at all — it adds one additive column to
-     `announcements`, a table 014 already closed — so it has nothing to close.
-     The visitor tables stay in 012, before the lockdown. */
+     born reachable. 017 and 019 create no table at all — they alter existing tables
+     already closed by 014. The visitor tables stay in 012, before the lockdown. */
   const schema = source(SCHEMA);
   const names = [...schema.matchAll(/\{ name: "(\d{3}_[a-z0-9_]+)"/g)].map((match) => match[1]);
   const operations = names.indexOf("012_church_operations");
   const lockdown = names.indexOf("014_client_role_lockdown");
   assert.ok(operations >= 0 && lockdown > operations, "014 must follow the church-operations step");
   assert.ok(names.indexOf("015_programme_promotion_audio") > lockdown);
-  assert.equal(names.at(-1), "017_announcement_revision");
+  assert.equal(names.at(-1), "020_media_promotions");
 
   // 015 and 016 each close what they create.
   const fifteen = schema.slice(schema.indexOf("const PROGRAMME_PROMOTION_AUDIO"), schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));
   assert.match(fifteen, /ALTER TABLE audio_recordings ENABLE ROW LEVEL SECURITY/);
   assert.match(fifteen, /REVOKE ALL ON[\s\S]{0,400}audio_recordings/);
 
-  const sixteen = schema.slice(schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));
-  for (const table of ["quiz_best_scores"]) {
-    assert.match(sixteen, new RegExp(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`));
-    assert.match(sixteen, new RegExp(`REVOKE ALL ON[\\s\\S]{0,400}${table}`));
+  const sixteen = schema.slice(schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"), schema.indexOf("const MEDIA_PROMOTIONS"));
+  assert.match(sixteen, /ALTER TABLE quiz_best_scores ENABLE ROW LEVEL SECURITY/);
+  assert.match(sixteen, /REVOKE ALL ON[\s\S]{0,400}quiz_best_scores/);
+
+  const twenty = schema.slice(schema.indexOf("const MEDIA_PROMOTIONS"));
+  for (const table of ["promotion_campaigns", "promotion_placements"]) {
+    assert.match(twenty, new RegExp(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`));
+    assert.match(twenty, new RegExp(`REVOKE ALL ON[\\s\\S]{0,400}${table}`));
   }
 });
 

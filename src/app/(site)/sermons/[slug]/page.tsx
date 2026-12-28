@@ -10,7 +10,7 @@ import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
 import { getAudioForSermonSlug } from "@/lib/audio";
-import { AudioPlayerCard } from "@/components/audio/audio-player";
+import { AudioPlayerCard, AudioPlayerForUrl } from "@/components/audio/audio-player";
 
 export const revalidate = 300;
 
@@ -21,7 +21,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug).catch(() => null);
-  if (!sermon) return { title: "Message not found" };
+  if (!sermon || !sermon.isPublished) return { title: "Message not found" };
   return publicPageMetadata({
     title: sermon.title,
     description: sermon.summary ?? undefined,
@@ -33,7 +33,7 @@ export async function generateMetadata({
 export default async function SermonDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug);
-  if (!sermon) notFound();
+  if (!sermon || !sermon.isPublished) notFound();
 
   /* The stored URL is administrator input; it is framed only if it passed the allow-list. */
   const embed = resolveVideoEmbed(sermon.videoUrl);
@@ -73,13 +73,8 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
       />
         <div className="container-page grid gap-10 py-14 lg:grid-cols-[1.6fr_1fr]">
         <article>
-          {/*
-            A draft marker appears only for a note that is still unpublished and is
-            reachable in a review build. Supplied, published notes carry no badge:
-            their publication is authorised and there is nothing to flag.
-          */}
           {isSummaryNote && (
-            <div className="mb-6 flex flex-wrap items-center gap-2.5">
+            <div className="mb-6">
               <span className="inline-flex items-center gap-2 rounded-full border border-rule bg-subtle px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">
                 <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]" />
                 Sermon summary
@@ -116,27 +111,18 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
               </div>
             ) : sermon.audioUrl ? (
               <div className="rounded-[16px] border border-rule bg-surface p-5">
-                <audio controls preload="metadata" src={sermon.audioUrl} className="w-full" />
+                <AudioPlayerForUrl
+                  audioUrl={sermon.audioUrl}
+                  title={sermon.title}
+                  id={sermon.id}
+                  slug={sermon.slug}
+                  description={sermon.summary}
+                  speaker={sermon.preacher}
+                  recordedOn={sermon.preachedOn}
+                  category="sermon"
+                />
               </div>
-            ) : (
-              /* A message whose recording has not been finished yet shows the
-                 notes as the substance of the page, with one calm line rather
-                 than an internal status label. Nothing is claimed to be
-                 playable. */
-              <div className="rounded-[16px] border border-rule bg-subtle px-5 py-6">
-                <p className="text-[14px] font-semibold text-fg">The recording is on its way</p>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-                  The written notes for this message are below. Check back soon for the audio,
-                  or join us in person at our next gathering.
-                </p>
-                <Link
-                  href="/services"
-                  className="mt-4 inline-flex text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4"
-                >
-                  See our service times
-                </Link>
-              </div>
-            )}
+            ) : null}
 
             {linkedAudio.length > 0 && (
               <section className="mt-8" data-testid="sermon-linked-audio">
@@ -163,24 +149,27 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                   ))}
                 </div>
                 <p className="mt-6 border-t border-rule pt-4 text-[12px] leading-relaxed text-muted">
-                  This is a written summary of the service, not a verbatim transcript. No speaker or
-                  Bible reference has been added to it, and no recording has been supplied.
+                  This is a written summary of the service, not a verbatim transcript.
                 </p>
               </section>
             )}
 
-          <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-rule py-4 text-[12.5px]">
-            <div>
-              <dt className="text-muted">Preacher</dt>
-              <dd className="font-medium text-fg">{sermon.preacher ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Date</dt>
-              <dd className="font-medium text-fg">
-                {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "—"}
-              </dd>
-            </div>
-          </dl>
+          {(sermon.preacher || sermon.preachedOn) && (
+            <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-rule py-4 text-[12.5px]">
+              {sermon.preacher && (
+                <div>
+                  <dt className="text-muted">Preacher</dt>
+                  <dd className="font-medium text-fg">{sermon.preacher}</dd>
+                </div>
+              )}
+              {sermon.preachedOn && (
+                <div>
+                  <dt className="text-muted">Date</dt>
+                  <dd className="font-medium text-fg">{formatInTimezone(sermon.preachedOn)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
 
           {sermon.scriptureRefs.length > 0 && (
             <section className="mt-6">

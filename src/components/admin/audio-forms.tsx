@@ -19,6 +19,7 @@ import {
 } from "@/lib/actions/audio-admin";
 import type { AdminState as AudioAdminState } from "@/lib/actions/admin-extras";
 import type { AudioRecording } from "@/lib/audio";
+import { AudioPlayerForUrl } from "@/components/audio/audio-player";
 
 type Option = { id: string; title: string };
 
@@ -166,7 +167,23 @@ export function AudioRecordingForm({
           MP3, M4A, WAV or Ogg, up to 60 MB. Uploading a new file replaces the previous one when you save.
         </p>
         {audioAsset?.url && (
-          <audio controls preload="metadata" src={audioAsset.url} className="mt-3 w-full" data-testid="audio-admin-preview" />
+          <div className="mt-3" data-testid="audio-admin-preview">
+            <AudioPlayerForUrl
+              key={audioAsset.id}
+              audioUrl={audioAsset.url}
+              title={recording?.title ?? "Audio preview"}
+              id={recording?.id ?? audioAsset.id}
+              slug={recording?.slug ?? "audio-preview"}
+              description={recording?.description ?? null}
+              speaker={recording?.speaker ?? null}
+              recordedOn={recording?.recordedOn ?? null}
+              durationSeconds={recording?.durationSeconds ?? null}
+              coverUrl={coverAsset?.url ?? recording?.coverUrl ?? null}
+              audioAssetId={audioAsset.id}
+              coverAssetId={coverAsset?.id ?? recording?.coverAssetId ?? null}
+              category={recording?.category ?? "audio"}
+            />
+          </div>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <input
