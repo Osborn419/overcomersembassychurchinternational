@@ -99,6 +99,7 @@ export function ThemeToggle({
             type="button"
             role="radio"
             aria-checked={active}
+            aria-label={`${option.label} theme`}
             title={`${option.label} theme`}
             onClick={() => setTheme(option.value)}
             className={[
