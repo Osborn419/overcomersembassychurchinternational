@@ -25,15 +25,25 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 13 | `014_client_role_lockdown` | — | yes | yes | **pending** |
 | 14 | `015_programme_promotion_audio` | `audio_recordings` | yes | yes | **pending** |
 | 15 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending** |
+| 16 | `017_announcement_revision` | — | no | no | **pending** |
 
-*Neither `015` nor `016` has been applied to production or any preview database — both remain pending until the combined release.*
+*Neither `015`, `016` nor `017` has been applied to production or any preview database — all three remain pending until the combined release.*
 
 ## Re-checked against the code (2026-12-27, release integration)
 
-The six pending names were re-derived from `MIGRATIONS` in `src/lib/db/schema.ts` and match this
+The pending names were re-derived from `MIGRATIONS` in `src/lib/db/schema.ts` and match this
 table exactly: `010_message_delivery`, `012_church_operations`, `013_pastor_biography`,
-`014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`.
+`014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`,
+`017_announcement_revision`.
 Nothing was applied, and production was not contacted for this check — it reads the repository.
+
+**`017_announcement_revision` (added 2026-12-28)** adds one column, `announcements.revision`
+(`integer NOT NULL DEFAULT 0`), plus its `>= 0` CHECK. It is additive and read-only in effect: no
+existing row is rewritten, no table is created, and no announcement's content changes. Existing
+rows read as revision 0, which is exactly how they behaved before. The column exists so the public
+announcement pop-up can tell an unchanged announcement from an edited one — see
+`src/lib/announcements/popup-dismissal.ts`. It remains **pending** until the combined release and
+must not be applied outside it.
 
 One row above was wrong, and is corrected here: **`012_church_operations` creates eight tables, not
 six.** `visitor_visits` (the visit history, with its `UNIQUE (visitor_id, visited_on)` one-visit-per-day
@@ -53,6 +63,7 @@ Statement counts re-read from each migration's SQL, for the record:
 | `014_client_role_lockdown` | 0 | 1 | 5 |
 | `015_programme_promotion_audio` | 1 | 1 | 1 |
 | `016_academy_ai_and_best_scores` | 1 | 1 | 1 |
+| `017_announcement_revision` | 0 | 0 | 0 |
 
 `012` also carries the `testimonies` tightening described below (`author_name`, the status CHECK and
 the backfill), which is why its preflight row count must be read before it is applied anywhere:

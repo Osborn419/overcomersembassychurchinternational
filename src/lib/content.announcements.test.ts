@@ -54,6 +54,18 @@ test("published announcement retrieval preserves the complete title, body, line 
   assert.equal(announcements[0]!.importance, "high");
 });
 
+/**
+ * The pop-up remembers dismissals per announcement *and* per revision, so the
+ * read model has to carry the revision. A pre-revision row must read as 0 — that
+ * is what makes an existing announcement behave exactly as before.
+ */
+test("the public read model carries the announcement revision", async () => {
+  await ready;
+  const announcements = await getAnnouncements(5);
+  assert.equal(typeof announcements[0]!.revision, "number");
+  assert.equal(announcements[0]!.revision, 0, "an existing row is revision 0");
+});
+
 test("the administration form and action have no maximum-length restriction or content slicing", () => {
   const form = readFileSync(new URL("../components/admin/content-forms.tsx", import.meta.url), "utf8");
   const messageField = form.slice(form.indexOf('name="body"'), form.indexOf('<div className="grid gap-4 sm:grid-cols-3">', form.indexOf('name="body"')));

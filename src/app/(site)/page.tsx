@@ -7,10 +7,8 @@ import { CongregationPhoto, GalleryGrid } from "@/components/site/gallery-grid";
 import { VerseBand } from "@/components/site/verse-band";
 import { ProgrammeStrip } from "@/components/site/programme-strip";
 import { ChurchLocation } from "@/components/site/church-location";
-import { AnnouncementTicker } from "@/components/site/announcement-ticker";
 import { Badge, ButtonLink, SectionHeading, AwaitingConfirmation, PendingBadge } from "@/components/ui";
 import {
-  getAnnouncements,
   getBranches,
   getPublishedRecognition,
   getTeachings,
@@ -30,8 +28,7 @@ export const metadata: Metadata = publicPageMetadata({
 export const revalidate = 60;
 
 export default async function HomePage() {
-  const [announcements, teachings, branches, recognition] = await Promise.all([
-    getAnnouncements(3).catch(() => []),
+  const [teachings, branches, recognition] = await Promise.all([
     getTeachings({ limit: 3 }).catch(() => []),
     getBranches().catch(() => []),
     getPublishedRecognition(1).catch(() => []),
@@ -143,7 +140,11 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {announcements.length > 0 && <AnnouncementTicker announcements={announcements} />}
+      {/*
+        The published announcement is offered once, as a centred modal from the
+        public layout, rather than repeated here as an inline strip. The
+        announcement listing in the members' portal is unchanged.
+      */}
       <ProgrammeStrip />
 
       {/* ------------------------------------------------------------- pillars */}

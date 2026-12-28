@@ -1570,6 +1570,44 @@ END
 $$;
 `;
 
+/**
+ * 017 — the announcement revision.
+ *
+ * The public site shows each published announcement as a centred modal once per
+ * browser. To remember that honestly across visits, the dismissal must be tied to
+ * the announcement's identity *and* to its current wording:
+ *
+ *   - a different announcement is a different identity, so a newly published one
+ *     still appears;
+ *   - an edited announcement is the same identity with a new revision, so it can
+ *     be shown again as an updated announcement.
+ *
+ * `announcements` has no `updated_at` column, and adding one would not be enough:
+ * a database-level `now()` default changes whenever the row is written for any
+ * reason, including an unrelated metadata edit. The application already owns the
+ * write path (`saveAnnouncement`), so the revision is an explicit integer that
+ * that action increments on every update. It is `NOT NULL DEFAULT 0` so existing
+ * rows are valid with no backfill and nothing is rewritten.
+ *
+ * Read-only on purpose: no trigger, no row rewrite, no data change. Nothing in
+ * this step touches an existing announcement's content.
+ */
+const ANNOUNCEMENT_REVISION = `
+ALTER TABLE announcements
+  ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                  WHERE conrelid = to_regclass('public.announcements')
+                    AND conname = 'announcements_revision_check') THEN
+    ALTER TABLE announcements ADD CONSTRAINT announcements_revision_check
+      CHECK (revision >= 0);
+  END IF;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1586,4 +1624,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "014_client_role_lockdown", sql: CLIENT_ROLE_LOCKDOWN },
   { name: "015_programme_promotion_audio", sql: PROGRAMME_PROMOTION_AUDIO },
   { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
+  { name: "017_announcement_revision", sql: ANNOUNCEMENT_REVISION },
 ];

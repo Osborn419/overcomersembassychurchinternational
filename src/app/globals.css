@@ -82,6 +82,12 @@
 
   --animate-rise: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
   --animate-fade: fade 0.9s ease both;
+  /*
+   * The announcement pop-up. Restrained by design: a short fade with a few
+   * pixels of lift, so the modal arrives without announcing itself loudly.
+   * `prefers-reduced-motion` above reduces it to nothing.
+   */
+  --animate-modal-in: modal-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* =====================================================================
@@ -187,6 +193,12 @@
 @keyframes fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+/* The announcement modal: a short fade with a small lift. */
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: none; }
 }
 
 @layer base {

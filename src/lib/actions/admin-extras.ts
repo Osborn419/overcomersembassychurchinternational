@@ -92,9 +92,16 @@ export async function saveAnnouncement(
     if (body.length < 10) return { ok: false, fieldErrors: { body: "Write the announcement body." } };
 
     if (id) {
+      /*
+       * Bump the revision on every save. The public pop-up remembers dismissals
+       * per announcement *and* per revision, so an edited announcement is shown
+       * again as an updated announcement while an unchanged one stays dismissed.
+       * See migration 017_announcement_revision and
+       * src/lib/announcements/popup-dismissal.ts.
+       */
       await q(
         `UPDATE announcements SET title = $2, body = $3, importance = $4, category = $5,
-                audience = $6, is_published = $7 WHERE id = $1`,
+                audience = $6, is_published = $7, revision = revision + 1 WHERE id = $1`,
         [id, title, body, importance, category, audience, publish],
       );
       await recordActivity(actor, {

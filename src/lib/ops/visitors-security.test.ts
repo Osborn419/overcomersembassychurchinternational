@@ -124,17 +124,19 @@ test("the new visitor tables live in migration 012, with RLS, revoked from the c
 });
 
 test("014 stays last in the lockdown sense, and every later migration closes its own tables", () => {
-  /* 014 is still the whole-schema lockdown; 015 and 016 come after it only
-     because they were written later, and each one enables RLS and revokes the
-     client roles on the tables it creates, so nothing is born reachable. The
-     visitor tables stay in 012, before the lockdown. */
+  /* 014 is still the whole-schema lockdown; 015, 016 and 017 come after it only
+     because they were written later. 015 and 016 create tables and each one
+     enables RLS and revokes the client roles on what it creates, so nothing is
+     born reachable. 017 creates no table at all — it adds one additive column to
+     `announcements`, a table 014 already closed — so it has nothing to close.
+     The visitor tables stay in 012, before the lockdown. */
   const schema = source(SCHEMA);
   const names = [...schema.matchAll(/\{ name: "(\d{3}_[a-z0-9_]+)"/g)].map((match) => match[1]);
   const operations = names.indexOf("012_church_operations");
   const lockdown = names.indexOf("014_client_role_lockdown");
   assert.ok(operations >= 0 && lockdown > operations, "014 must follow the church-operations step");
   assert.ok(names.indexOf("015_programme_promotion_audio") > lockdown);
-  assert.equal(names.at(-1), "016_academy_ai_and_best_scores");
+  assert.equal(names.at(-1), "017_announcement_revision");
 
   // 015 and 016 each close what they create.
   const fifteen = schema.slice(schema.indexOf("const PROGRAMME_PROMOTION_AUDIO"), schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));

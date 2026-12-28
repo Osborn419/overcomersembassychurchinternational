@@ -65,6 +65,12 @@ export interface AnnouncementRecord {
   importance: string;
   category: string;
   publishAt: string | null;
+  /**
+   * Increments whenever the announcement's content is edited, so a browser can
+   * tell an unchanged announcement from an updated one. See migration
+   * `017_announcement_revision`.
+   */
+  revision: number;
 }
 
 export interface SermonRecord {
@@ -371,6 +377,16 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
   }
 
   await ensureMigrated();
+  /*
+   * Ordered by publication recency: the announcement a visitor should see first
+   * is the most recently published one that is still active. Importance decides
+   * how the message is presented (a higher-emphasis heading), not whether an
+   * older message outranks a newer one — an older "important" notice must not
+   * hide this week's announcement.
+   *
+   * `created_at` breaks ties for announcements published in the same instant,
+   * so the order is stable between reads rather than arbitrary.
+   */
   return readRows<{
     id: string;
     title: string;
@@ -378,14 +394,15 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
     importance: string;
     category: string;
     publish_at: string | null;
+    revision: number;
   }>(
     await q(
-      `SELECT id, title, body, importance, category, publish_at
+      `SELECT id, title, body, importance, category, publish_at, revision
          FROM announcements
         WHERE is_published = true
           AND (publish_at IS NULL OR publish_at <= now())
           AND (expires_at IS NULL OR expires_at > now())
-        ORDER BY (importance = 'high') DESC, publish_at DESC NULLS LAST
+        ORDER BY publish_at DESC NULLS LAST, created_at DESC, id DESC
         LIMIT $1`,
       [limit],
     ),
@@ -396,6 +413,7 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
     importance: row.importance,
     category: row.category,
     publishAt: row.publish_at,
+    revision: row.revision,
   }));
 }
 
