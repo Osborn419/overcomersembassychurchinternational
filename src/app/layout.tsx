@@ -36,9 +36,16 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   icons: {
+    // Standalone OECI square-safe symbol (REQ-4): the official crescent-O mark
+    // on a transparent background, fitted to the maskable safe area. The same
+    // symbol serves the favicon, PWA icons and Apple touch icon, so browser
+    // tabs, search results and app icons all show one coherent identity — not a
+    // rectangular picture of the logo.
     icon: [
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/oeci-symbol.svg", sizes: "any", type: "image/svg+xml" },
     ],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
   },
