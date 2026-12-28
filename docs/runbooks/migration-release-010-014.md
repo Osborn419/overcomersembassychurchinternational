@@ -1,16 +1,16 @@
-# Production migration release: 010, 012, 013, 014, 015, 016
+# Production migration release: 010, 012, 013, 014, 015, 016, 017
 
-**Not yet applied to production.** This is the procedure to apply the six pending
+**Not yet applied to production.** This is the procedure to apply the seven pending
 migrations, verify them, and undo the release if it goes wrong. Every step has a
 fail-closed check. A step that fails stops the release.
 
 > The file name still says `010-014` for historical reasons. This document covers the
-> full six-migration release. Use it, not any older copy.
+> full seven-migration release. Use it, not any older copy.
 
 ## The rule
 
 **Do not merge PR #22 into `main`, and do not deploy the integrated application, until
-all six migrations have been safely applied and verified against production.**
+all seven migrations have been safely applied and verified against production.**
 
 The application refuses to serve database-backed pages while any migration in the
 inventory is unrecorded (`ensureMigrated` in `src/lib/db/migrate.ts`). Code that reaches
@@ -21,8 +21,8 @@ is the step that would release that code, so it is the last step, not the first.
 
 | Moment | Ledger entries | Pending migrations |
 |---|---|---|
-| Before the release (production today) | **9** | **6** |
-| After the release | **15** | **0** |
+| Before the release (production today) | **9** | **7** |
+| After the release | **16** | **0** |
 
 Production today: `002_core` to `009_media_upload_sessions` and `011_programme_confirmation`.
 
@@ -36,15 +36,17 @@ Production today: `002_core` to `009_media_upload_sessions` and `011_programme_c
 | `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon` and `authenticated` on existing tables, sequences and functions; default-privilege withdrawal; RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
 | `015_programme_promotion_audio` | Programme promotion columns on `events`; `audio_recordings`; the 31st Night Service event (`ON CONFLICT (slug) DO NOTHING`) | Audio publishing and promoted programmes read these |
 | `016_academy_ai_and_best_scores` | Question review columns; `quiz_best_scores`; idempotent backfill of best scores from finalised attempts (no attempt is deleted) | The academy leaderboard and official best-score rules read it |
+| `017_announcement_revision` | One column, `announcements.revision` (`integer NOT NULL DEFAULT 0`), plus its `>= 0` CHECK. Additive and read-only in effect: no row is rewritten, no table is created, no announcement's content changes | The public announcement pop-up keys each dismissal on `id@revision`, so an edited announcement is shown again as an updated one while an unchanged one stays dismissed |
 
 **014 is not the last migration.** It is the whole-schema lockdown for everything that
 exists when it runs. `015` and `016` were written after it, so each creates its own
-tables with RLS enabled and the client-role grants revoked, in the same migration. This
-is why the post-release checks in step 6 cover `audio_recordings` and `quiz_best_scores`
-explicitly, not only "every table".
+tables with RLS enabled and the client-role grants revoked, in the same migration. `017`
+creates no table at all — it adds one column to `announcements`, a table `014` already
+closed — so it has nothing to close. This is why the post-release checks in step 6 cover
+`audio_recordings` and `quiz_best_scores` explicitly, not only "every table".
 
 Order is fixed by the `MIGRATIONS` array and must not be changed:
-`010` → `012` → `013` → `014` → `015` → `016`.
+`010` → `012` → `013` → `014` → `015` → `016` → `017`.
 
 ## 0. Preflight (read-only)
 
@@ -52,8 +54,8 @@ Order is fixed by the `MIGRATIONS` array and must not be changed:
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect **`GO`**, a **9-entry ledger**, **six pending** migrations
-(`010, 012, 013, 014, 015, 016`), and an informational note that tables are still
+Expect **`GO`**, a **9-entry ledger**, **seven pending** migrations
+(`010, 012, 013, 014, 015, 016, 017`), and an informational note that tables are still
 readable through `anon` and `authenticated`.
 
 `NO-GO` prints the blocker and the release stops. Each blocker is handled as follows:
@@ -100,7 +102,7 @@ The report says `independent storage: no` until step 1 is done, and it is right 
 so. The release does not proceed on a backup that exists only on the machine that
 produced it.
 
-## 2. Apply the six migrations
+## 2. Apply the seven migrations
 
 ```bash
 DATABASE_URL='<production URL>' npm run db:migrate
@@ -110,7 +112,7 @@ The runner applies each pending migration in its own transaction that also inser
 ledger row, so a failure leaves nothing behind and the ledger stays truthful. It applies
 exactly the pending set. There is no manual SQL and no partial file.
 
-Expected output: six migrations applied, each recorded once, in the order listed above.
+Expected output: seven migrations applied, each recorded once, in the order listed above.
 
 If a migration fails, stop. Read the error, fix its cause, and re-run
 `npm run db:migrate`. The failed migration left nothing behind.
@@ -121,7 +123,7 @@ If a migration fails, stop. Read the error, fix its cause, and re-run
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect **`GO`**, **`pending: (none)`**, a **15-entry ledger**, a `release-complete`
+Expect **`GO`**, **`pending: (none)`**, a **16-entry ledger**, a `release-complete`
 note, and **`exposed to anon/authenticated: 0`**.
 
 ## 4. Verify RLS and grants (read-only SQL)

@@ -14,7 +14,13 @@ import {
   parseAllowList,
   workflowPinsCommit,
 } from "@/lib/backup/ops-repository";
-import { assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
+import {
+  KNOWN_LEDGER_STATES,
+  assertOeciProject,
+  assertLedgerState,
+  OECI_PROJECT_REF,
+} from "@/lib/backup/production-connection";
+import { RELEASE_MIGRATIONS } from "@/lib/db/release-check";
 import { PREPARE_ROLES_SQL, REQUIRED_ROLES, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
 
@@ -81,11 +87,33 @@ test("only the two recognised ledger states are accepted", () => {
     "014_client_role_lockdown",
     "015_programme_promotion_audio",
     "016_academy_ai_and_best_scores",
+    "017_announcement_revision",
   ];
-  assert.equal(after.length, 15);
-  assert.deepEqual(assertLedgerState(after), { ok: true, state: "15 migrations" });
+  assert.equal(after.length, 16);
+  assert.deepEqual(assertLedgerState(after), { ok: true, state: "16 migrations" });
 
   assert.equal(assertLedgerState([...before].sort()).ok, true, "order does not matter");
+  assert.equal(assertLedgerState([...after].sort()).ok, true, "order does not matter");
+});
+
+test("the post-release allowlist is exactly the baseline plus the pending release", () => {
+  /*
+   * These two lists used to be maintained by hand in three places at once
+   * (`release-check.ts`, the PG17 rehearsal, and here) and they drifted: 017 was
+   * added to the release set but not to this allowlist, so a correctly released
+   * database would have been refused as unrecognised. Derive the expectation from
+   * the release set itself so they cannot disagree again.
+   */
+  const [baseline, postRelease] = KNOWN_LEDGER_STATES;
+  assert.ok(baseline && postRelease, "both ledger states are defined");
+  assert.deepEqual(
+    [...postRelease].sort(),
+    [...baseline, ...RELEASE_MIGRATIONS].sort(),
+    "the post-release state must be the nine baseline migrations plus every pending one",
+  );
+  assert.equal(postRelease.length, 16);
+  assert.equal(baseline.length, 9, "the production baseline is unchanged");
+  assert.ok(postRelease.includes("017_announcement_revision"));
 });
 
 test("an empty, partial, unexpected or unknown-ledger database is refused", () => {
@@ -111,6 +139,15 @@ test("an empty, partial, unexpected or unknown-ledger database is refused", () =
   const unexpected = assertLedgerState([...["002_core", "003_engagement", "004_addenda", "005_content_integrity", "006_prayer_privacy", "007_owner_recovery", "008_event_media", "009_media_upload_sessions", "011_programme_confirmation"], "015_unknown"]);
   assert.equal(unexpected.ok, false);
   if (!unexpected.ok) assert.match(unexpected.reason, /015_unknown/);
+
+  /*
+   * The old post-release shape — everything but 017 — is now a *partial* release,
+   * not a recognised state. Refusing it is the point: a database stopped partway
+   * through the release must not be backed up as if it were finished.
+   */
+  const missing017 = assertLedgerState(KNOWN_LEDGER_STATES[1]!.filter((name) => name !== "017_announcement_revision"));
+  assert.equal(missing017.ok, false, "a release stopped before 017 is refused");
+  if (!missing017.ok) assert.match(missing017.reason, /not a recognised state/);
 });
 
 test("the restore is prepared with the Supabase roles before anything is restored", async (t) => {

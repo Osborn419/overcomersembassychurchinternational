@@ -119,3 +119,12 @@ Three dependencies are worth stating because they are the ones an operator could
 The rehearsal rebuilt the production state from the migration history and got the same
 **36** tables, table for table — which is the evidence that the
 history is a faithful stand-in for the real schema.
+
+> **Snapshot, not a live list.** The bullets above are the state read on the day of the
+> 2026-12-25 run and are deliberately left as they were recorded. `017_announcement_revision`
+> was added on 2026-12-28, after that run, so it is **not** in the "Pending" line above.
+> The release that is actually pending today is the **seven** migrations
+> `010, 012, 013, 014, 015, 016, 017` — see `RELEASE_MIGRATIONS` in
+> `src/lib/db/release-check.ts` and the runbook
+> `docs/runbooks/migration-release-010-014.md`, which are the living sources. Production's
+> applied list is unchanged: still the nine migrations above.
