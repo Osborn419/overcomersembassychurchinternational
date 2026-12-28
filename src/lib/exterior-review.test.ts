@@ -1,12 +1,9 @@
 /**
- * Church exterior photograph — review integrity.
+ * Church exterior photograph — source and gallery integrity.
  *
- * The enhanced candidates in `docs/reviews/exterior/` are review material: the
- * live asset must stay the church's own original until the Head Pastor's formal
- * approval is recorded and a swap is made deliberately. This test pins the
- * guarantee so it cannot drift quietly: the published file must remain
- * byte-identical to the archived original, and no candidate may be wired into
- * the site.
+ * The live gallery uses an optimized derivative of the exact daytime original
+ * supplied directly in Arena. Both source photographs remain archived unchanged;
+ * no composite or earlier review candidate is used by the site.
  */
 
 import { test } from "node:test";
@@ -16,19 +13,28 @@ import { createHash } from "node:crypto";
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-test("the published church-premises asset is still the untouched original", async () => {
-  const live = await readFile(new URL("../../public/images/people/church-premises.webp", import.meta.url));
-  const archived = await readFile(
+test("the night and exact daytime source photographs remain archived unchanged", async () => {
+  const night = await readFile(
     new URL("../../docs/reviews/exterior/church-premises-original.webp", import.meta.url),
   );
-  // `88397eeb…` is the hash recorded in the review README for the original.
-  assert.equal(
-    sha(live),
-    sha(archived),
-    "public/images/people/church-premises.webp has diverged from the archived original — " +
-      "if this is an approved swap, update this test and the review README together",
+  const nightArchive = await readFile(
+    new URL("../../docs/photographs/church-premises-night-original.webp", import.meta.url),
   );
-  assert.ok(sha(live).startsWith("88397eeb"), "original hash drifted from the documented 88397eeb…");
+  const daytime = await readFile(
+    new URL("../../docs/photographs/OECI-daytime-exterior-original.jpeg", import.meta.url),
+  );
+  assert.equal(sha(night), "88397eebc9ec28845387cfb55f39151546345f9bf226a560b2f73ad559fdebdd");
+  assert.equal(sha(nightArchive), sha(night), "the separate night archive must remain byte-identical");
+  assert.equal(sha(daytime), "647582b111d5810b94cd0fe631998b2383c9e37c18b41bacaf5be878a89d0576");
+});
+
+test("the Embassy gallery uses the daytime derivative and its actual dimensions", async () => {
+  const gallery = await readFile(new URL("./gallery.ts", import.meta.url), "utf8");
+  assert.match(gallery, /src: "\/images\/people\/church-premises\.webp"/);
+  assert.match(gallery, /width: 1600/);
+  assert.match(gallery, /height: 1204/);
+  assert.match(gallery, /bright daylight/);
+  assert.doesNotMatch(gallery, /at night, lit doorway/);
 });
 
 test("no enhanced candidate is referenced by the site", async () => {
@@ -37,6 +43,8 @@ test("no enhanced candidate is referenced by the site", async () => {
     "church-premises-bright-candidate",
     "church-premises-sunny-candidate",
     "church-premises-enhanced-candidate",
+    "church-premises-daylight-composite",
+    "church-premises-daylight-composite-refined",
   ]) {
     assert.ok(
       !gallery.includes(candidate),
