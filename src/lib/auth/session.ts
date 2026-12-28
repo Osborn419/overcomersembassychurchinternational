@@ -58,18 +58,34 @@ export async function requestContext(): Promise<{ ipHash: string | null; userAge
   }
 }
 
-export async function issueSession(profileId: string, remember = true): Promise<string> {
+/**
+ * Create the session row and return the plaintext token WITHOUT touching
+ * cookies. Route handlers that set cookies themselves (Google callback) and
+ * tests use this; `issueSession` is the same thing plus the cookie.
+ */
+export async function createSessionRecord(
+  profileId: string,
+  remember = true,
+  ctx?: { ipHash: string | null; userAgent: string | null },
+): Promise<string> {
   const token = randomToken(32);
-  const { ipHash, userAgent } = await requestContext();
+  const context = ctx ?? (await requestContext());
   const ttl = remember ? SESSION_TTL_SECONDS : 60 * 60 * 8;
   const expiresAt = new Date(Date.now() + ttl * 1000);
 
   await q(
     `INSERT INTO sessions (profile_id, token_hash, user_agent, ip_hash, expires_at)
      VALUES ($1, $2, $3, $4, $5)`,
-    [profileId, hashToken(token), userAgent, ipHash, expiresAt],
+    [profileId, hashToken(token), context.userAgent, context.ipHash, expiresAt],
   );
+  await q("UPDATE profiles SET last_login_at = now(), failed_login_count = 0 WHERE id = $1", [
+    profileId,
+  ]);
+  return token;
+}
 
+export async function issueSession(profileId: string, remember = true): Promise<string> {
+  const token = await createSessionRecord(profileId, remember);
   const store = await cookieStore();
   store.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -78,11 +94,38 @@ export async function issueSession(profileId: string, remember = true): Promise<
     path: "/",
     maxAge: remember ? SESSION_COOKIE_MAX_AGE : 60 * 60 * 8,
   });
-
-  await q("UPDATE profiles SET last_login_at = now(), failed_login_count = 0 WHERE id = $1", [
-    profileId,
-  ]);
   return token;
+}
+
+/**
+ * Post-sign-in state cookies shared by password and Google sign-in:
+ *   • `oeci_mfa_required` — denial-only edge flag for a super admin who has
+ *     not enrolled MFA (see guards.ts; a forged cookie grants nothing).
+ *   • `oeci_pwchange` — edge backstop for temporary-credential accounts.
+ */
+export async function applySignInStateCookies(profile: {
+  role: string;
+  mfaEnabled: boolean;
+  mustChangePassword: boolean;
+}): Promise<void> {
+  const store = await cookieStore();
+  const opts = {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 8,
+  };
+  if (profile.role === "super_admin" && !profile.mfaEnabled) {
+    store.set("oeci_mfa_required", "1", opts);
+  } else {
+    store.delete("oeci_mfa_required");
+  }
+  if (profile.mustChangePassword) {
+    store.set("oeci_pwchange", "1", opts);
+  } else {
+    store.delete("oeci_pwchange");
+  }
 }
 
 /** Resolve the signed-in actor. Cached per request. */

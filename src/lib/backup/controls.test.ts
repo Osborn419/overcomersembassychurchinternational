@@ -85,9 +85,9 @@ test("accepts the unchanged production baseline and the complete release through
   assert.deepEqual([...KNOWN_LEDGER_STATES[0]].sort(), [...PRODUCTION_BASELINE].sort());
   assert.deepEqual([...RELEASE_ADDITIONS].sort(), [...RELEASE_MIGRATIONS].sort());
   assert.deepEqual([...KNOWN_LEDGER_STATES[1]].sort(), [...FULL_RELEASE].sort());
-  assert.equal(FULL_RELEASE.length, 16);
-  assert.equal(FULL_RELEASE.at(-1), "017_announcement_revision");
-  assert.deepEqual(assertLedgerState([...FULL_RELEASE].reverse()), { ok: true, state: "16 migrations" });
+  assert.equal(FULL_RELEASE.length, 17);
+  assert.equal(FULL_RELEASE.at(-1), "018_payments_google_auth_password_reset");
+  assert.deepEqual(assertLedgerState([...FULL_RELEASE].reverse()), { ok: true, state: "17 migrations" });
 });
 
 test("rejects every partial release, including the former 15-entry ledger without 017", () => {
@@ -96,8 +96,8 @@ test("rejects every partial release, including the former 15-entry ledger withou
     const pendingSubset = RELEASE_ADDITIONS.filter((_, index) => (mask & (1 << index)) !== 0);
     assert.equal(assertLedgerState([...PRODUCTION_BASELINE, ...pendingSubset]).ok, false, pendingSubset.join(", "));
   }
-  const incomplete = assertLedgerState(FULL_RELEASE.filter((name) => name !== "017_announcement_revision"));
-  assert.equal(incomplete.ok, false, "the 15-entry ledger is not a release state");
+  const incomplete = assertLedgerState(FULL_RELEASE.filter((name) => name !== "018_payments_google_auth_password_reset"));
+  assert.equal(incomplete.ok, false, "the 16-entry ledger is not a release state");
   if (!incomplete.ok) assert.match(incomplete.reason, /not a recognised state/);
   for (const baselineMigration of PRODUCTION_BASELINE) {
     assert.equal(assertLedgerState(PRODUCTION_BASELINE.filter((name) => name !== baselineMigration)).ok, false);

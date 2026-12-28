@@ -229,3 +229,22 @@ Every change is recorded in the activity log with who changed it and when.
 
 - [ ] Update the page or branch and change its status to *Verified*.
 - [ ] Remove the corresponding placeholder notice.
+
+## Online giving, Google sign-in and password resets (added 2026-12-28)
+
+- **Finance Administrator:** `/admin/giving` now also lists online payments.
+  A payment only becomes *verified* (and only then receives a receipt number)
+  when the system verifies it with the payment provider — never by hand, and
+  never from a donor's screenshot. Use **Reconcile** to re-check a pending
+  payment; anything flagged *needs_review* (provider amount ≠ our amount) must
+  be checked with the provider before any receipt. **Giving categories** are
+  managed from the link on that page. Both CSV exports require "Record and
+  reconcile giving" and are logged. Manual Mobile Money recording and
+  verification work exactly as before.
+- **Membership Administrator:** if a member is locked out, use **Issue password
+  reset link** on their row in Members — copy the link immediately and hand it
+  to the member directly; it works once and expires in 30 minutes.
+- **Members:** Account security shows Google linking and every active session,
+  with revoke controls. Google sign-in never changes anyone's role.
+- Setup, provider decisions and sandbox instructions:
+  `docs/reviews/giving/online-payments-google-implementation.md`.

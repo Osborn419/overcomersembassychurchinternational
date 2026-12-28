@@ -5,6 +5,9 @@ import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { AwaitingConfirmation, Badge } from "@/components/ui";
 import { Blocks } from "@/components/content/blocks";
 import { getGivingChannels } from "@/lib/content";
+import { OnlineGivingForm } from "@/components/giving/online-giving-form";
+import { paymentConfig } from "@/lib/payments/config";
+import { listActiveGivingCategories } from "@/lib/payments/categories";
 import { GIVING_ACCOUNTS, GIVING_SAFETY, PENDING_VERIFICATION } from "@/lib/church";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -18,6 +21,25 @@ export const revalidate = 300;
 
 export default async function GivingPage() {
   const channels = await getGivingChannels();
+  /*
+   * Online checkout appears ONLY when a provider is configured on the server
+   * (test keys show a labelled sandbox; live keys plus the owner's approval
+   * switch show live checkout). With no merchant account there is no form —
+   * the manual Mobile Money accounts below remain the way to give.
+   */
+  const payments = paymentConfig();
+  let onlineCategories: { value: string; label: string }[] = [];
+  if (payments.enabled && payments.mode !== "disabled") {
+    const { q } = await import("@/lib/db");
+    onlineCategories = await listActiveGivingCategories({
+      query: (sql, params) => q(sql, params),
+      exec: async () => undefined,
+    }).catch(() => []);
+    if (onlineCategories.length === 0) {
+      const { catalogueCategories } = await import("@/lib/payments/categories");
+      onlineCategories = catalogueCategories();
+    }
+  }
   const approved = channels.filter(
     (channel) => channel.contentStatus === "verified" && channel.approvedAt,
   );
@@ -64,6 +86,28 @@ export default async function GivingPage() {
               },
             ]}
           />
+
+          {payments.enabled && onlineCategories.length > 0 && (
+            <div className="mt-10" id="online">
+              <h2 className="font-display text-xl text-fg">Give online</h2>
+              <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-muted">
+                Pay by card or Mobile Money through the church&apos;s payment provider.
+                You approve on your phone; a receipt is issued only after the payment
+                is verified by the church&apos;s system.
+              </p>
+              <div className="mt-4">
+                <OnlineGivingForm
+                  categories={onlineCategories}
+                  mode={payments.mode === "live" ? "live" : payments.mode === "mock" ? "mock" : "test"}
+                />
+              </div>
+              {payments.mode !== "live" && (
+                <p className="mt-2 text-[12px] text-muted">
+                  Test mode: this is a sandbox for checking the flow — no real payment is taken.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="mt-10" id="channels">
             <h2 className="font-display text-xl text-fg">The two approved accounts</h2>
@@ -130,8 +174,8 @@ export default async function GivingPage() {
             <p className="eyebrow">Where these came from</p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted">
               Both accounts were supplied by the church and are published on this page and
-              nowhere else. No card, bank or international channel is offered, because none has
-              been supplied.
+              nowhere else. They remain available alongside online giving: a direct transfer
+              is confirmed by the church office against the statement.
             </p>
           </div>
           <div className="rounded-2xl border border-rule bg-subtle p-6">

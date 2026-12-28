@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { RegisterForm } from "@/components/forms/auth-forms";
+import { googleConfig } from "@/lib/auth/google";
 import { getActor } from "@/lib/auth/session";
 import { registrationsOpen } from "@/lib/env";
 import { previewContentMode } from "@/lib/preview-mode";
@@ -40,5 +41,5 @@ export default async function RegisterPage() {
     );
   }
 
-  return <RegisterForm />;
+  return <RegisterForm showGoogle={googleConfig().configured} />;
 }

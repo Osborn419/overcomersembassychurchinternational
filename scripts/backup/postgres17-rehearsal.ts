@@ -54,6 +54,7 @@ export const PENDING_MIGRATIONS = [
   "015_programme_promotion_audio",
   "016_academy_ai_and_best_scores",
   "017_announcement_revision",
+  "018_payments_google_auth_password_reset",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;
