@@ -64,7 +64,7 @@ export default async function ServicesPage() {
           </div>
         </section>
         {confirmed.length > 0 && (
-          <div className="mt-10 grid gap-5 md:grid-cols-2">
+          <div className="mt-8 grid gap-5 md:grid-cols-2">
             {confirmed.map(({ branch, service }) => (
               <article key={service.id} className="card p-6">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
@@ -72,7 +72,7 @@ export default async function ServicesPage() {
                 </p>
                 <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
                 <p className="mt-3 font-display text-2xl text-gold-deep">
-                  {service.dayOfWeek != null ? `${dayName(service.dayOfWeek)}, ` : ""}
+                  {dayName(service.dayOfWeek) ? `${dayName(service.dayOfWeek)}, ` : ""}
                   {formatServiceRange(service.startTime, service.endTime)}
                 </p>
                 <p className="mt-1 text-[12px] text-muted">
@@ -85,21 +85,25 @@ export default async function ServicesPage() {
           </div>
         )}
 
-        {/* Deliberately does not claim which venue each gathering uses: the
-            church has confirmed its location and its Sunday venue, not a venue
-            for every service. It points to the page that carries what is
-            confirmed instead of stating a guess. */}
-        <p className="mt-6 text-[13px] leading-relaxed text-muted">
-          The location page carries the address, Plus Code and map for the church.{" "}
-          <Link href="/branches" className="link-underline text-gold-deep">
-            See the location and map
-          </Link>
-          , or{" "}
-          <Link href="/visit" className="link-underline text-gold-deep">
-            plan your first visit
-          </Link>
-          .
-        </p>
+        {/* Deliberately does not promise a notice for anything unconfirmed: this
+            page publishes the church's confirmed weekly schedule and reads as
+            finished. When no branch-level schedule is published yet, one line
+            sends the visitor to the page that carries the confirmed address,
+            Plus Code and map rather than stating a venue for every service. */}
+        {rows.length === 0 && (
+          <p className="mt-6 text-[13px] leading-relaxed text-muted">
+            The weekly gatherings above are the church&rsquo;s confirmed schedule. The location page
+            carries the address, Plus Code and map.{" "}
+            <Link href="/branches" className="link-underline text-gold-deep">
+              See the location and map
+            </Link>
+            , or{" "}
+            <Link href="/visit" className="link-underline text-gold-deep">
+              plan your first visit
+            </Link>
+            .
+          </p>
+        )}
 
         <div className="mt-14 grid gap-5 md:grid-cols-3">
           {[

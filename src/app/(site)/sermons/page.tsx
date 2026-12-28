@@ -129,8 +129,8 @@ export default async function SermonsPage() {
           <div className="mt-8">
             {withMedia.length === 0 ? (
               <EmptyState
-                title="The recording library opens soon"
-                body="Messages are published here as soon as the Media Team has finished them. In the meantime, our weekly gatherings and the Overcomers Teaching Academy are the best way to stay in the Word with us."
+                title="Messages are published here as they are released"
+                body="Recordings and notes appear in this library as the church releases them. In the meantime, our weekly gatherings and the Overcomers Teaching Academy are the best way to stay in the Word with us."
                 action={
                   <div className="flex flex-wrap justify-center gap-3">
                     <ButtonLink href="/services" variant="primary">
@@ -174,7 +174,7 @@ export default async function SermonsPage() {
                       </h3>
                       <p className="mt-1.5 text-[12px] text-muted">
                         {sermon.preacher ? `${sermon.preacher} · ` : ""}
-                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be confirmed"}
+                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be announced"}
                       </p>
                     </div>
                   </li>
@@ -235,7 +235,7 @@ export default async function SermonsPage() {
                         {note.title}
                       </h3>
                       <p className="mt-2 text-[12px] text-muted">
-                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date not recorded"}
+                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date to be announced"}
                         {note.scriptureRefs.length > 0 && (
                           <> · {note.scriptureRefs.join(", ")}</>
                         )}

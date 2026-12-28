@@ -63,7 +63,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
           aria-label={
             points.length > 0
               ? `Schematic map showing ${points.length} verified church location${points.length === 1 ? "" : "s"}`
-              : "Map of the church location"
+              : "Schematic map of church locations"
           }
         >
           <defs>
@@ -129,7 +129,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
                 letterSpacing="3"
                 fontFamily="Inter Variable, system-ui, sans-serif"
               >
-                CHURCH LOCATION
+                CHURCH LOCATIONS
               </text>
               <text
                 x={WIDTH / 2}

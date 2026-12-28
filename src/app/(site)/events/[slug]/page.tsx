@@ -374,19 +374,16 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                     {entry.timeNote}
                   </dd>
                 </div>
-                {/* The venue line appears only when the programme has one of
-                    its own. "Not supplied" in a guest-facing detail list reads
-                    as an unfinished page; the confirmed address for the church
-                    is on the location page, and the caption under the poster
-                    already falls back to the date rather than a blank. */}
-                {entry.venue && (
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-muted">Venue</dt>
-                    <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
-                      {entry.venue}
-                    </dd>
-                  </div>
-                )}
+                {/* The venue line is always present so the detail list keeps a
+                    stable shape, but a programme with no venue of its own says
+                    so plainly instead of showing a blank or "Not supplied".
+                    The church's confirmed address lives on the location page. */}
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Venue</dt>
+                  <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
+                    {entry.venue ?? "To be announced"}
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Category</dt>
                   <dd className="text-right capitalize text-fg-soft">{event.category}</dd>

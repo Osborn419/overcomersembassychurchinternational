@@ -129,12 +129,12 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                   The written notes for this message are below. Check back soon for the audio,
                   or join us in person at our next gathering.
                 </p>
-                <a
+                <Link
                   href="/services"
                   className="mt-4 inline-flex text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4"
                 >
                   See our service times
-                </a>
+                </Link>
               </div>
             )}
 

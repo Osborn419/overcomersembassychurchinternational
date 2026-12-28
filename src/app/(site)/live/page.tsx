@@ -113,7 +113,7 @@ export default async function LivePage() {
                     <div>
                       <p className="text-[13px] font-semibold text-fg">{entry.title}</p>
                       <p className="text-[11.5px] text-muted">
-                        {entry.scheduledStart ? formatInTimezone(entry.scheduledStart) : "Time to be confirmed"}
+                        {entry.scheduledStart ? formatInTimezone(entry.scheduledStart) : "Time to be announced"}
                       </p>
                     </div>
                     <Badge tone="pending">Upcoming</Badge>
