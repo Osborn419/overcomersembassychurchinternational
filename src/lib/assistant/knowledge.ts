@@ -228,7 +228,7 @@ export function buildKnowledgeBase(
     ...VISION_AIMS.map((aim, index) =>
       `${index + 1}. "${visionPublicWording(aim)}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
     ),
-    `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}", kept as spoken and awaiting confirmation of its exact wording. "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
+    `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}". "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
     "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
     "",
     "=== SERMONS (/sermons) ===",

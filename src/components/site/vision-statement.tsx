@@ -1,8 +1,11 @@
 /**
  * The vision, in the wording the church publishes.
  *
- * Each aim keeps its recorded source phrase internally; where the church owner
- * has authorised a rephrasing, the approved wording is what appears here.
+ * Visitors read the approved wording and nothing else. How that wording was
+ * arrived at — the recorded phrase, who authorised it, how it is traced back to
+ * the Head Pastor's recording — is internal editorial history and lives in
+ * `docs/content/`, never in rendered output. `visionPublicWording()` is the only
+ * thing that decides what appears here.
  *
  * This is a server component with no interactivity: the vision is a statement,
  * and it must be readable (and indexable) without JavaScript.
@@ -21,7 +24,10 @@ export function VisionStatement() {
     <div className="space-y-8">
       <ol className="space-y-4">
         {VISION_AIMS.map((aim, index) => (
-          <li key={aim.spoken} className="flex gap-4">
+          // Keyed on the published wording, not on `aim.spoken`. React writes the
+          // key into the RSC payload, so keying on the recorded phrase would put
+          // it in the page source even though it is never displayed.
+          <li key={visionPublicWording(aim)} className="flex gap-4">
             <span
               aria-hidden
               className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[color:var(--t-accent)]/40 font-display text-[13px] text-[color:var(--t-accent)]"
@@ -39,9 +45,11 @@ export function VisionStatement() {
                   </span>
                 )}
               </p>
-              {aim.note && (
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">{aim.note}</p>
-              )}
+              {/*
+                No per-aim note is rendered. An earlier version printed the
+                editorial history of each aim here; that belongs in internal
+                documentation, not on a public page.
+              */}
             </div>
           </li>
         ))}
@@ -57,9 +65,6 @@ export function VisionStatement() {
         <p className="mt-2 text-[13px] leading-relaxed text-fg-soft">
           “{MINISTRY_MEDIUM.repeatedExpression}”
         </p>
-        <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
-          {MINISTRY_MEDIUM.repeatedExpressionNote}
-        </p>
       </div>
 
       <div className="rounded-[16px] border border-dashed border-rule bg-subtle p-5">
@@ -73,10 +78,12 @@ export function VisionStatement() {
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-muted">
-        {VISION_SOURCE.attribution} · {VISION_SOURCE.recording}. The recorded wording is preserved for
-        traceability; the published wording is approved by the church owner.
-      </p>
+      {/*
+        Attribution only. The recording reference and the note about how the
+        published wording was approved are internal editorial history and are not
+        shown to visitors.
+      */}
+      <p className="text-[11px] leading-relaxed text-muted">{VISION_SOURCE.attribution}</p>
     </div>
   );
 }

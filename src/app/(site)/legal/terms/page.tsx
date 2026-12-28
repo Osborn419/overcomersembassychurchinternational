@@ -22,12 +22,13 @@ export default function TermsPage() {
 
       <div className="container-page max-w-3xl py-16">
         <div className="prose-sacred">
-          <p className="not-prose rounded-xl border border-warn-bd bg-warn-bg px-4 py-3 text-[12.5px] leading-relaxed text-warn-fg">
-            <strong>About these terms.</strong> These are working platform documents setting out the
-            basis on which this website may be used. They should receive appropriate legal review
-            before the website is launched publicly.
-          </p>
-
+          {/*
+            No editorial banner here. An earlier version opened with a notice
+            calling these working platform documents and asking for legal review
+            before launch; that is an internal note about the drafting process, not
+            something a visitor should read. The reminder to have the terms
+            reviewed lives in docs/CONTENT-CHECKLIST.md.
+          */}
           <h2>Your account</h2>
           <ul>
             <li>Keep your password private. You are responsible for activity under your account.</li>

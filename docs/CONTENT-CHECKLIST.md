@@ -101,5 +101,10 @@ it **verified**.
 - [ ] Legal review of the privacy notice and terms of use (both are working platform documents).
       This is a legal-review step for the platform's own text, not a church permission or
       publication-approval step: publication is already authorised.
+      **This reminder is internal only.** Neither page shows a public banner about it: the terms
+      page used to open with "About these terms … should receive appropriate legal review before
+      the website is launched publicly", and that notice was removed because it described the
+      drafting process to visitors rather than stating the terms. The substantive terms are
+      unchanged, and no page claims that legal review has taken place.
 - [ ] Data retention expectations for prayer requests and member records.
 - [ ] Domain, hosting and database ownership details, to be held by the church.

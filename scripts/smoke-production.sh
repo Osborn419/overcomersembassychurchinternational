@@ -255,6 +255,28 @@ expect_page "/help" \
 expect_page "/legal/privacy" "Privacy" "What we collect"
 # The public page must read as finished; the legal-review warning is removed.
 expect_absent "/legal/privacy" "working platform document" "should receive appropriate legal review"
+
+expect_page "/legal/terms" "Your account" "Acceptable use"
+# The terms page must read as a finished document, not as a draft. The reminder
+# to have it reviewed is internal (docs/CONTENT-CHECKLIST.md), never public.
+expect_absent "/legal/terms" \
+  "About these terms" \
+  "working platform document" \
+  "should receive appropriate legal review" \
+  "before the website is launched publicly"
+
+# The vision is published in the approved wording only. How that wording was
+# arrived at — the recorded phrase, who authorised it, how it is traced back to
+# the Head Pastor's recording — is internal editorial history.
+expect_absent "/about" \
+  "To make the hopeless hope" \
+  "source traceability" \
+  "the wording the church owner authorised" \
+  "the recorded phrase" \
+  "kept as spoken" \
+  "his own words" \
+  "approved by the church owner"
+
 expect_page "/robots.txt" "Sitemap"
 
 echo

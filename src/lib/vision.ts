@@ -27,7 +27,11 @@ export const VISION_SOURCE = {
 } as const;
 
 export type VisionAim = {
-  /** Exactly as recorded. Kept as the source of record for traceability. */
+  /**
+   * Exactly as recorded. This is the internal source of record: it is never
+   * rendered on a public page. See `docs/content/head-pastor-recording-review.md`
+   * for the full editorial history.
+   */
   spoken: string;
   /**
    * The wording the public site publishes, where the church owner has approved a
@@ -36,7 +40,6 @@ export type VisionAim = {
   editorial: string | null;
   /** True when the sense is not settled and the Head Pastor must confirm it. */
   awaitingConfirmation: boolean;
-  note?: string;
 };
 
 /** The wording a visitor reads: the approved rephrasing, or the recorded phrase. */
@@ -61,12 +64,14 @@ export const VISION_AIMS: VisionAim[] = [
      * The recorded phrase is not standard English. The church owner has since
      * authorised the rephrasing below as the public wording, so the site and the
      * Church Assistant publish "To bring hope to the hopeless." while the
-     * original phrase stays here as the source of record.
+     * original phrase stays here as the internal source of record.
+     *
+     * That history is deliberately NOT rendered anywhere public: visitors read
+     * the approved wording only. See docs/content/public-content-corrections-
+     * 2026-12-28.md and docs/content/head-pastor-recording-review.md.
      */
     editorial: "To bring hope to the hopeless.",
     awaitingConfirmation: false,
-    note:
-      "Published as “To bring hope to the hopeless.”, the wording the church owner authorised. The recorded phrase “To make the hopeless hope” is retained above for source traceability.",
   },
 ];
 
@@ -82,8 +87,12 @@ export const MINISTRY_MEDIUM = {
   name: "The Word of Faith",
   spoken: "The Word of Faith",
   repeatedExpression: "Where the empowerment will take over by the Word of Faith",
-  repeatedExpressionNote:
-    "This is his repeated expression, kept as spoken. Its exact intended wording and use are awaiting confirmation.",
+  /*
+   * `provisional` is the internal record of this expression's status. It is
+   * deliberately not turned into a public sentence about how the wording was
+   * arrived at; visitors read the expression, not the editorial process behind
+   * it. See docs/content/head-pastor-recording-review.md.
+   */
   status: "provisional" as const,
 } as const;
 
@@ -94,7 +103,7 @@ export const MINISTRY_MEDIUM = {
 export const MISSION_STATEMENT = null;
 
 export const MISSION_NOTE =
-  "The recording does not give a separate mission statement, so none is published. The vision aims above are his own words; a mission statement will be added only when he supplies or approves it.";
+  "The recording does not give a separate mission statement, so none is published. A separate mission statement will be published when the church supplies one.";
 
 /**
  * A sentence from the recording that belongs to a specific initiative, not to the

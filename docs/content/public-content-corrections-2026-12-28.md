@@ -80,3 +80,45 @@ absence of the privacy warning.
    supplemented.
 3. Arrange legal review of the privacy notice.
 4. Confirm the ministry medium wording and whether a mission statement exists.
+
+## 6. Editorial process removed from public output (follow-up, 2026-12-28)
+
+The corrections above kept the editorial *history* in `src/lib/vision.ts`, and that
+history was being printed on the About page as well. Visitors were reading how the
+copy had been produced rather than what it says. The following are now internal
+only and must not be rendered anywhere public:
+
+- "Published as "To bring hope to the hopeless.", the wording the church owner
+  authorised."
+- "The recorded phrase "To make the hopeless hope" is retained above for source
+  traceability."
+- "The recorded wording is preserved for traceability; the published wording is
+  approved by the church owner."
+- "This is his repeated expression, kept as spoken. Its exact intended wording and
+  use are awaiting confirmation."
+- "The vision aims above are his own words; a mission statement will be added only
+  when he supplies or approves it."
+- "The vision aims above are published in the wording the church owner has
+  approved."
+- The About page line "The vision of … in the Head Pastor's own words."
+
+What changed:
+
+- `VisionAim` no longer carries a `note` field, so an editorial note cannot be
+  rendered by accident. The recorded phrase and the approved wording both remain,
+  because `visionPublicWording()` needs them.
+- `MINISTRY_MEDIUM.repeatedExpressionNote` is removed; the internal
+  `status: "provisional"` marker is what records that state.
+- `MISSION_NOTE` keeps the substantive fact ("does not give a separate mission
+  statement, so none is published") and drops the sentence about who approves what.
+- The Terms of Use page no longer opens with "About these terms … should receive
+  appropriate legal review before the website is launched publicly." The reminder
+  stays in `docs/CONTENT-CHECKLIST.md`. The substantive terms are unchanged, and
+  nothing claims that legal review has happened.
+- `src/components/site/public-editorial-notes.test.ts` renders the real components
+  and asserts both the presence of the approved copy and the absence of every
+  phrase above, including in the assistant's knowledge base and in page metadata.
+- `scripts/smoke-production.sh` asserts the same absences against a live page.
+
+The approved public vision statement, "To bring hope to the hopeless.", is
+unchanged and remains visible.
