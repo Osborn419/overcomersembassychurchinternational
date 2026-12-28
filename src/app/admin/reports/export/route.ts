@@ -26,10 +26,7 @@ export async function GET(request: Request): Promise<Response> {
     to: url.searchParams.get("to") ?? undefined,
   });
 
-  const report = await buildLeadershipReport(range, {
-    attendance: can(actor, "attendance.manage"),
-    giving: can(actor, "finance.view"),
-  });
+  const report = await buildLeadershipReport(range, actor);
 
   await recordActivity(actor, {
     action: "reports.exported",

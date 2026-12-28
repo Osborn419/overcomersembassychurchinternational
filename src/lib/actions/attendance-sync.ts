@@ -3,31 +3,16 @@
 /**
  * Self-service attendance, including the offline queue's arrival point.
  *
- * A member may record **their own** attendance. They may not record anyone else's,
- * and they may not change a status the office already set: the register is the
- * church's record, and a self-service write that could overwrite it would make the
- * register worthless.
- *
- * The write is idempotent. `attendance_records` carries a partial unique index on
- * `(session_id, profile_id)`, and this action inserts with `ON CONFLICT DO NOTHING`,
- * so replaying a queue after a timeout that actually succeeded produces a
- * `duplicate` outcome instead of a second row.
+ * A member may record only their own attendance. The write is idempotent:
+ * `attendance_records_member_once` enforces one member per session and the insert
+ * uses `ON CONFLICT DO NOTHING`, so replay after a timeout cannot create a second
+ * record. Every input receives its own outcome, including sign-in and validation
+ * failures, so the device never has to guess whether its item was accepted.
  */
 import { q, queryOne } from "@/lib/db";
 import { getActor } from "@/lib/auth/session";
-import type { CheckInStatus, SubmitOutcome } from "@/lib/attendance/offline-queue";
-
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
-
-/** How old a gathering may be and still be self-recorded. */
-const WINDOW_DAYS = 14;
-
-type Incoming = {
-  id?: unknown;
-  sessionId?: unknown;
-  status?: unknown;
-  checkedInAt?: unknown;
-};
+import type { SubmitOutcome } from "@/lib/attendance/offline-queue";
+import { parseSelfCheckIn, selfCheckInWindowError, type SelfCheckInInput } from "@/lib/attendance/self-check-in";
 
 export type AttendanceSyncResult = {
   ok: boolean;
@@ -35,70 +20,82 @@ export type AttendanceSyncResult = {
   message: string;
 };
 
-function parse(input: Incoming): { sessionId: string; status: CheckInStatus; checkedInAt: string } | null {
-  const sessionId = typeof input.sessionId === "string" ? input.sessionId.trim() : "";
-  const status = input.status === "late" ? "late" : "present";
-  const checkedInAt = typeof input.checkedInAt === "string" ? input.checkedInAt : "";
-  if (!sessionId) return null;
-  if (!ISO.test(checkedInAt) || Number.isNaN(Date.parse(checkedInAt))) return null;
-  // A check-in cannot be in the future, and a device clock that is hours ahead is
-  // not a reason to refuse it — clamp to now instead.
-  const when = new Date(checkedInAt);
-  const now = new Date();
-  const stamp = when.getTime() > now.getTime() ? now : when;
-  return { sessionId, status, checkedInAt: stamp.toISOString() };
+function outcomeId(input: SelfCheckInInput): string {
+  return typeof input.id === "string" ? input.id : "";
 }
 
-export async function submitOwnAttendance(inputs: Incoming[]): Promise<AttendanceSyncResult> {
+export async function submitOwnAttendance(inputs: SelfCheckInInput[]): Promise<AttendanceSyncResult> {
   const actor = await getActor();
+  const queued = Array.isArray(inputs) ? inputs.slice(0, 50) : [];
+
   if (!actor) {
-    return { ok: false, results: [], message: "Sign in to record your attendance." };
+    return {
+      ok: false,
+      results: queued.map((input) => ({
+        id: outcomeId(input),
+        outcome: "rejected",
+        message: "Your sign-in has expired. Sign in again, then send this check-in again from the attendance page.",
+      })),
+      message: "Sign in to record your attendance.",
+    };
+  }
+
+  const profile = await queryOne<{ displayName: string }>(
+    `SELECT coalesce(nullif(trim(full_name), ''), email) AS "displayName" FROM profiles WHERE id = $1`,
+    [actor.id],
+  );
+  if (!profile) {
+    return {
+      ok: false,
+      results: queued.map((input) => ({
+        id: outcomeId(input),
+        outcome: "rejected",
+        message: "Your member record could not be found. Contact the church office before sending again.",
+      })),
+      message: "Your member record could not be found.",
+    };
   }
 
   const results: SubmitOutcome[] = [];
   let recorded = 0;
 
-  for (const input of Array.isArray(inputs) ? inputs.slice(0, 50) : []) {
-    const parsed = parse(input);
-    const id = typeof input.id === "string" ? input.id : "";
-    if (!parsed) {
-      results.push({ id, outcome: "rejected", message: "The check-in is malformed." });
+  for (const input of queued) {
+    const id = outcomeId(input);
+    const parsed = parseSelfCheckIn(input);
+    if (!parsed.ok) {
+      results.push({ id, outcome: "rejected", message: parsed.message });
       continue;
     }
 
     const session = await queryOne<{ id: string; occursOn: string }>(
       `SELECT id, to_char(occurs_on, 'YYYY-MM-DD') AS "occursOn"
-         FROM attendance_sessions
-        WHERE id = $1`,
-      [parsed.sessionId],
+         FROM attendance_sessions WHERE id = $1`,
+      [parsed.value.sessionId],
     );
-
     if (!session) {
       results.push({ id, outcome: "rejected", message: "That gathering is not in the register." });
       continue;
     }
 
-    const age = Date.now() - Date.parse(`${session.occursOn}T00:00:00Z`);
-    if (age > WINDOW_DAYS * 24 * 60 * 60 * 1000) {
-      results.push({
-        id,
-        outcome: "rejected",
-        message: "That gathering is older than the self check-in window; ask the office to correct it.",
-      });
+    const windowError = selfCheckInWindowError(session.occursOn);
+    if (windowError) {
+      results.push({ id, outcome: "rejected", message: windowError });
       continue;
     }
 
-    const profile = await queryOne<{ displayName: string }>(
-      `SELECT coalesce(nullif(trim(full_name), ''), email) AS "displayName" FROM profiles WHERE id = $1`,
-      [actor.id],
-    );
-
     const inserted = await q<{ id: string }>(
-      `INSERT INTO attendance_records (session_id, profile_id, display_name, status, is_guest, checked_in_at, recorded_by, note)
+      `INSERT INTO attendance_records
+         (session_id, profile_id, display_name, status, is_guest, checked_in_at, recorded_by, note)
        VALUES ($1, $2, $3, $4, false, $5, $2, 'Self check-in')
        ON CONFLICT DO NOTHING
        RETURNING id`,
-      [parsed.sessionId, actor.id, profile?.displayName ?? "Member", parsed.status, parsed.checkedInAt],
+      [
+        parsed.value.sessionId,
+        actor.id,
+        profile.displayName,
+        parsed.value.status,
+        parsed.value.checkedInAt,
+      ],
     );
 
     if (inserted.length > 0) {

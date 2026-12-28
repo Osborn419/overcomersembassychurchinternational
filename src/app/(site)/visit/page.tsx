@@ -6,7 +6,7 @@ import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { VisitForm } from "@/components/forms/visit-form";
 import { ChurchLocation } from "@/components/site/church-location";
 import { getBranches } from "@/lib/content";
-import { CHURCH } from "@/lib/church";
+import { CHURCH, WEEKLY_SERVICES } from "@/lib/church";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -20,6 +20,15 @@ export const dynamic = "force-dynamic";
 
 export default async function VisitPage() {
   const branches = await getBranches();
+  const startedAt = Date.now();
+  const gatheringNames = Array.from(new Set([
+    ...WEEKLY_SERVICES.map((service) => service.name),
+    ...branches.flatMap((branch) =>
+      branch.services
+        .filter((service) => service.startTime && service.endTime)
+        .map((service) => service.label),
+    ),
+  ]));
 
   return (
     <>
@@ -40,6 +49,8 @@ export default async function VisitPage() {
           <div className="mt-6">
             <VisitForm
               branches={branches.map((branch) => ({ value: branch.id, label: branch.name }))}
+              gatherings={gatheringNames.map((name) => ({ value: name, label: name }))}
+              startedAt={startedAt}
             />
           </div>
         </div>

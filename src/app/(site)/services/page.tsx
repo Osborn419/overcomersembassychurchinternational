@@ -3,7 +3,6 @@ import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
-import { ButtonLink } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
@@ -24,10 +23,6 @@ export default async function ServicesPage() {
   const confirmed = rows.filter(
     (row) => row.service.startTime && row.branch.contentStatus === "verified",
   );
-  /* Times are only ever shown for a branch whose schedule is confirmed. A row
-     that is not confirmed yet is not rendered at all: an empty slot with the
-     word "pending" beside it reads as an unfinished website, and a guessed time
-     would be worse than no time. */
 
   return (
     <>
@@ -64,46 +59,31 @@ export default async function ServicesPage() {
           </div>
         </section>
         {confirmed.length > 0 && (
-          <div className="mt-8 grid gap-5 md:grid-cols-2">
-            {confirmed.map(({ branch, service }) => (
-              <article key={service.id} className="card p-6">
-                <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                  {branch.name}
-                </p>
-                <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
-                <p className="mt-3 font-display text-2xl text-gold-deep">
-                  {dayName(service.dayOfWeek) ? `${dayName(service.dayOfWeek)}, ` : ""}
-                  {formatServiceRange(service.startTime, service.endTime)}
-                </p>
-                <p className="mt-1 text-[12px] text-muted">
-                  {branch.city ?? ""}
-                  {branch.city ? ", " : ""}
-                  {service.timezone}
-                </p>
-              </article>
-            ))}
-          </div>
+          <section className="mt-12" aria-labelledby="branch-gatherings">
+            <h2 id="branch-gatherings" className="font-display text-2xl text-fg">Branch gatherings</h2>
+            <div className="mt-5 grid gap-5 md:grid-cols-2">
+              {confirmed.map(({ branch, service }) => (
+                <article key={service.id} className="card p-6">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
+                    {branch.name}
+                  </p>
+                  <h3 className="mt-1 font-display text-xl text-fg">{service.label}</h3>
+                  <p className="mt-3 font-display text-2xl text-gold-deep">
+                    {service.dayOfWeek != null ? `${dayName(service.dayOfWeek)}, ` : ""}
+                    {formatServiceRange(service.startTime, service.endTime)}
+                  </p>
+                  <p className="mt-1 text-[12px] text-muted">
+                    {branch.city ? `${branch.city} · ` : ""}{service.timezone}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </section>
         )}
 
-        {/* Deliberately does not promise a notice for anything unconfirmed: this
-            page publishes the church's confirmed weekly schedule and reads as
-            finished. When no branch-level schedule is published yet, one line
-            sends the visitor to the page that carries the confirmed address,
-            Plus Code and map rather than stating a venue for every service. */}
-        {rows.length === 0 && (
-          <p className="mt-6 text-[13px] leading-relaxed text-muted">
-            The weekly gatherings above are the church&rsquo;s confirmed schedule. The location page
-            carries the address, Plus Code and map.{" "}
-            <Link href="/branches" className="link-underline text-gold-deep">
-              See the location and map
-            </Link>
-            , or{" "}
-            <Link href="/visit" className="link-underline text-gold-deep">
-              plan your first visit
-            </Link>
-            .
-          </p>
-        )}
+        <p className="mt-8 text-[13px] leading-relaxed text-muted">
+          <Link href="/visit" className="link-underline text-gold-deep">Plan your visit</Link>.
+        </p>
 
         <div className="mt-14 grid gap-5 md:grid-cols-3">
           {[

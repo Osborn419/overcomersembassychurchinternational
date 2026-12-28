@@ -1666,6 +1666,63 @@ END
 $$;
 `;
 
+/**
+ * 019 — church-schedule and visitor-intake integration.
+ * Numbering is coordinated with audio/media (015) and payments PR #39 (018).
+ *
+ * The application's weekday vocabulary is Sunday=1 through Saturday=7. The
+ * original seed used JavaScript's Sunday=0 convention, so known seeded rows could
+ * render as an empty day. Only rows that exactly match the two approved services
+ * are normalised; times, timezone, labels and any unrelated/custom rows are left
+ * untouched. No production data is changed by this file until an operator runs the
+ * explicit migration command.
+ *
+ * Visit requests also need to record the visitor's own follow-up choice and the
+ * later link to the actual visitor register. An expected visit is not an actual
+ * attendance, so this migration deliberately does not create visitor rows.
+ */
+const SERVICE_AND_VISITOR_INTEGRATION = `
+UPDATE service_times SET day_of_week = 1
+ WHERE day_of_week = 0
+   AND label IN ('Sunday Service', 'Sunday Morning Service')
+   AND start_time = '08:20' AND end_time = '10:30'
+   AND timezone = 'Africa/Accra';
+
+UPDATE service_times SET day_of_week = 4
+ WHERE day_of_week = 3
+   AND label IN ('Midweek Service', 'Wednesday Midweek Service')
+   AND start_time = '19:20' AND end_time = '21:00'
+   AND timezone = 'Africa/Accra';
+
+ALTER TABLE visit_requests
+  ADD COLUMN IF NOT EXISTS consent_follow_up boolean NOT NULL DEFAULT false;
+ALTER TABLE visit_requests
+  ADD COLUMN IF NOT EXISTS contact_preference text NOT NULL DEFAULT 'none';
+UPDATE visit_requests SET contact_preference = 'none' WHERE consent_follow_up = false;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = to_regclass('public.visit_requests')
+       AND conname = 'visit_requests_contact_consent'
+  ) THEN
+    ALTER TABLE visit_requests ADD CONSTRAINT visit_requests_contact_consent
+      CHECK (
+        contact_preference IN ('either', 'call', 'email', 'whatsapp', 'none')
+        AND (
+          (consent_follow_up = true AND contact_preference <> 'none')
+          OR (consent_follow_up = false AND contact_preference = 'none')
+        )
+      );
+  END IF;
+END
+$$;
+ALTER TABLE visit_requests
+  ADD COLUMN IF NOT EXISTS visitor_record_id uuid REFERENCES visitor_records(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS visit_requests_visitor_record_idx
+  ON visit_requests (visitor_record_id);
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1683,4 +1740,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "015_programme_promotion_audio", sql: PROGRAMME_PROMOTION_AUDIO },
   { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
   { name: "017_announcement_revision", sql: ANNOUNCEMENT_REVISION },
+  { name: "019_service_and_visitor_integration", sql: SERVICE_AND_VISITOR_INTEGRATION },
 ];

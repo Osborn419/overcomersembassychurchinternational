@@ -136,7 +136,7 @@ test("014 stays last in the lockdown sense, and every later migration closes its
   const lockdown = names.indexOf("014_client_role_lockdown");
   assert.ok(operations >= 0 && lockdown > operations, "014 must follow the church-operations step");
   assert.ok(names.indexOf("015_programme_promotion_audio") > lockdown);
-  assert.equal(names.at(-1), "017_announcement_revision");
+  assert.equal(names.at(-1), "019_service_and_visitor_integration");
 
   // 015 and 016 each close what they create.
   const fifteen = schema.slice(schema.indexOf("const PROGRAMME_PROMOTION_AUDIO"), schema.indexOf("const ACADEMY_AI_AND_BEST_SCORES"));

@@ -7,13 +7,12 @@ import { publicPageMetadata } from "@/lib/site-metadata";
 import { Blocks } from "@/components/content/blocks";
 import { AttemptStarter } from "@/components/academy/attempt-starter";
 import { ReadingProgress } from "@/components/academy/reading-progress";
-import { Badge, ButtonLink, Notice } from "@/components/ui";
+import { Badge, ButtonLink } from "@/components/ui";
 import { SampleTeachingNotice } from "@/components/academy/sample-teaching-notice";
 import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getTeachingBySlug } from "@/lib/content";
 import { markdownToBlocks } from "@/lib/blocks";
 import { getActor } from "@/lib/auth/session";
-import { isAdminRole } from "@/lib/rbac";
 import { q, queryOne } from "@/lib/db";
 import { getAudioForTeachingSlug } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
@@ -137,18 +136,6 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
             </section>
           )}
           <Blocks blocks={blocks} />
-
-          {/* Review state is an internal matter. It is shown to an administrator
-              reviewing the teaching and to nobody else: a visitor should never
-              read the site's own editorial status. */}
-          {teaching.contentStatus === "placeholder" && isAdminRole(actor?.role ?? "") && (
-            <div className="mt-8">
-              <Notice tone="warning" title="Draft — administrator view only">
-                This teaching has not yet been approved by the Quiz Administrator. Visitors do not
-                see this notice.
-              </Notice>
-            </div>
-          )}
 
           {teaching.quiz && (
             <section id="assessment" className="mt-12 scroll-mt-32">

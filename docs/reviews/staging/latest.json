@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-28T17:59:02.280Z",
+  "startedAt": "2026-12-28T20:10:11.481Z",
   "phases": {
     "fresh": {
       "applied": [
@@ -18,7 +18,8 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "tableCount": 53,
       "tables": [
@@ -105,7 +106,8 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "tablesBefore": 36,
       "tablesBeforeList": [
@@ -148,6 +150,13 @@
       ],
       "tableCount": 53
     },
+    "migration019": {
+      "sunday_normalized": 1,
+      "wednesday_normalized": 1,
+      "custom_untouched": 1,
+      "other_timezone_untouched": 1,
+      "legacy_request_preserved": 1
+    },
     "rerun": {
       "freshReExecuted": [
         "002_core",
@@ -165,7 +174,8 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "upgradeReExecuted": [
         "002_core",
@@ -183,7 +193,8 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "ledgerAfter": [
         "002_core",
@@ -201,13 +212,14 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ]
     },
     "constraints": {
-      "total": 567,
-      "foreignKeys": 83,
-      "checks": 37,
+      "total": 571,
+      "foreignKeys": 84,
+      "checks": 38,
       "uniques": 15,
       "unvalidated": 0
     },
@@ -1108,10 +1120,11 @@
         "014_client_role_lockdown",
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
-        "017_announcement_revision"
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "rows": 19,
-      "archiveBytes": 164944
+      "archiveBytes": 166290
     },
     "production": {
       "ledger": [
@@ -1168,7 +1181,10 @@
         "012_church_operations",
         "013_pastor_biography",
         "014_client_role_lockdown",
-        "015_programme_promotion_audio"
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision",
+        "019_service_and_visitor_integration"
       ],
       "readOnly": true,
       "observedAt": "2026-12-03"
@@ -1184,7 +1200,7 @@
     {
       "label": "fresh install applies every migration through the application runner",
       "ok": true,
-      "detail": "16 of 16 migrations recorded"
+      "detail": "17 of 17 migrations recorded"
     },
     {
       "label": "fresh install creates the full schema",
@@ -1204,7 +1220,7 @@
     {
       "label": "the runner applies exactly the pending migrations and nothing else",
       "ok": true,
-      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision"
+      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 019_service_and_visitor_integration"
     },
     {
       "label": "upgraded schema matches a fresh install table for table",
@@ -1212,24 +1228,29 @@
       "detail": "53 tables"
     },
     {
+      "label": "019 normalizes only the exact legacy schedules and preserves expected-visit consent",
+      "ok": true,
+      "detail": "{\"sunday_normalized\":1,\"wednesday_normalized\":1,\"custom_untouched\":1,\"other_timezone_untouched\":1,\"legacy_request_preserved\":1}"
+    },
+    {
       "label": "every migration re-executes cleanly against an existing schema",
       "ok": true,
-      "detail": "16 on fresh, 16 on upgraded"
+      "detail": "17 on fresh, 17 on upgraded"
     },
     {
       "label": "re-running leaves the ledger untouched",
       "ok": true,
-      "detail": "16 rows"
+      "detail": "17 rows"
     },
     {
       "label": "every constraint is validated",
       "ok": true,
-      "detail": "567 constraints"
+      "detail": "571 constraints"
     },
     {
       "label": "foreign keys exist across the operational tables",
       "ok": true,
-      "detail": "83 foreign keys"
+      "detail": "84 foreign keys"
     },
     {
       "label": "constraint rejects an attendance record for a session that does not exist",
@@ -1248,6 +1269,16 @@
     },
     {
       "label": "constraint rejects an unknown attendance status",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects visit-request consent without a contact method",
+      "ok": true,
+      "detail": "SQLSTATE 23514 (expected 23514)"
+    },
+    {
+      "label": "constraint rejects visit-request contact without follow-up consent",
       "ok": true,
       "detail": "SQLSTATE 23514 (expected 23514)"
     },
@@ -1474,23 +1505,23 @@
     {
       "label": "the restored database is identical to the source",
       "ok": true,
-      "detail": "19 rows, 53 tables, 16 migrations"
+      "detail": "19 rows, 53 tables, 17 migrations"
     },
     {
-      "label": "production is 5 migrations behind the code",
+      "label": "recorded production baseline is 8 migrations behind the code",
       "ok": true,
-      "detail": "9 applied, 5 pending"
+      "detail": "9 applied in the recorded baseline, 8 pending"
     }
   ],
   "cluster": {
     "version": "postgres (PostgreSQL) 19.0",
     "binDir": "/home/user/overcomersembassychurchinternational/node_modules/@embedded-postgres/linux-x64/native/bin",
     "port": 55440,
-    "dataDir": "/tmp/oeci-staging-U2PRML/pgdata",
+    "dataDir": "/tmp/oeci-staging-cc7W3I/pgdata",
     "loopbackOnly": true,
     "tls": "self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)",
     "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
   },
-  "finishedAt": "2026-12-28T17:59:14.454Z",
+  "finishedAt": "2026-12-28T20:10:22.766Z",
   "ok": true
 }

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   OfflineQueue,
+  browserStorage,
   checkInKey,
   memoryStorage,
   type SubmitBatch,
@@ -107,9 +108,13 @@ test("a rejection leaves the queue and is reported with its reason", async () =>
 
   const summary = await queue.sync(submit);
 
-  assert.equal(summary.pending, 0);
+  assert.equal(summary.pending, 1, "a rejected check-in is retained for review");
+  assert.equal((await queue.pending())[0]?.needsAttention, true);
   assert.equal(summary.rejected.length, 1);
   assert.match(summary.rejected[0]?.message ?? "", /not in the register/);
+
+  await queue.discard(checkInKey("s1"));
+  assert.equal(await queue.pending().then((items) => items.length), 0);
 });
 
 test("a network failure keeps every item, counts the attempt and stops", async () => {
@@ -214,3 +219,73 @@ test("discard removes exactly one item", async () => {
   const items = await queue.pending();
   assert.deepEqual(items.map((item) => item.sessionId), ["s2"]);
 });
+
+
+test("a failed sync is retained with retry state rather than silently forgotten", async () => {
+  const queue = new OfflineQueue(memoryStorage());
+  assert.equal((await queue.enqueue({ sessionId: "s1" })).queued, true);
+  const result = await queue.sync(async () => {
+    throw new Error("offline");
+  });
+  assert.equal(result.recorded, 0);
+  assert.equal(result.stoppedBy, "network");
+  assert.equal(result.pending, 1);
+  assert.equal((await queue.pending())[0]?.lastError, "offline");
+});
+
+test("a rejected check-in can be explicitly retried and discarded", async () => {
+  const queue = new OfflineQueue(memoryStorage());
+  await queue.enqueue({ sessionId: "s1" });
+  const result = await queue.sync(async () => [
+    { id: "session:s1", outcome: "rejected", message: "The register is closed." },
+  ]);
+  assert.equal(result.rejected.length, 1);
+  assert.equal(result.pending, 1);
+  assert.equal(await queue.retry("session:s1"), true);
+  assert.equal((await queue.pending())[0]?.needsAttention, false);
+  await queue.discard("session:s1");
+  assert.equal(await queue.pending().then((items) => items.length), 0);
+});
+
+test("malformed saved data is an error and remains untouched", async () => {
+  const values = new Map<string, string>([["test-queue", "not json"]]);
+  await withLocalStorage(
+    { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+    async () => {
+      const storage = browserStorage("test-queue");
+      await assert.rejects(storage.load(), /could not be read/);
+      assert.equal(values.get("test-queue"), "not json");
+      values.set("test-queue", JSON.stringify([{ id: "broken" }]));
+      await assert.rejects(storage.load(), /damaged/);
+      assert.match(values.get("test-queue") ?? "", /broken/);
+    },
+  );
+});
+
+test("an unavailable or full browser store does not look like an empty queue", async () => {
+  await withLocalStorage(
+    {
+      getItem() { throw new Error("denied"); },
+      setItem() { throw new Error("full"); },
+    },
+    async () => {
+      const storage = browserStorage();
+      await assert.rejects(storage.load(), /could not read/);
+      await assert.rejects(storage.save([]), /could not save/);
+    },
+  );
+});
+
+async function withLocalStorage(
+  value: { getItem(key: string): string | null; setItem(key: string, value: string): unknown },
+  run: () => Promise<void>,
+) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value });
+  try {
+    await run();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}

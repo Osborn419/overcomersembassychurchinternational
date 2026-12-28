@@ -25,6 +25,11 @@ function source(path: string): string {
   return readFileSync(join(ROOT, path), "utf8");
 }
 
+function contactAction(): string {
+  const action = source(ACTION);
+  return action.slice(action.indexOf("export async function submitContactMessage"));
+}
+
 /** The trap branch alone: from `if (trap.automated) {` to the end of its block. */
 function trapBranch(text: string): string {
   const start = text.indexOf("if (trap.automated) {");
@@ -74,7 +79,7 @@ test("the server reads both trap fields from the FormData", () => {
 });
 
 test("the trap runs after the rate limit — the limit is never weakened", () => {
-  const action = source(ACTION);
+  const action = contactAction();
   const throttle = action.indexOf('throttle("contact", 4, 60 * 60)');
   const trap = action.indexOf("inspectSubmission({");
   assert.notEqual(throttle, -1);
@@ -93,7 +98,7 @@ test("the trap runs before anything is written", () => {
 });
 
 test("a trapped submission is answered exactly like a saved one", () => {
-  const branch = trapBranch(source(ACTION));
+  const branch = trapBranch(contactAction());
   assert.match(branch, /return \{ ok: true, message: CONTACT_SAVED_MESSAGE, reference: newReference\(\) \}/);
   assert.match(
     branch,
@@ -109,4 +114,25 @@ test("both paths share one message constant, so they cannot drift", () => {
   const uses = action.split("message: CONTACT_SAVED_MESSAGE").length - 1;
   assert.equal(uses, 2, "the saved path and the trapped path both use the constant");
   assert.doesNotMatch(action, /message:\s*\n?\s*"Your message has been saved/, "the text is not inlined twice");
+});
+
+const VISIT_FORM = "src/components/forms/visit-form.tsx";
+
+test("the visit request uses the same spam fields and checks them before any write", () => {
+  const form = source(VISIT_FORM);
+  assert.match(form, /name=\{HONEYPOT_FIELD\}/);
+  assert.match(form, /type="hidden" name=\{STARTED_AT_FIELD\} value=\{startedAt\}/);
+
+  const action = source(ACTION);
+  const visit = action.slice(
+    action.indexOf("export async function submitVisitRequest"),
+    action.indexOf("export async function submitContactMessage"),
+  );
+  const throttle = visit.indexOf('throttle("visit", 4, 60 * 60)');
+  const trap = visit.indexOf("inspectSubmission({");
+  const insert = visit.indexOf("INSERT INTO visit_requests");
+  const activity = visit.indexOf("recordActivity(");
+  assert.ok(throttle >= 0 && throttle < trap, "the visit rate limit still runs first");
+  assert.ok(trap >= 0 && trap < insert && trap < activity, "no row or audit entry is written for a bot");
+  assert.match(visit, /\[visit\] discarded an automated submission/);
 });

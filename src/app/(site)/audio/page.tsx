@@ -30,8 +30,8 @@ export default async function AudioPage() {
         <div className="container-page">
           {recordings.length === 0 ? (
             <EmptyState
-              title="The audio library opens soon"
-              body="Messages, teachings and programme recordings are added here as the Media Team finishes them. In the meantime, join us at any of our weekly gatherings, or study with the Teaching Academy."
+              title="No audio recordings are currently published"
+              body="Please check this library after a sermon, teaching or programme recording is published."
             />
           ) : (
             <div className="grid gap-5 md:grid-cols-2" data-testid="audio-library">

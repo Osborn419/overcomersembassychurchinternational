@@ -1,12 +1,13 @@
 # Staging and migration readiness — rehearsal evidence
 
-**Run:** 2026-12-25T22:31:48.275Z → 2026-12-25T22:31:56.283Z
-**Result:** **all checks passed** — 53/53
+**Run:** 2026-12-28T20:10:11.481Z → 2026-12-28T20:10:22.766Z
+**Result:** **all checks passed** — 64/64
 **Database:** disposable PostgreSQL 19.0 on 127.0.0.1:55440, TLS self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)
 **Production:** not touched. No write, migration, schema change, data change or deployment was made.
 
-Every figure below was produced by `scripts/staging/rehearsal.mjs` in this run. Nothing is
-restated from memory.
+Every rehearsal figure below was produced by `scripts/staging/rehearsal.mjs` in this run. The
+production ledger/table fixture is separately labelled with its actual observation date; it is not
+presented as a new read of production.
 
 ## 1. What was built
 
@@ -15,7 +16,7 @@ A throwaway cluster in `/tmp`, deleted at the end of the run:
 - loopback only, port 55440, ephemeral data directory, self-signed certificate;
 - Supabase's `anon`, `authenticated` and `service_role` roles created **before** any migration, with
   the broad default grants a fresh Supabase project hands out — otherwise a security test proves nothing;
-- five disposables: a fresh install, an upgrade from the production state, a pre-014 comparison
+- five disposables: a fresh install, an upgrade from the recorded production baseline, a pre-014 comparison
   (dropped once measured), a dump source, and a restore target — the last two on a second,
   dump-capable cluster;
 - synthetic records only: invented names, `example.invalid` addresses, fake phone numbers, and
@@ -25,31 +26,34 @@ A throwaway cluster in `/tmp`, deleted at the end of the run:
 
 | Phase | Result |
 |---|---|
-| Fresh installation from an empty database | 13 migrations, 49 application tables (50 with the ledger) |
-| Upgrade from the production state | 9 → 13 migrations; 36 → 49 tables |
-| Re-run every migration against an existing schema | 13 re-executed on fresh, 13 on upgraded; ledger unchanged |
-| Constraints | 498 constraints, 68 foreign keys, 0 unvalidated |
+| Fresh installation from an empty database | 17 migrations, 53 application tables (54 with the ledger) |
+| Upgrade from the recorded production baseline | 9 → 17 migrations; 36 → 53 tables |
+| Re-run every migration against an existing schema | 17 re-executed on fresh, 17 on upgraded; ledger unchanged |
+| Constraints | 571 constraints, 84 foreign keys, 0 unvalidated |
 | Synthetic records | 3 profiles, 3 attendance rows, 2 visitors, 3 giving rows, 2 biography sections |
-| Backup and restore | archive 143032 bytes; restored 49 tables, 18 rows, 13 migrations; **0 differences** |
+| Backup and restore | archive 166290 bytes; restored 53 tables, 19 rows, 17 migrations; **0 differences** |
 
 Every check, in order:
 
 ```
 PASS disposable PostgreSQL starts on loopback — postgres (PostgreSQL) 19.0
-PASS fresh install applies every migration through the application runner — 13 of 13 migrations recorded
-PASS fresh install creates the full schema — 49 application tables + schema_migrations = 50
+PASS fresh install applies every migration through the application runner — 17 of 17 migrations recorded
+PASS fresh install creates the full schema — 53 application tables + schema_migrations = 54
 PASS upgrade starts from the exact production state — 002_core, 003_engagement, 004_addenda, 005_content_integrity, 006_prayer_privacy, 007_owner_recovery, 008_event_media, 009_media_upload_sessions, 011_programme_confirmation
 PASS the rehearsed production state is the production schema, table for table — 36 tables, production 36
-PASS the runner applies exactly the pending migrations and nothing else — applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown
-PASS upgraded schema matches a fresh install table for table — 49 tables
-PASS every migration re-executes cleanly against an existing schema — 13 on fresh, 13 on upgraded
-PASS re-running leaves the ledger untouched — 13 rows
-PASS every constraint is validated — 498 constraints
-PASS foreign keys exist across the operational tables — 68 foreign keys
+PASS the runner applies exactly the pending migrations and nothing else — applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 019_service_and_visitor_integration
+PASS upgraded schema matches a fresh install table for table — 53 tables
+PASS 019 normalizes only the exact legacy schedules and preserves expected-visit consent — {"sunday_normalized":1,"wednesday_normalized":1,"custom_untouched":1,"other_timezone_untouched":1,"legacy_request_preserved":1}
+PASS every migration re-executes cleanly against an existing schema — 17 on fresh, 17 on upgraded
+PASS re-running leaves the ledger untouched — 17 rows
+PASS every constraint is validated — 571 constraints
+PASS foreign keys exist across the operational tables — 84 foreign keys
 PASS constraint rejects an attendance record for a session that does not exist — SQLSTATE 23503 (expected 23503)
 PASS constraint rejects giving of zero pesewas — SQLSTATE 23514 (expected 23514)
 PASS constraint rejects an unknown giving method — SQLSTATE 23514 (expected 23514)
 PASS constraint rejects an unknown attendance status — SQLSTATE 23514 (expected 23514)
+PASS constraint rejects visit-request consent without a contact method — SQLSTATE 23514 (expected 23514)
+PASS constraint rejects visit-request contact without follow-up consent — SQLSTATE 23514 (expected 23514)
 PASS constraint rejects two biography facts claiming the same code — SQLSTATE 23505 (expected 23505)
 PASS constraint rejects two profiles with the same email — SQLSTATE 23505 (expected 23505)
 PASS constraint rejects a profile with no email — SQLSTATE 23502 (expected 23502)
@@ -67,9 +71,17 @@ PASS published biography sections are approved and dated — 0 inconsistent row(
 PASS no published biography section cites a blocked fact — 0 inconsistent row(s)
 PASS biography revisions mirror their section — 0 inconsistent row(s)
 PASS giving totals sum to the seeded amount — 125000 pesewas across 3 categories
-PASS row level security is enabled on every protected table — 50 tables
+PASS row level security is enabled on every protected table — 54 tables
 PASS no RLS-enabled table is left with an owner-only policy gap — deny-by-default: RLS on, no policies, and the client grants revoked
 PASS anon and authenticated cannot read any table through the Data API roles — every table denied
+PASS a function created after the lockdown is born closed — postgres=X/postgres,service_role=X/postgres
+PASS anon, authenticated and PUBLIC are refused a function born after the lockdown — every call denied (42501)
+PASS the owner still calls the function born after the lockdown — 7
+PASS a table created by supabase_admin after the lockdown is born closed — service_role=arwdDxtm/supabase_admin,supabase_admin=arwdDxtm/supabase_admin
+PASS control: the pre-014 function carries client-role and PUBLIC execute grants — =X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres
+PASS the lockdown revokes client-role and PUBLIC execution on the existing function — postgres=X/postgres,service_role=X/postgres
+PASS anon, authenticated and PUBLIC are refused the existing function after the lockdown — every call denied (42501)
+PASS the owner — the application's connection — still calls the existing function — 42
 PASS permissions: super_admin holds every permission
 PASS permissions: super_admin may approve biography
 PASS permissions: super_admin may manage members
@@ -86,8 +98,8 @@ PASS restore matches the source: policies
 PASS restore matches the source: table grants
 PASS restore matches the source: constraints
 PASS restore matches the source: sequence positions
-PASS the restored database is identical to the source — 18 rows, 49 tables, 13 migrations
-PASS production is four migrations behind the code — 9 applied, 4 pending
+PASS the restored database is identical to the source — 19 rows, 53 tables, 17 migrations
+PASS recorded production baseline is 8 migrations behind the code — 9 applied in the recorded baseline, 8 pending
 ```
 
 ## 3. Consistency of the operational records
@@ -111,13 +123,13 @@ Giving totals: offering 5000 pesewas (1); seed 100000 pesewas (1); tithe 20000 p
 
 ## 4. RLS and roles
 
-- Row level security: **50 of 50** tables after the full migration set.
+- Row level security: **54 of 54** tables after the full migration set.
 - Policies: **0**. The design is deny-by-default: RLS on, no policy, and
   the client grants revoked — so there is no row a client role could reach even if a grant were
   restored by mistake.
 - Access matrix as `anon` and `authenticated`: every application table (the ledger is the
   owner's bookkeeping and is not part of the surface), read attempt each —
-  **49 tables × 2 roles = 98 attempts, all denied**.
+  **53 tables × 2 roles = 106 attempts, all denied**.
 
 ### Finding — what was open before `014_client_role_lockdown`
 
@@ -135,8 +147,8 @@ matrix above is entirely denied.
 
 ## 5. Permissions
 
-From the application's own `rbac.ts`: **33** permissions.
-Super Admin: 33. Content admin: 9.
+From the application's own `rbac.ts`: **35** permissions.
+Super Admin: 35. Content admin: 11.
 Member: 0.
 
 - PASS super_admin holds every permission
@@ -163,15 +175,13 @@ automated backups) still has to be run against the real database by an operator 
 
 ## 7. Remaining risks and blockers
 
-1. **Production is four migrations behind** — 010, 012, 013 and 014 have never been applied. Until
-   they are, the Data API roles can potentially reach the church's existing tables exactly as
-   described in §4 — the rehearsal measured that state.
+1. **The recorded baseline is 8 migrations behind the current schema** — `010_message_delivery`, `012_church_operations`, `013_pastor_biography`, `014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`, `017_announcement_revision`, `019_service_and_visitor_integration`. Re-read the live ledger before release; this run did not inspect production. The pre-014 rehearsal demonstrates the exposure that baseline had on 2026-12-03.
 2. **No automated backups on Supabase Free.** The manual `pg_dump` procedure in
    `docs/OPERATIONS.md` is the backup. It is Windows/PowerShell and has not been run in this
    rehearsal; the rehearsal exercised the same dump/restore primitives on Linux.
-3. **`012` tightens `testimonies`.** Checked read-only on production on the day of this run:
-   the table holds **0 rows** and has no `author_name` column yet, so the `NOT NULL` and CHECK
-   additions cannot fail there today. On any other database with rows, preflight them first:
+3. **`012` tightens `testimonies`.** In the recorded baseline observed 2026-12-03,
+   the table held **0 rows** and had no `author_name` column. Re-check the live database before applying it.
+   On any database with rows, preflight them first:
    `SELECT count(*) FROM public.testimonies WHERE author_name IS NULL OR status NOT IN ('submitted','approved','published','private','rejected');`
    — it must return 0. Also confirm `testimonies_status` does not already exist before 012 runs.
 4. **The two PostgreSQL builds available here cannot do both jobs**: the TLS-capable build has no
@@ -187,15 +197,16 @@ automated backups) still has to be run against the real database by an operator 
 Nothing here has been done. It is the plan this rehearsal supports, and each step is reversible up
 to the point the next begins.
 
-1. **Preflight, read-only.** Confirm the project is awake; run `npm run db:preflight`; confirm the
-   ledger still reads `002…009 + 011`; run the `testimonies` preflight query from §7.3 and confirm 0.
+1. **Preflight, read-only.** Confirm the project is awake; run `npm run db:release-check` and
+   `npm run db:preflight`; reconcile the live ledger with the recorded `002…009 + 011` baseline;
+   run the `testimonies` preflight query from §7.3 and confirm 0. Apply 019's exact-row review too.
 2. **Take a backup first.** Follow `docs/OPERATIONS.md` (Windows, `pg_dump`, SHA-256, restore into a
    scratch cluster and compare). Do not proceed without a restore that matched.
 3. **Apply migrations once, from one place:** `npm run db:migrate` with `DATABASE_URL` set to
-   production. The runner applies, in order, exactly the four pending migrations — `010`,
-   `012`, `013`, `014` — each in its own transaction with its ledger row.
-4. **Verify immediately, read-only:** ledger has 50 rows
-   (`13` migrations); `public` holds 49 application
+   production. The runner applies, in order, exactly the 8 pending migrations —
+   `010_message_delivery`, `012_church_operations`, `013_pastor_biography`, `014_client_role_lockdown`, `015_programme_promotion_audio`, `016_academy_ai_and_best_scores`, `017_announcement_revision`, `019_service_and_visitor_integration` — each in its own transaction with its ledger row.
+4. **Verify immediately, read-only:** ledger has 54 rows
+   (`17` migrations); `public` holds 53 application
    tables; every table has `relrowsecurity = true`; `anon`/`authenticated` hold no grant on any table;
    the site's public pages and sign-in still work.
 5. **Rollback.** Because each migration commits atomically with its ledger row, a failure leaves
@@ -206,7 +217,8 @@ to the point the next begins.
 ## 9. Reproducing this
 
 ```bash
-npm i --no-save embedded-postgres     # TLS-capable server; pg_dump comes from a local PostgreSQL 16
+npm i --no-save --package-lock=false embedded-postgres
+python3 -m venv /tmp/pgenv && /tmp/pgenv/bin/pip install pgserver  # dump/restore tools
 node scripts/staging/rehearsal.mjs    # writes docs/reviews/staging/latest.json
 node --experimental-strip-types --no-warnings --import ./scripts/register.mjs scripts/staging/report.ts
 ```

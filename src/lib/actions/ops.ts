@@ -13,7 +13,7 @@
  * a second copy of the sensitive data.
  */
 import { revalidatePath } from "next/cache";
-import { q, queryOne } from "@/lib/db";
+import { q, queryOne, transaction } from "@/lib/db";
 import { getActor } from "@/lib/auth/session";
 import { actionErrorMessage } from "@/lib/auth/guards";
 import { recordActivity } from "@/lib/audit";
@@ -48,6 +48,7 @@ import {
   receiptNumber,
   validateGivingInput,
 } from "@/lib/ops/finance";
+import { registerVisitRequestRecord } from "@/lib/ops/visit-request-registration";
 
 export interface OpsState {
   ok: boolean;
@@ -290,6 +291,49 @@ export async function recordVisitor(
     revalidatePath(`/admin/visitors/${saved.id}`);
     revalidatePath("/admin/reports");
     return { ok: true, message: "Visitor recorded. Their card is on the register." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function registerVisitRequest(
+  _prev: OpsState | null,
+  formData: FormData,
+): Promise<OpsState> {
+  try {
+    const actor = await guard("visitors.manage");
+    const result = await transaction((tx) =>
+      registerVisitRequestRecord({
+        requestId: text(formData, "requestId"),
+        actualFirstVisitOn: text(formData, "actualFirstVisitOn"),
+        createdBy: actor.id,
+        store: { query: tx.query },
+      }),
+    );
+    if (!result.ok) return result;
+
+    if (!result.alreadyLinked) {
+      await recordActivity(actor, {
+        action: "visit.request_registered",
+        entityType: "visit_request",
+        entityId: text(formData, "requestId"),
+        // The register link and request id are enough; no personal details in the log.
+        summary: result.returnVisitRecorded
+          ? "Visit request linked and the return visit recorded"
+          : "Visit request linked to the guest register",
+      });
+    }
+    revalidatePath("/admin/visitors");
+    revalidatePath(`/admin/visitors/${result.visitorId}`);
+    revalidatePath("/admin/reports");
+    return {
+      ok: true,
+      message: result.alreadyLinked
+        ? "This request was already linked to the guest register."
+        : result.returnVisitRecorded
+          ? "The return visit was recorded and the request was linked to the existing guest card."
+          : "The actual visit was added to the guest register and the request was linked.",
+    };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }

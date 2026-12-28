@@ -42,7 +42,7 @@ export const BASELINE_MIGRATIONS = [
  * rehearsal refuses to run, because a rehearsal that verifies a different
  * release set than the one that would be applied is worse than no rehearsal.
  *
- * `017_announcement_revision` is additive — one `NOT NULL DEFAULT 0` column on
+ * `017_announcement_revision` and `019_service_and_visitor_integration` are additive — one `NOT NULL DEFAULT 0` column on
  * `announcements` plus its CHECK — and creates no table, so it has nothing to
  * close and nothing for the baseline to carry. It is pending, like the rest.
  */
@@ -54,6 +54,7 @@ export const PENDING_MIGRATIONS = [
   "015_programme_promotion_audio",
   "016_academy_ai_and_best_scores",
   "017_announcement_revision",
+  "019_service_and_visitor_integration",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;
