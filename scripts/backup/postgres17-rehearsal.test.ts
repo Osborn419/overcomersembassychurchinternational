@@ -166,7 +166,7 @@ test("the ledger parser accepts exactly nine and rejects missing, extra and dupl
 const REAL_OUTPUT = [
   "OECI release check",
   "ledger:   9 migration(s) recorded",
-  "pending:  010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 019_service_and_visitor_integration, 020_media_promotions",
+  "pending:  010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 018_payments_google_auth_password_reset, 019_service_and_visitor_integration, 020_media_promotions",
   "",
 ].join("\n");
 

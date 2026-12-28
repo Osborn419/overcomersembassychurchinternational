@@ -45,6 +45,7 @@ export const FAQ_CATEGORIES = [
 export const GIVING_CATEGORIES = [
   { value: "tithe", label: "Tithe" },
   { value: "offering", label: "Offering" },
+  { value: "donation", label: "Donation" },
   { value: "seed", label: "Seed" },
   { value: "building", label: "Building fund" },
   { value: "welfare", label: "Welfare" },

@@ -18,6 +18,7 @@
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { q } from "@/lib/db";
+import { paymentConfig } from "@/lib/payments/config";
 import {
   GIVING_CATEGORIES,
   PAYMENT_METHODS,
@@ -28,7 +29,14 @@ import {
 export { GIVING_CATEGORIES, PAYMENT_METHODS };
 export type { GivingCategory, PaymentMethod };
 
-export type GivingStatus = "recorded" | "pending" | "verified" | "failed";
+export type GivingStatus =
+  | "recorded"
+  | "pending"
+  | "verified"
+  | "failed"
+  | "cancelled"
+  | "expired"
+  | "refunded";
 
 export type GivingRecord = {
   id: string;
@@ -219,23 +227,31 @@ export async function pendingGivingCount(): Promise<number> {
 export type ProviderStatus = {
   configured: boolean;
   reason: string;
-  /** Never true in this release: the church has no merchant account yet. */
-  liveCheckoutEnabled: false;
+  /**
+   * True only when a live-mode provider is fully configured AND the owner has
+   * explicitly approved live checkout (PAYMENTS_LIVE_ENABLED=1). Test/mock
+   * modes never set this.
+   */
+  liveCheckoutEnabled: boolean;
+  /** "disabled" | "test" | "live" | "mock" — from src/lib/payments/config.ts. */
+  mode: "disabled" | "test" | "live" | "mock";
+  provider: string | null;
 };
 
 /**
- * Reported to the admin screen and the public giving page. The church has not
- * supplied a merchant account, so the honest answer is "not configured" and the
- * public page keeps its "no online payment" copy.
+ * Reported to the admin screen and the public giving page. Delegates to the
+ * provider-independent payments configuration (src/lib/payments/config.ts):
+ * with no merchant account the honest answer is "not configured" and the
+ * public page keeps its manual-Mobile-Money copy.
  */
 export function providerStatus(env: Record<string, string | undefined> = process.env): ProviderStatus {
-  const configured = Boolean(env.GIVING_PROVIDER_KEY && env.GIVING_WEBHOOK_SECRET);
+  const config = paymentConfig(env);
   return {
-    configured,
-    reason: configured
-      ? "Provider keys are present, but live checkout stays disabled until the church approves it."
-      : "No merchant account has been supplied, so online payment is not offered.",
-    liveCheckoutEnabled: false,
+    configured: config.mode !== "disabled",
+    reason: config.reason,
+    liveCheckoutEnabled: config.mode === "live",
+    mode: config.mode,
+    provider: config.provider,
   };
 }
 

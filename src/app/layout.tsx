@@ -50,7 +50,7 @@ export const metadata: Metadata = {
       { url: "/icons/favicon-96.png", sizes: "96x96", type: "image/png" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-      { url: "/icons/logo-mark.svg", sizes: "any", type: "image/svg+xml" },
+      { url: "/icons/oeci-symbol.svg", sizes: "any", type: "image/svg+xml" },
     ],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     shortcut: ["/favicon.ico"],

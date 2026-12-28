@@ -35,6 +35,15 @@ test("the Embassy gallery uses the daytime derivative and its actual dimensions"
   assert.match(gallery, /height: 1204/);
   assert.match(gallery, /bright daylight/);
   assert.doesNotMatch(gallery, /at night, lit doorway/);
+
+  const galleryPhoto = await readFile(
+    new URL("../../public/images/people/church-premises.webp", import.meta.url),
+  );
+  assert.equal(
+    sha(galleryPhoto),
+    "11e01d702c3466b1d9a5bc5435bcc7fc717d4cfc6c12d6ccf7cd0b80c644e292",
+    "the gallery must retain the verified sunny daytime derivative",
+  );
 });
 
 test("no enhanced candidate is referenced by the site", async () => {
