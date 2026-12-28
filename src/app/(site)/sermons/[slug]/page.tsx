@@ -4,11 +4,10 @@ import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { publicPageMetadata } from "@/lib/site-metadata";
-import { AwaitingConfirmation, Badge } from "@/components/ui";
+import { Badge } from "@/components/ui";
 import { getSermonNoteBySlug, getSermons } from "@/lib/content";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
-import { PENDING_VERIFICATION } from "@/lib/church";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
 import { getAudioForSermonSlug } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
@@ -53,8 +52,6 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
    * is changed.
    */
   const isSummaryNote = !sermon.preacher && Boolean(sermon.summary);
-  // A draft that exists only in a review build. Not an approval state.
-  const isDraftNote = isSummaryNote && !sermon.isPublished;
   const { lead, blocks } = noteParts(sermon.summary);
 
   return (
@@ -87,11 +84,6 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]" />
                 Sermon summary
               </span>
-              {isDraftNote && (
-                <span className="inline-flex items-center rounded-full border border-rule bg-subtle px-3 py-1.5 text-[10.5px] font-semibold text-muted">
-                  Draft
-                </span>
-              )}
             </div>
           )}
 
@@ -127,10 +119,23 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 <audio controls preload="metadata" src={sermon.audioUrl} className="w-full" />
               </div>
             ) : (
-              <AwaitingConfirmation
-                subject="Recording not yet published"
-                needs={`No ${sermon.mediaStatus === "awaiting_asset" ? "recording" : "media asset"} has been supplied for this message yet.`}
-              />
+              /* A message whose recording has not been finished yet shows the
+                 notes as the substance of the page, with one calm line rather
+                 than an internal status label. Nothing is claimed to be
+                 playable. */
+              <div className="rounded-[16px] border border-rule bg-subtle px-5 py-6">
+                <p className="text-[14px] font-semibold text-fg">The recording is on its way</p>
+                <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                  The written notes for this message are below. Check back soon for the audio,
+                  or join us in person at our next gathering.
+                </p>
+                <Link
+                  href="/services"
+                  className="mt-4 inline-flex text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4"
+                >
+                  See our service times
+                </Link>
+              </div>
             )}
 
             {linkedAudio.length > 0 && (
@@ -236,11 +241,6 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
             </div>
           )}
 
-          <AwaitingConfirmation
-            compact
-            subject={PENDING_VERIFICATION.media.subject}
-            needs="The church has not supplied its official channel links yet."
-          />
         </aside>
       </div>
     </>

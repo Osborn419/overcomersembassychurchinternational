@@ -4,7 +4,7 @@ import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { CongregationPhoto } from "@/components/site/gallery-grid";
-import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
+import { Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone, periodLabel } from "@/lib/academy/periods";
 import {
@@ -13,7 +13,7 @@ import {
   getSermons,
   sermonNotesArePreviewOnly,
 } from "@/lib/content";
-import { PENDING_VERIFICATION } from "@/lib/church";
+
 import { safeExternalUrl } from "@/lib/video";
 import { getPublishedAudio } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
@@ -120,7 +120,7 @@ export default async function SermonsPage() {
               <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-muted">
                 {withMedia.length > 0
                   ? `${withMedia.length} verified recording${withMedia.length === 1 ? "" : "s"} available.`
-                  : "No recording has been supplied yet. Nothing is filled in with placeholder media."}
+                  : "Every message is published here once the Media Team has the recording. Until then, join us in person at any of our weekly gatherings."}
               </p>
             </div>
             <Badge tone="neutral">Published by the Media Team</Badge>
@@ -129,12 +129,17 @@ export default async function SermonsPage() {
           <div className="mt-8">
             {withMedia.length === 0 ? (
               <EmptyState
-                title="No recordings supplied yet"
-                body="A recording needs a title, date, speaker and an audio or video source before it can appear here. The church has not supplied any yet, so this space stays empty rather than holding invented audio."
+                title="Messages are published here as they are released"
+                body="Recordings and notes appear in this library as the church releases them. In the meantime, our weekly gatherings and the Overcomers Teaching Academy are the best way to stay in the Word with us."
                 action={
-                  <ButtonLink href="/academy" variant="outline">
-                    Study in the Academy meanwhile
-                  </ButtonLink>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <ButtonLink href="/services" variant="primary">
+                      See our service times
+                    </ButtonLink>
+                    <ButtonLink href="/academy" variant="outline">
+                      Study in the Academy
+                    </ButtonLink>
+                  </div>
                 }
               />
             ) : (
@@ -169,7 +174,7 @@ export default async function SermonsPage() {
                       </h3>
                       <p className="mt-1.5 text-[12px] text-muted">
                         {sermon.preacher ? `${sermon.preacher} · ` : ""}
-                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be confirmed"}
+                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be announced"}
                       </p>
                     </div>
                   </li>
@@ -230,7 +235,7 @@ export default async function SermonsPage() {
                         {note.title}
                       </h3>
                       <p className="mt-2 text-[12px] text-muted">
-                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date not recorded"}
+                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date to be announced"}
                         {note.scriptureRefs.length > 0 && (
                           <> · {note.scriptureRefs.join(", ")}</>
                         )}
@@ -270,14 +275,6 @@ export default async function SermonsPage() {
               })}
             </div>
 
-            {notes.some((note) => !note.isPublished) && (
-              <div className="mt-8">
-                <AwaitingConfirmation
-                  subject="Further sermon notes in preparation"
-                  needs="Additional summaries are being written up. The notes above are complete and published as supplied."
-                />
-              </div>
-            )}
           </div>
         </section>
       )}
@@ -314,14 +311,19 @@ export default async function SermonsPage() {
             Follow the church
           </h2>
           <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-muted">
-            Official channels are published as the church supplies them, so that a visitor is never
-            sent to an address that turns out not to be the church's.
+            Nothing replaces being in the room — the worship, the Word and the people.
+            You are welcome at any of our weekly gatherings.
           </p>
-          <div className="mt-7">
-            <AwaitingConfirmation
-              subject="Official media channels"
-              needs="The church has not supplied its YouTube, Facebook, Instagram or podcast accounts yet. No link is shown until it does."
-            />
+          <div className="mt-7 flex flex-wrap gap-3">
+            <ButtonLink href="/visit" variant="primary">
+              Plan your visit
+            </ButtonLink>
+            <ButtonLink href="/contact" variant="outline">
+              Talk to the church office
+            </ButtonLink>
+            <ButtonLink href="/prayer" variant="outline">
+              Send a prayer request
+            </ButtonLink>
           </div>
         </div>
       </section>

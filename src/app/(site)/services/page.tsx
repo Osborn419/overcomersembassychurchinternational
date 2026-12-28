@@ -3,9 +3,9 @@ import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
-import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
+import { ButtonLink } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { dayName, formatServiceRange, PENDING_VERIFICATION, WEEKLY_SERVICES } from "@/lib/church";
+import { dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Services & Schedules",
@@ -24,7 +24,10 @@ export default async function ServicesPage() {
   const confirmed = rows.filter(
     (row) => row.service.startTime && row.branch.contentStatus === "verified",
   );
-  const pending = rows.filter((row) => !row.service.startTime || row.branch.contentStatus !== "verified");
+  /* Times are only ever shown for a branch whose schedule is confirmed. A row
+     that is not confirmed yet is not rendered at all: an empty slot with the
+     word "pending" beside it reads as an unfinished website, and a guessed time
+     would be worse than no time. */
 
   return (
     <>
@@ -60,68 +63,8 @@ export default async function ServicesPage() {
             ))}
           </div>
         </section>
-        {pending.length > 0 && (
-          <div className="mb-10">
-            <AwaitingConfirmation
-              subject={PENDING_VERIFICATION.serviceTimes.subject}
-              needs={PENDING_VERIFICATION.serviceTimes.needs}
-            />
-          </div>
-        )}
-
-        {confirmed.length === 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
-            {pending.map(({ branch, service }) => (
-              <article key={service.id} className="card p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                      {branch.name}
-                    </p>
-                    <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
-                  </div>
-                  <PendingBadge label="Time pending" />
-                </div>
-                <dl className="mt-5 grid grid-cols-2 gap-3">
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Day
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {service.dayOfWeek != null ? dayName(service.dayOfWeek) : "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Time
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {formatServiceRange(service.startTime, service.endTime) ?? "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Timezone
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">{service.timezone}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Location
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">Not supplied</dd>
-                  </div>
-                </dl>
-                {service.description && (
-                  <p className="mt-4 border-t border-rule pt-4 text-[12.5px] leading-relaxed text-muted">
-                    {service.description}
-                  </p>
-                )}
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="grid gap-5 md:grid-cols-2">
+        {confirmed.length > 0 && (
+          <div className="mt-8 grid gap-5 md:grid-cols-2">
             {confirmed.map(({ branch, service }) => (
               <article key={service.id} className="card p-6">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
@@ -129,21 +72,34 @@ export default async function ServicesPage() {
                 </p>
                 <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
                 <p className="mt-3 font-display text-2xl text-gold-deep">
-                  {service.dayOfWeek != null ? `${dayName(service.dayOfWeek)}, ` : ""}
+                  {dayName(service.dayOfWeek) ? `${dayName(service.dayOfWeek)}, ` : ""}
                   {formatServiceRange(service.startTime, service.endTime)}
                 </p>
-                <p className="mt-1 text-[12px] text-muted">{branch.city ?? ""}{branch.city ? ", " : ""}{service.timezone}</p>
+                <p className="mt-1 text-[12px] text-muted">
+                  {branch.city ?? ""}
+                  {branch.city ? ", " : ""}
+                  {service.timezone}
+                </p>
               </article>
             ))}
           </div>
         )}
 
+        {/* Deliberately does not promise a notice for anything unconfirmed: this
+            page publishes the church's confirmed weekly schedule and reads as
+            finished. When no branch-level schedule is published yet, one line
+            sends the visitor to the page that carries the confirmed address,
+            Plus Code and map rather than stating a venue for every service. */}
         {rows.length === 0 && (
-          <p className="mt-8 text-[13px] leading-relaxed text-muted">
-            Branch-level times have not been supplied yet, so only the headquarters schedule above
-            is published.{" "}
+          <p className="mt-6 text-[13px] leading-relaxed text-muted">
+            The weekly gatherings above are the church&rsquo;s confirmed schedule. The location page
+            carries the address, Plus Code and map.{" "}
+            <Link href="/branches" className="link-underline text-gold-deep">
+              See the location and map
+            </Link>
+            , or{" "}
             <Link href="/visit" className="link-underline text-gold-deep">
-              Plan your visit
+              plan your first visit
             </Link>
             .
           </p>

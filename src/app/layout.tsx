@@ -11,7 +11,7 @@ import { churchJsonLd, websiteJsonLd } from "@/lib/structured-data";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
   title: {
-    default: `${CHURCH.name} — ${CHURCH.motto}`,
+    default: "Overcomers Embassy Church International | Sakumono, Accra",
     template: `%s · ${CHURCH.shortName}`,
   },
   description:
@@ -35,12 +35,25 @@ export const metadata: Metadata = {
     title: CHURCH.shortName,
     statusBarStyle: "black-translucent",
   },
+  /*
+   * Site identity. The symbol is the standalone mark — transparent, no tile —
+   * and every entry below points at the same drawn geometry at a different
+   * size, so the tab, the home-screen icon and the search result are one logo.
+   * `favicon.ico` is named explicitly because browsers still request /favicon.ico
+   * unprompted; without it that request would 404 on every cold visit.
+   */
   icons: {
     icon: [
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/favicon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/icons/favicon-96.png", sizes: "96x96", type: "image/png" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/logo-mark.svg", sizes: "any", type: "image/svg+xml" },
     ],
-    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    shortcut: ["/favicon.ico"],
   },
   openGraph: {
     type: "website",

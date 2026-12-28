@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { LogoMark } from "@/components/brand/logo";
 
 /* Shared, server-renderable UI primitives. Small on purpose: fast on slow networks. */
 
@@ -31,7 +32,15 @@ export function Badge({
   );
 }
 
-export function PendingBadge({ label = "Not supplied yet" }: { label?: string }) {
+/**
+ * A neutral accent chip for a value that will be announced in due course.
+ *
+ * The label must be written in the site's own voice (for example "Confirming
+ * the schedule") — it is never a project-management status. The warn tone
+ * exists only for genuinely unavoidable "not yet announced" cases and never
+ * carries the words "not supplied", "outstanding" or "not implemented".
+ */
+export function PendingBadge({ label = "Confirming details" }: { label?: string }) {
   return (
     <Badge tone="pending">
       <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-warn-bg0" />
@@ -85,13 +94,16 @@ export function EmptyState({
 }) {
   return (
     <div className="card flex flex-col items-center px-6 py-14 text-center">
+      {/*
+        The church's own mark, not a generic "+" glyph. An empty state is often
+        the first thing a visitor sees in a new section, and a medical-looking
+        plus sign in a gold circle read as a missing-image icon.
+      */}
       <div
         aria-hidden
-        className="mb-4 flex h-11 w-11 items-center justify-center rounded-full border border-rule bg-subtle text-gold-deep"
+        className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-rule bg-subtle text-gold-deep"
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M12 3v18M3 12h18" strokeLinecap="round" />
-        </svg>
+        <LogoMark size={22} decorative />
       </div>
       <h2 className="text-lg text-fg">{title}</h2>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">{body}</p>
@@ -101,11 +113,14 @@ export function EmptyState({
 }
 
 /**
- * Empty-state panel for information the church has not supplied.
+ * A professional public-facing notice for information that will be announced
+ * in due course.
  *
- * This is deliberately *not* an approval notice. It exists so a missing value is
- * shown as missing instead of being invented; it must never imply that something
- * the church already sent is waiting for its sign-off.
+ * It exists so a missing value is shown as "to be announced" instead of being
+ * invented — but it is written in the voice of the public site, never as a
+ * project-management status. It must not use the words "not supplied",
+ * "outstanding", "not implemented" or "awaiting completion", and it must never
+ * imply that something the church already sent is waiting for its sign-off.
  */
 export function AwaitingConfirmation({
   subject,
@@ -123,12 +138,15 @@ export function AwaitingConfirmation({
       }`}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <PendingBadge />
+        <Badge tone="gold">
+          <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-[color:var(--t-accent)]" />
+          To be announced
+        </Badge>
         <span className="text-sm font-semibold text-fg">{subject}</span>
       </div>
       <p className="mt-2 text-[13px] leading-relaxed text-muted">{needs}</p>
       <p className="mt-2 text-[11px] font-medium uppercase tracking-[0.16em] text-[color:var(--t-accent)]">
-        Nothing is invented to fill this space
+        Announced as soon as it is confirmed
       </p>
     </div>
   );

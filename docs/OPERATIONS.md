@@ -1146,7 +1146,7 @@ the images it optimises are the ones committed under `public/`.
 
 That is a statement about **this configuration and these inputs**, not a proof
 that every conceivable path into libvips has been enumerated. `sharp` is also
-invoked directly by `scripts/build-icons.mjs` and `scripts/build-portraits.mjs`,
+invoked directly by `scripts/build-brand-assets.mjs` and `scripts/build-portraits.mjs`,
 which run locally against committed or owner-supplied files. If a future change
 adds an upload handler, a remote image pattern, or any endpoint that decodes
 attacker-supplied image bytes, treat these advisories as live and re-assess

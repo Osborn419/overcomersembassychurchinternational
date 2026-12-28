@@ -89,8 +89,8 @@ export default async function EventsPage() {
           {list.length === 0 ? (
             <div className="mt-8">
               <EmptyState
-                title="No upcoming programmes are confirmed"
-                body="Dates appear here as soon as the church fixes them. Nothing is invented to fill the space."
+                title="No programmes are scheduled right now"
+                body="Our programme calendar is published as each gathering is confirmed. Between programmes, our weekly services run as normal — you are always welcome."
                 action={<ButtonLink href="/visit" variant="outline">Plan a Sunday visit instead</ButtonLink>}
               />
             </div>

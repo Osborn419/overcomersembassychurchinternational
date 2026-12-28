@@ -342,7 +342,7 @@ Sequence once the gate clears and you confirm:
 | 1 | Process files on copies: strip EXIF, resize, convert to WebP, write alt text |
 | 2 | Place under `public/images/` at the paths in §5 |
 | 3 | Update `src/components/brand/logo.tsx` to render the official mark; set state `official` |
-| 4 | Regenerate `public/icons/*` and `og-image.jpg` from the official mark via `scripts/build-icons.mjs` |
+| 4 | Regenerate `public/icons/*` and `og-image.jpg` from the official mark via `npm run brand` (`scripts/build-brand-assets.mjs`) |
 | 5 | Wire the portrait into home "Our shepherd" and `/about`; remove the public `PendingBadge` |
 | 6 | Add the gallery strip — only once ≥4 approved photographs exist |
 | 7 | Record provenance in `docs/CONTENT-CHECKLIST.md` |

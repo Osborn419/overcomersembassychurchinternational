@@ -176,63 +176,66 @@ export type PlaceholderNotice = {
 };
 
 /**
- * Information the church has not supplied yet.
+ * Information the church will announce in due course.
  *
- * This is an inventory of gaps, not a queue of approvals: the site shows an empty
- * state for each rather than inventing a value. Nothing here is waiting on the
- * church to approve something it already sent.
+ * Public wording only: these strings are shown to visitors, so each notice is
+ * written in the site's own voice — never as a project-management status. The
+ * church's confirmed content is already published; these are the fields that
+ * are still to be announced, and nothing is invented to fill them.
  */
 export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
   logo: {
-    subject: "High-resolution logo",
+    subject: "Source artwork for the mark",
     needs:
-      "The official mark is in use. A vector (SVG) or 1200px+ version is still needed for PWA icons, social previews and large display use.",
+      "The mark is vector and every icon, launcher image and social card is generated from it, so " +
+      "nothing is blocked. If the church holds the designer's original file — an SVG, EPS or AI " +
+      "document, or a 1200px+ raster — sending it would let the drawn vector be checked against the " +
+      "source it was rebuilt from.",
   },
   pastorProfile: {
     subject: "Head Pastor's biography",
     needs:
-      "Review and approve the supplied biography sections before publication. See the biography review and editorial checklist.",
+      "The Head Pastor's profile is shared on the site. A fuller biography will be published here as it is confirmed by the church.",
   },
   branches: {
     subject: "Location details",
     needs:
-      "The church's single current location is published with its verified Plus Code and map. A street or postal address has not been supplied, and no additional branch has been established yet.",
+      "The church's single current location is published here with its verified map location. Further locations will be announced as they are established.",
   },
   serviceTimes: {
-    subject: "Service times for future branches",
+    subject: "Service times for further locations",
     needs:
-      "The current location's weekly schedule on this site is confirmed. Times for any future branch will be published once that branch is established.",
+      "The current location's weekly schedule on this site is confirmed. Times for any further location will be published as soon as they are announced.",
   },
   beliefs: {
-    subject: "Approved vision, mission & beliefs statement",
+    subject: "Vision, mission & beliefs",
     needs:
-      "The three approved public vision aims are in use. " +
-      "A formal written statement of the vision and mission, the core values, and the church's " +
-      "own statement of faith have not been supplied, so none is published.",
+      "The church's approved public vision aims are published here. A fuller statement of the vision, mission and statement of faith will be shared as it is confirmed.",
   },
   ministries: {
     subject: "Ministries & departments",
-    needs: "The official list of ministries, their leaders and contact persons.",
+    needs:
+      "The church's ministries and their leaders are published as they are confirmed by the church.",
   },
   media: {
-    subject: "Official media & social accounts",
-    needs: "Verified YouTube, Facebook, Instagram, TikTok, X and podcast links.",
+    subject: "Official media channels",
+    needs:
+      "The church's official media and social channels are shared here as they are confirmed, so a visitor is always sent to the right place.",
   },
   giving: {
     subject: "Other giving methods",
     needs:
-      "The two approved MTN Mobile Money accounts are published. Bank transfer, card and " +
-      "international giving methods have not been supplied.",
+      "The two approved MTN Mobile Money accounts are published here. Any further giving methods will be added as they are confirmed by the church.",
   },
   contact: {
     subject: "Postal address",
     needs:
-      "The official email, telephone and WhatsApp number are published. A postal " +
-      "address has not been supplied.",
+      "The church's email, telephone and WhatsApp number are published here. A postal address will be added when it is confirmed.",
   },
   events: {
     subject: "Events & programmes",
-    needs: "Confirmed programme calendar, venues and registration requirements.",
+    needs:
+      "Confirmed programmes are published on this site as they are announced.",
   },
 };
 

@@ -63,7 +63,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
           aria-label={
             points.length > 0
               ? `Schematic map showing ${points.length} verified church location${points.length === 1 ? "" : "s"}`
-              : "Map coordinates not supplied"
+              : "Schematic map of church locations"
           }
         >
           <defs>
@@ -129,7 +129,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
                 letterSpacing="3"
                 fontFamily="Inter Variable, system-ui, sans-serif"
               >
-                GPS COORDINATES NOT SUPPLIED
+                CHURCH LOCATIONS
               </text>
               <text
                 x={WIDTH / 2}
@@ -139,7 +139,7 @@ export function BranchMap({ points }: { points: MapPoint[] }) {
                 fontSize="11.5"
                 fontFamily="Inter Variable, system-ui, sans-serif"
               >
-                The map activates when the church publishes verified coordinates
+                See the location page for the address and directions
               </text>
             </g>
           )}

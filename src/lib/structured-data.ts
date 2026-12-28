@@ -15,6 +15,7 @@
 import { CHURCH, WEEKLY_SERVICES, dayName } from "./church";
 import { MAPS_PLACE_URL, SUNDAY_VENUE, SUNDAY_VENUE_FULL } from "./confirmed-programmes";
 import { siteUrl } from "./env";
+import { ORGANISATION_LOGO } from "./assets";
 import { absoluteUrl } from "./site-metadata";
 import { displayProgrammeTitle, type Programme } from "./programmes";
 
@@ -82,7 +83,7 @@ export function churchJsonLd(): Record<string, unknown> {
     slogan: CHURCH.motto,
     description: CHURCH.mottoLong,
     url: `${siteUrl()}/`,
-    logo: `${siteUrl()}/brand/oeci-mark.svg`,
+    logo: `${siteUrl()}${ORGANISATION_LOGO}`,
     image: `${siteUrl()}/og-image.jpg`,
     telephone: CHURCH.contact.phoneDial,
     email: CHURCH.contact.email,
