@@ -13,7 +13,8 @@ import {
 } from "@/lib/content";
 import { safeExternalUrl } from "@/lib/video";
 import { getPublishedAudio } from "@/lib/audio";
-import { AudioPlayerCard } from "@/components/audio/audio-player";
+import { AudioPlayerCard, AudioPlayerForUrl } from "@/components/audio/audio-player";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
 import { bannerFor, currentStream } from "@/lib/ops/live";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -68,6 +69,7 @@ export default async function SermonsPage() {
           </div>
         }
       />
+      <PromotionPlacements slot="sermons_sidebar" />
 
       {/* --------------------------------------------------------- live state */}
       {/*
@@ -136,8 +138,10 @@ export default async function SermonsPage() {
               <ul className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {withMedia.map((sermon) => (
                   <li key={sermon.id} className="card card-hover group overflow-hidden">
-                    <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-band">
-                      <div className="absolute inset-0 bg-[radial-gradient(80%_80%_at_50%_20%,var(--t-band-soft),var(--t-band))]" />
+                    <div className={safeExternalUrl(sermon.videoUrl) ? "relative flex aspect-video items-center justify-center overflow-hidden bg-band" : "relative"}>
+                      {safeExternalUrl(sermon.videoUrl) && (
+                        <div className="absolute inset-0 bg-[radial-gradient(80%_80%_at_50%_20%,var(--t-band-soft),var(--t-band))]" />
+                      )}
                       {safeExternalUrl(sermon.videoUrl) ? (
                         <a
                           href={safeExternalUrl(sermon.videoUrl) as string}
@@ -147,14 +151,18 @@ export default async function SermonsPage() {
                         >
                           Watch message
                         </a>
-                      ) : (
-                        <audio
-                          controls
-                          preload="none"
-                          src={sermon.audioUrl ?? undefined}
-                          className="relative w-11/12"
+                      ) : sermon.audioUrl ? (
+                        <AudioPlayerForUrl
+                          audioUrl={sermon.audioUrl}
+                          title={sermon.title}
+                          id={sermon.id}
+                          slug={sermon.slug}
+                          description={sermon.summary}
+                          speaker={sermon.preacher}
+                          recordedOn={sermon.preachedOn}
+                          category="sermon"
                         />
-                      )}
+                      ) : null}
                     </div>
                     <div className="p-5">
                       <h3 className="font-display text-lg leading-snug text-fg">

@@ -77,7 +77,7 @@ const PRODUCTION_BASELINE = [
 const FULL_RELEASE = MIGRATIONS.map(({ name }) => name);
 const RELEASE_ADDITIONS = FULL_RELEASE.filter((name) => !PRODUCTION_BASELINE.includes(name));
 
-test("accepts the unchanged production baseline and the complete release through 019", () => {
+test("accepts the unchanged production baseline and the complete release through 020", () => {
   assert.equal(PRODUCTION_BASELINE.length, 9);
   assert.deepEqual(assertLedgerState([...PRODUCTION_BASELINE].reverse()), { ok: true, state: "9 migrations" });
 
@@ -85,19 +85,19 @@ test("accepts the unchanged production baseline and the complete release through
   assert.deepEqual([...KNOWN_LEDGER_STATES[0]].sort(), [...PRODUCTION_BASELINE].sort());
   assert.deepEqual([...RELEASE_ADDITIONS].sort(), [...RELEASE_MIGRATIONS].sort());
   assert.deepEqual([...KNOWN_LEDGER_STATES[1]].sort(), [...FULL_RELEASE].sort());
-  assert.equal(FULL_RELEASE.length, 17);
-  assert.equal(FULL_RELEASE.at(-1), "019_service_and_visitor_integration");
-  assert.deepEqual(assertLedgerState([...FULL_RELEASE].reverse()), { ok: true, state: "17 migrations" });
+  assert.equal(FULL_RELEASE.length, 18);
+  assert.equal(FULL_RELEASE.at(-1), "020_media_promotions");
+  assert.deepEqual(assertLedgerState([...FULL_RELEASE].reverse()), { ok: true, state: "18 migrations" });
 });
 
-test("rejects every partial release, including the former 16-entry ledger without 019", () => {
+test("rejects every partial release, including the former 17-entry ledger without 020", () => {
   // Try every nonempty proper subset, not just a prefix in the expected order.
   for (let mask = 1; mask < (1 << RELEASE_ADDITIONS.length) - 1; mask++) {
     const pendingSubset = RELEASE_ADDITIONS.filter((_, index) => (mask & (1 << index)) !== 0);
     assert.equal(assertLedgerState([...PRODUCTION_BASELINE, ...pendingSubset]).ok, false, pendingSubset.join(", "));
   }
-  const incomplete = assertLedgerState(FULL_RELEASE.filter((name) => name !== "019_service_and_visitor_integration"));
-  assert.equal(incomplete.ok, false, "the 16-entry ledger is not a release state");
+  const incomplete = assertLedgerState(FULL_RELEASE.filter((name) => name !== "020_media_promotions"));
+  assert.equal(incomplete.ok, false, "the 17-entry ledger is not a release state");
   if (!incomplete.ok) assert.match(incomplete.reason, /not a recognised state/);
   for (const baselineMigration of PRODUCTION_BASELINE) {
     assert.equal(assertLedgerState(PRODUCTION_BASELINE.filter((name) => name !== baselineMigration)).ok, false);

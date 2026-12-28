@@ -2,6 +2,8 @@ import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { Badge } from "@/components/ui";
 import { ApprovalActions } from "@/components/admin/approval-forms";
+import { PromotionApprovalControls } from "@/components/admin/promotion-forms";
+import { listPromotionCampaigns } from "@/lib/promotions/store";
 import {
   countAwaitingConfirmation,
   listProgrammesAwaitingConfirmation,
@@ -34,6 +36,9 @@ export default async function ApprovalsPage() {
   const recent = await listRecentlyReviewed(5);
   const total = await countAwaitingConfirmation();
   const mediaByEvent = await getEventMedia([...pending, ...recent].map((item) => item.id));
+  const pendingPromotions = (await listPromotionCampaigns()).filter(
+    (campaign) => campaign.approvalStatus === "pending" && !campaign.archivedAt,
+  );
 
   return (
     <div className="space-y-6" data-testid="approvals-page">
@@ -64,6 +69,40 @@ export default async function ApprovalsPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {pendingPromotions.length > 0 && (
+        <section className="card p-5" aria-labelledby="promotion-approvals-heading" data-testid="promotion-approvals">
+          <h2 id="promotion-approvals-heading" className="text-[13px] font-semibold text-fg">
+            Media promotions awaiting your approval
+          </h2>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+            Review the campaign, its artwork and schedule before approving a public placement.
+          </p>
+          <ul className="mt-4 space-y-4">
+            {pendingPromotions.map((campaign) => (
+              <li key={campaign.id} className="rounded-[14px] border border-rule p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-lg text-fg">{campaign.title}</h3>
+                    <p className="mt-1 text-[11.5px] text-muted">{campaign.destinationUrl}</p>
+                  </div>
+                  <Badge tone="pending">waiting</Badge>
+                </div>
+                {campaign.description && <p className="mt-2 text-[12px] text-fg-soft">{campaign.description}</p>}
+                {campaign.mediaUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={campaign.mediaUrl}
+                    alt={`Artwork for ${campaign.title}`}
+                    className="mt-3 h-28 w-36 rounded-[10px] border border-rule object-cover"
+                  />
+                )}
+                <div className="mt-3"><PromotionApprovalControls campaign={campaign} /></div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {recent.length > 0 && (

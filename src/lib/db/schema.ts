@@ -1723,6 +1723,77 @@ CREATE INDEX IF NOT EXISTS visit_requests_visitor_record_idx
   ON visit_requests (visitor_record_id);
 `;
 
+/**
+ * 020_media_promotions — campaigns, fixed placements and approval metadata.
+ *
+ * This is deliberately a new step, not a change to 015/018/019. Campaigns are
+ * drafted and submitted by media/events administrators; only the Super Admin
+ * approves them. The public read model derives live/scheduled/expired from the
+ * approval state and the clock, so an expired row cannot remain visible because
+ * a cached page was rendered earlier. Placement rows reuse the existing media
+ * asset store; no new storage service or credential is introduced.
+ */
+const MEDIA_PROMOTIONS = `
+CREATE TABLE IF NOT EXISTS promotion_campaigns (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug             text NOT NULL UNIQUE,
+  title            text NOT NULL,
+  description      text,
+  destination_url  text NOT NULL,
+  media_asset_id   uuid REFERENCES media_assets(id) ON DELETE SET NULL,
+  starts_at        timestamptz,
+  ends_at          timestamptz,
+  approval_status  text NOT NULL DEFAULT 'draft',
+  created_by       uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  submitted_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  submitted_at     timestamptz,
+  reviewed_by      uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  reviewed_at      timestamptz,
+  review_note      text,
+  archived_at      timestamptz,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT promotion_campaigns_approval CHECK (
+    approval_status IN ('draft', 'pending', 'approved', 'rejected')
+  ),
+  CONSTRAINT promotion_campaigns_schedule CHECK (
+    starts_at IS NULL OR ends_at IS NULL OR ends_at > starts_at
+  )
+);
+
+CREATE TABLE IF NOT EXISTS promotion_placements (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id uuid NOT NULL REFERENCES promotion_campaigns(id) ON DELETE CASCADE,
+  slot        text NOT NULL,
+  position    integer NOT NULL DEFAULT 0,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT promotion_placements_slot CHECK (
+    slot IN ('homepage_hero', 'homepage_secondary', 'events_sidebar', 'audio_library', 'sermons_sidebar')
+  ),
+  CONSTRAINT promotion_placements_position CHECK (position >= 0),
+  UNIQUE (campaign_id, slot)
+);
+
+CREATE INDEX IF NOT EXISTS promotion_campaigns_publication_idx
+  ON promotion_campaigns (approval_status, starts_at, ends_at);
+CREATE INDEX IF NOT EXISTS promotion_campaigns_submission_idx
+  ON promotion_campaigns (approval_status, submitted_at);
+CREATE INDEX IF NOT EXISTS promotion_placements_slot_idx
+  ON promotion_placements (slot, campaign_id);
+
+ALTER TABLE promotion_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE promotion_placements ENABLE ROW LEVEL SECURITY;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON promotion_campaigns FROM anon, authenticated;
+    REVOKE ALL ON promotion_placements FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
 export const MIGRATIONS: MigrationStep[] = [
   { name: "002_core", sql: CORE },
   { name: "003_engagement", sql: ENGAGEMENT },
@@ -1741,4 +1812,5 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
   { name: "017_announcement_revision", sql: ANNOUNCEMENT_REVISION },
   { name: "019_service_and_visitor_integration", sql: SERVICE_AND_VISITOR_INTEGRATION },
+  { name: "020_media_promotions", sql: MEDIA_PROMOTIONS },
 ];

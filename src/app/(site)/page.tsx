@@ -6,6 +6,7 @@ import { PastorVisual } from "@/components/brand/pastor-visual";
 import { CongregationPhoto, GalleryGrid } from "@/components/site/gallery-grid";
 import { VerseBand } from "@/components/site/verse-band";
 import { ProgrammeStrip } from "@/components/site/programme-strip";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
 import { ChurchLocation } from "@/components/site/church-location";
 import { Badge, ButtonLink, SectionHeading } from "@/components/ui";
 import { getTeachings } from "@/lib/content";
@@ -142,6 +143,8 @@ export default async function HomePage() {
         announcement listing in the members' portal is unchanged.
       */}
       <ProgrammeStrip />
+      <PromotionPlacements slot="homepage_hero" />
+      <PromotionPlacements slot="homepage_secondary" />
 
       {/* ------------------------------------------------------------- pillars */}
       <section className="bg-canvas py-20 sm:py-24">

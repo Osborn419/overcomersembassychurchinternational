@@ -22,6 +22,7 @@ const stubs: Record<string, string> = {
   "next/image": new URL("./test-support/next-image-stub.mjs", import.meta.url).href,
   "next/navigation": import.meta.resolve("next/navigation.js"),
   "next/cache": import.meta.resolve("next/cache.js"),
+  "next/server": new URL("./test-support/next-server-stub.mjs", import.meta.url).href,
 };
 registerHooks({
   resolve(specifier, context, nextResolve) {

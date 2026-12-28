@@ -342,7 +342,7 @@ verification.
 | Item | Why it is open |
 |---|---|
 | Notifications centre (in-app, preferences, delivery queues) | Not started in this pass. The inbox already has a durable outbox with retries and visible failures; the member-facing centre does not exist. |
-| Media & Promotions Manager (campaigns, placement slots, approval) | Not started. Programme media upload already works. |
+| Media & Promotions Manager (campaigns, placement slots, approval) | **Closed locally in PR #40.** Campaign scheduling, placements, approval/rejection/archive and private artwork are implemented; production release remains gated. |
 | Member profile administration | Attendance self-view is read-only; profile administration remains a separate staff workflow. |
 | AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
 | Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
@@ -399,7 +399,7 @@ requirement is only marked done when the code, a route and a test exist.
 | 6 | Safe offline attendance synchronisation | **Built and tested locally** | Durable per-member queue, bounded retry/attention states and idempotent own-attendance sync; not enabled as a production claim |
 | 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
 | 8 | Online giving architecture | **Blocked (provider)** | Signed-webhook verifier tested; no merchant account, so `liveCheckoutEnabled:false` |
-| 9 | Media and Promotions Manager with scheduling and approval | **Not built** | Programme media upload exists; campaigns, placement slots and promotion approval do not |
+| 9 | Media and Promotions Manager with scheduling and approval | **Verified locally** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; disposable browser/database checks passed. Not deployed |
 | 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
 | 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
 | 12 | Public Church Assistant | **Blocked (provider key)** | Endpoint returns `configured:false`; enable flag from PR #27 merged |
@@ -413,7 +413,7 @@ requirement is only marked done when the code, a route and a test exist.
 | 20 | Google sign-in | **Blocked (provider)** | Needs an OAuth client and consent-screen verification from the church's Google account |
 | 21 | Self-service password reset | **Not built** | Requires working outbound email first; without it the reset link cannot be delivered |
 | 22 | PWA improvements and store preparation | **Partial** | Installable PWA, offline fallback, no private caching; no store packages (no developer accounts) |
-| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 31 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
+| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 37 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
 | 24 | SEO and final quality audit | **Done / ongoing** | Canonicals, sitemap (incl. `/live`, `/faq`, `/testimonies`, `/about/pastor`), noindex on private routes; final audit repeats after any further work |
 | 25 | Tutorial and Help Centre updated after completion | **Partial** | `/help` exists with the 5:18 video; it has not been extended for the new operations screens |
 | 26 | Head Pastor biography | **Built, publication gated** | See §11 |
@@ -583,7 +583,7 @@ from the last 14 days only, `ON CONFLICT DO NOTHING`, and a per-item outcome of
 recorded / duplicate / rejected. 17 tests (12 for the queue, 5 against the real schema).
 
 **Release gate — built.** `npm run db:release-check` is read-only and answers GO or
-NO-GO for the complete pending set through `019_service_and_visitor_integration`: the
+NO-GO for the complete pending set through `020_media_promotions`: the
 ledger, unknown entries, Supabase roles, testimony preconditions and client-role exposure.
 The procedure is `docs/runbooks/migration-release-010-014.md`.
 
@@ -603,9 +603,10 @@ by Windows PowerShell 5.1 failure-path tests.
 - Inventory and order: `docs/reviews/staging/MIGRATION-INVENTORY.md`, pinned by
   `src/lib/db/migration-inventory.test.ts` so it cannot go stale silently.
 - Recorded production baseline (read-only on 2026-12-03, not a fresh production read): `002…009` + `011`
-  applied, **36 tables**; `010`, `012`, `013`, `014`, `015`, `016`, `017` and `019` pending. The rehearsal
-  rebuilt that state table for table and applied the eight pending migrations, ending at **53 application
-  tables and 17 ledger rows**. Re-read the live ledger before any real release.
+  applied, **36 tables**; `010`, `012`, `013`, `014`, `015`, `016`, `017`, `019` and `020` are pending
+  relative to that recorded baseline. The rehearsal rebuilt that state table for table and applied the
+  nine pending migrations, ending at **55 application tables and 18 ledger rows**. Re-read the live
+  ledger before any real release.
 - Fresh install, upgrade, re-run, constraints, synthetic seeds, RLS, roles, permissions and a
   `pg_dump`/`pg_restore` round trip all passed; the restore matched the source on rows, policies,
   grants, constraints, RLS flags and migration history.
@@ -616,7 +617,9 @@ by Windows PowerShell 5.1 failure-path tests.
   the matching default privileges and enables row level security everywhere. The application
   connects as the table owner and is unaffected.
 - Migration numbering is coordinated across workstreams: audio/media uses 015, payments PR #39 uses 018,
-  and this remediation uses `019_service_and_visitor_integration`. No number is reused or renumbered.
+  this remediation uses `019_service_and_visitor_integration`, and the Media & Promotions Manager adds
+  `020_media_promotions`. No number is reused or renumbered; the combined 015 → 018 → 019 → 020
+  disposable check is recorded separately.
 - Not done, deliberately: no production migration, no production backup claim, no new paid service.
   The recommended sequence and rollback procedure are in §8 of the evidence pack.
 
@@ -633,5 +636,6 @@ by Windows PowerShell 5.1 failure-path tests.
   not grant every block: attendance uses `attendance.manage`, visitors use `visitors.manage`, prayer uses
   its visibility rules, and giving is aggregate-only under `finance.view`.
 - The final disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run, legacy-row
-  safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. Migration 019 and
-  the other pending migrations remain **unapplied to production**.
+  safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It covered 18
+  migrations and 55 application tables on this branch. Migrations 019, 020 and the other pending
+  migrations remain **unapplied to production**.

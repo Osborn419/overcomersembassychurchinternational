@@ -42,9 +42,10 @@ export const BASELINE_MIGRATIONS = [
  * rehearsal refuses to run, because a rehearsal that verifies a different
  * release set than the one that would be applied is worse than no rehearsal.
  *
- * `017_announcement_revision` and `019_service_and_visitor_integration` are additive — one `NOT NULL DEFAULT 0` column on
- * `announcements` plus its CHECK — and creates no table, so it has nothing to
- * close and nothing for the baseline to carry. It is pending, like the rest.
+ * `017_announcement_revision` and `019_service_and_visitor_integration` add columns
+ * or indexes but no tables. `020_media_promotions` adds campaign and placement tables,
+ * with their own RLS and client-role revocation. Every new migration is pending here;
+ * this baseline-only harness refuses to apply any of them.
  */
 export const PENDING_MIGRATIONS = [
   "010_message_delivery",
@@ -55,6 +56,7 @@ export const PENDING_MIGRATIONS = [
   "016_academy_ai_and_best_scores",
   "017_announcement_revision",
   "019_service_and_visitor_integration",
+  "020_media_promotions",
 ] as const;
 
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;

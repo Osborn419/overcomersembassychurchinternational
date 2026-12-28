@@ -5,6 +5,7 @@ import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { EmptyState } from "@/components/ui";
 import { getPublishedAudio } from "@/lib/audio";
 import { AudioPlayerCard } from "@/components/audio/audio-player";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
 
 export const metadata: Metadata = publicPageMetadata({
   title: "Audio Library",
@@ -26,6 +27,7 @@ export default async function AudioPage() {
         title="Listen, and keep growing."
         intro="Sermons, teachings and programme recordings from the Embassy — press play whenever you are ready."
       />
+      <PromotionPlacements slot="audio_library" />
       <section className="bg-canvas py-16 sm:py-20">
         <div className="container-page">
           {recordings.length === 0 ? (

@@ -20,6 +20,7 @@ import { hasValidStart } from "@/lib/countdown";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
 import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
 export const metadata: Metadata = publicPageMetadata({
@@ -69,6 +70,7 @@ export default async function EventsPage() {
         eyebrow="Programmes"
         title="Gather, celebrate, belong."
         intro="Every confirmed programme is shown separately with its own date, time and details."      />
+      <PromotionPlacements slot="events_sidebar" />
 
       {/* ----------------------------------------------------- one programme schedule */}
       <section id="programmes" className="bg-canvas py-16 sm:py-20">

@@ -7,6 +7,7 @@ import {
   getAudioByIdForAdmin,
 } from "@/lib/audio";
 import { AudioRecordingForm, AudioPublishForm, DeleteAudioForm } from "@/components/admin/audio-forms";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const metadata = { title: "Audio library" };
 export const dynamic = "force-dynamic";
@@ -59,7 +60,7 @@ export default async function AudioAdminPage({
                         .join(" · ")}
                     </p>
                     {recording.audioUrl && (
-                      <audio controls preload="metadata" src={recording.audioUrl} className="mt-2 w-full max-w-sm" />
+                      <div className="mt-3 max-w-xl"><AudioPlayerCard recording={recording} /></div>
                     )}
                   </div>
                   <a href={`/admin/audio?edit=${recording.id}`} className="shrink-0 text-[11.5px] font-semibold text-gold-deep hover:underline">

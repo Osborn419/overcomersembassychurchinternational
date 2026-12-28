@@ -36,8 +36,8 @@ const CLIENT_ROLES = ["anon", "authenticated"] as const;
 
 /**
  * Build a database shaped like a Supabase project:
- * roles first, default privileges second, then the migrations up to the RLS step
- * (010), then the additive steps that follow it.
+ * roles first, default privileges second, then the initial table-closing step
+ * (010), followed by the additive steps and the whole-schema lockdown (014).
  */
 async function openLikeSupabase(): Promise<PGlite> {
   const pg = await PGlite.create();
@@ -47,15 +47,15 @@ async function openLikeSupabase(): Promise<PGlite> {
   );
 
   /*
-   * The RLS step must run after every migration that creates a table (a table
-   * created later would be born exposed to the Supabase roles) and may itself be
-   * followed only by additive changes. 011 adds columns to `events` and creates no
+   * 010 must close the tables it creates. A table created later would be born exposed
+   * to the Supabase roles unless that migration closes it too; the whole-schema
+   * lockdown is separately provided by 014. 011 adds columns to `events` and creates no
    * table, so it is allowed after it — and is applied here to prove that.
    */
   const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
-  assert.notEqual(rlsIndex, -1, "the RLS migration (010_message_delivery) must exist");
+  assert.notEqual(rlsIndex, -1, "the initial table-closing migration (010_message_delivery) must exist");
   /*
-   * A migration after the RLS step that creates a table inherits Supabase's
+   * A table-creating migration after 010 inherits Supabase's
    * default privileges, so it must close the table in the same step. This used to
    * be a blanket ban; 012_church_operations legitimately adds the attendance,
    * visitor, live, FAQ and giving tables, so the rule now checks the actual
@@ -68,12 +68,12 @@ async function openLikeSupabase(): Promise<PGlite> {
     assert.match(
       migration.sql,
       /ENABLE ROW LEVEL SECURITY/i,
-      `${migration.name} creates a table after the RLS step, so it must enable row level security`,
+      `${migration.name} creates a table after 010, so it must enable row level security`,
     );
     assert.match(
       migration.sql,
       /REVOKE\s+ALL\s+ON[\s\S]*FROM\s+[\s\S]*anon[\s\S]*authenticated/i,
-      `${migration.name} creates a table after the RLS step, so it must revoke the client roles`,
+      `${migration.name} creates a table after 010, so it must revoke the client roles`,
     );
   }
 
@@ -212,13 +212,13 @@ test("the migration removes the role grants Supabase would have created", async 
 });
 
 /**
- * Every table created *after* the RLS step is still closed.
+ * Every table created *after* 010 is still closed.
  *
  * This is the test that would catch a future migration adding a table and
  * forgetting the revoke: the database here has Supabase's default privileges
  * granting `anon` and `authenticated` everything on every new table.
  */
-test("tables created after the RLS step are born closed, not exposed", async (t) => {
+test("tables created after 010 are born closed, not exposed", async (t) => {
   const pg = await openLikeSupabase();
   t.after(() => pg.close());
 

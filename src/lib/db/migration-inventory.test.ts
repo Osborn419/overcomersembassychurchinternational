@@ -94,7 +94,7 @@ test("the whole-schema lockdown is present and later table migrations close them
   }
 });
 
-test("the RLS step runs before every migration that creates a table", () => {
+test("every table-creating migration after 010 closes its own tables", () => {
   const rlsIndex = MIGRATIONS.findIndex((migration) => migration.name === "010_message_delivery");
   assert.notEqual(rlsIndex, -1);
   for (const migration of MIGRATIONS.slice(rlsIndex + 1)) {

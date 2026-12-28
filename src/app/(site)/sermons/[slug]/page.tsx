@@ -10,7 +10,7 @@ import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
 import { getAudioForSermonSlug } from "@/lib/audio";
-import { AudioPlayerCard } from "@/components/audio/audio-player";
+import { AudioPlayerCard, AudioPlayerForUrl } from "@/components/audio/audio-player";
 
 export const revalidate = 300;
 
@@ -111,7 +111,16 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
               </div>
             ) : sermon.audioUrl ? (
               <div className="rounded-[16px] border border-rule bg-surface p-5">
-                <audio controls preload="metadata" src={sermon.audioUrl} className="w-full" />
+                <AudioPlayerForUrl
+                  audioUrl={sermon.audioUrl}
+                  title={sermon.title}
+                  id={sermon.id}
+                  slug={sermon.slug}
+                  description={sermon.summary}
+                  speaker={sermon.preacher}
+                  recordedOn={sermon.preachedOn}
+                  category="sermon"
+                />
               </div>
             ) : null}
 

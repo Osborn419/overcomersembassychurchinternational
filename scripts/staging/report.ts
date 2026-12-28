@@ -76,10 +76,10 @@ ${rows.map((row) => `${row.order}. \`${row.name}\``).join("\n")}
 
 Three dependencies are worth stating because they are the ones an operator could get wrong:
 
-1. **\`010_message_delivery\` is the RLS step.** It must run before any migration that creates a
+1. **\`010_message_delivery\` closes the tables it creates.** It must run before any migration that creates a
    table, or that table is born with Supabase's default grants. Migrations after it create tables
-   (012, 013), and each of those closes what it creates. **014 then closes everything else**,
-   which is what the staging rehearsal proved was still open.
+   (012, 013, 015, 016 and 020), and each of those closes what it creates. **014_client_role_lockdown
+   then closes everything that predates it**; later table-creating steps repeat that protection.
 2. **\`010\` and \`011\` are independent**, which is why production can legitimately hold 011 without
    010. \`010\` adds columns to \`contact_messages\` and creates its own four tables; \`011\` only adds
    columns to \`events\`. Neither names an object the other creates. Production is missing
@@ -100,6 +100,13 @@ Three dependencies are worth stating because they are the ones an operator could
 **019_service_and_visitor_integration** adds consent/contact and register-link fields plus an index;
 it creates no table. Its service-day updates match only the two exact legacy seeded rows and leave
 all confirmed times unchanged. Inspect matching rows before applying it to any non-seeded database.
+
+**020_media_promotions** adds \`promotion_campaigns\` and \`promotion_placements\`, with RLS and
+client-role revocation on both. Payments migration **018_payments_google_auth_password_reset** is
+owned by PR #39 and is deliberately not inserted into this branch's migration array. Keep the
+coordinated order 015 → 018 → 019 → 020 when those branches are released together; do not renumber
+either migration. The separate combined disposable check is recorded in
+\`COMBINED-MIGRATION-018-020.md\`.
 
 The rehearsal rebuilt the recorded baseline from the migration history and got the same
 **${run.phases.upgrade.tablesBefore}** tables, table for table — which is the evidence that the
@@ -204,7 +211,7 @@ ${Object.entries(permissions.assertions)
 ## 6. Backup and restoration proof
 
 - \`pg_dump --format=custom\` of the seeded database, then \`pg_restore --exit-on-error\` into a
-  **separate, empty** database on the same disposable cluster.
+  **separate, empty** database on the disposable dump-capable cluster (a second loopback cluster).
 - Compared, and identical: ${run.phases.backup?.differences?.length === 0 ? "migration history, table list, row counts and per-table row digests, RLS flags, policies, table grants, constraints, sequence positions" : `differences in ${run.phases.backup?.differences?.join(", ")}`}.
 - The digest is \`md5(string_agg(row::text ORDER BY row::text))\` per table, so a row that changed
   content — not merely moved — would fail the comparison.
@@ -246,7 +253,7 @@ to the point the next begins.
 3. **Apply migrations once, from one place:** \`npm run db:migrate\` with \`DATABASE_URL\` set to
    production. The runner applies, in order, exactly the ${run.phases.production.pending.length} pending migrations —
    ${run.phases.production.pending.map((name: string) => `\`${name}\``).join(", ")} — each in its own transaction with its ledger row.
-4. **Verify immediately, read-only:** ledger has ${run.phases.fresh.tableCount + 1} rows
+4. **Verify immediately, read-only:** ledger has ${run.phases.fresh.applied.length} rows
    (\`${run.phases.fresh.applied.length}\` migrations); \`public\` holds ${run.phases.fresh.tableCount} application
    tables; every table has \`relrowsecurity = true\`; \`anon\`/\`authenticated\` hold no grant on any table;
    the site's public pages and sign-in still work.

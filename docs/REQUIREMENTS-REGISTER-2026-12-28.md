@@ -1,7 +1,7 @@
 # OECI — Authoritative Requirements Register & Consolidated Implementation Plan
 
 _Date: 2026-12-28 · Main tracking branch: `arena/1aca5278-overcomersembassychurchinterna` (PR #37) · based on `arena/db6a8615-overcomersembassychurchinterna` @ `b26f57c0`_
-_This register was authored on `arena/9b9632cd-overcomersembassychurchinterna` (`35573a2`, `544c334`) and is now carried on the implementing branch, where it was reconciled with the branding implementation actually shipped._
+_This register was authored on `arena/9b9632cd-overcomersembassychurchinterna` (`35573a2`, `544c334`) and is now carried on the implementing branch, where it was reconciled with the branding implementation actually shipped. Current REQ-3/REQ-6 implementation update: `arena/2cf97ea1-overcomersembassychurchinterna` (PR #40), 2026-12-28._
 _Supersedes: `docs/MASTER-REQUIREMENTS-TRACKER.md` as the single source of truth for status (its factual baseline is preserved and reconciled here, not discarded)._
 
 ## 0. Status vocabulary (used consistently in this register)
@@ -62,10 +62,10 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-3 — Animated audio-reactive visualiser on every audio player
 - **Acceptance criteria:** Every audio player shows a real, audio-reactive visualiser that animates during playback, pauses correctly when playback stops/seeks, and respects `prefers-reduced-motion`.
-- **Evidence in repo:** `src/components/audio/audio-player.tsx` (256 lines) currently has only a **decorative** waveform (deterministic heights derived from recording id) and a CSS-animated equalizer that is **NOT audio-reactive**. It correctly has no autoplay, native controls, `aria-hidden` decorative visuals, and full `prefers-reduced-motion` handling.
-- **Status:** **Partial** — the player chrome and reduced-motion handling exist; the audio-reactive engine is absent.
-- **Remains:** Add a Web Audio `AnalyserNode`-based visualiser wired to the element's play/pause/seek events; keep the reduced-motion path intact (static or simplified visual when the user opts out); ensure it works on every player surface (`/audio`, `/sermons`, sermon detail, programme "listen again").
-- **Verification:** Automated — component tests asserting the analyser wiring, pause-on-stop, and reduced-motion branch. Real-world — visual/manual sign-off in a browser (no headless renderer in sandbox; human step required).
+- **Evidence in repo:** `src/components/audio/audio-player.tsx` is the shared player for the public audio/sermon surfaces and admin previews. It uses `createAnalyserGraph` from `src/components/audio/visualiser.ts` to connect a real Web Audio `MediaElementAudioSourceNode` → `AnalyserNode` → destination. Playback, pause, ended and seek states drive the canvas; `AudioPlayerForUrl` covers legacy URL-only and admin preview recordings. Reduced-motion users receive a static spectrum with no animation loop, and the canvas remains decorative to assistive technology.
+- **Status:** **Verified locally** — the analyser engine and shared-player integration are implemented. Chromium checks passed for playback, pause, seek, mobile layout and reduced motion on the tested public and admin surfaces; this is not a production deployment claim.
+- **Remains:** production deployment and real-device visual sign-off; no code-side visualiser gap remains.
+- **Verification:** Automated — `src/components/audio/visualiser.test.ts` (6/6) covers spectrum conversion, graph connection and animation gating; browser harnesses covered every tested player surface with no page errors. Real-world — human visual/device sign-off remains.
 - **Cost / credentials:** None.
 
 ### REQ-4 — Professional standalone OECI logo symbol (search/tabs/app icons)
@@ -85,18 +85,18 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-5 — Professional sermon/audio/video/livestream/media-library experiences
 - **Acceptance criteria:** Sermons, audio, video and livestream pages are professional, cohesive experiences; the media library is complete and polished.
-- **Evidence in repo:** `src/app/(site)/sermons`, `/audio`, `/live`, sermon detail `[slug]` and `src/components/audio/audio-player.tsx` exist. Chunked, type-sniffed media upload is Live. Video embed resolution via `src/lib/video.ts`. **Livestream channel is not implemented** (tracker). Audio visualiser is decorative-only (see REQ-3).
-- **Status:** **Partial** — sermon/audio/video library surfaces are Live; livestream channel and the audio-reactive visualiser are gaps.
-- **Remains:** Livestream channel/page; wire the REQ-3 visualiser; ensure media-library polish and empty-state professionalism (PART 4 applied).
-- **Verification:** Automated — page/component tests. Real-world — visual + playback sign-off (human step).
+- **Evidence in repo:** `src/app/(site)/sermons`, `/audio`, `/live`, sermon detail `[slug]` and the shared `src/components/audio/audio-player.tsx` exist. Chunked, type-sniffed media upload is implemented. Video embed resolution is in `src/lib/video.ts`. The audio-reactive visualiser is delivered under REQ-3; the separate livestream channel gap remains recorded here rather than being hidden by that delivery.
+- **Status:** **Partial** — sermon/audio/video library surfaces and the shared analyser player are verified locally; the livestream channel remains a gap.
+- **Remains:** Livestream channel/page and production deployment; media-library polish and empty-state professionalism (PART 4) remain applied.
+- **Verification:** Automated — page/component tests and the REQ-3 browser checks. Real-world — visual, playback and livestream sign-off (human step).
 - **Cost / credentials:** Livestream platform (external; see §5).
 
 ### REQ-6 — Media and Promotions Manager, campaign scheduling, placements, publishing approvals
 - **Acceptance criteria:** An admin Media & Promotions Manager supports campaign scheduling, placement management and publishing approval workflows.
-- **Evidence in repo:** `src/app/media/[id]/[name]/route.ts` and gallery components exist (media serving). Admin media and approval surfaces exist. The full **Media & Promotions Manager** (campaigns, placements, scheduled publishing) is recorded as **not implemented** (tracker).
-- **Status:** **Absent (Manager)** — media serving Live; the Manager, campaign scheduling, placements and publishing-approval workflow for promotions are not implemented.
-- **Remains:** Build the Media & Promotions Manager: campaign entity, scheduling, placement model, publishing approval gate (reusing the existing approvals infrastructure).
-- **Verification:** Automated — manager action/store tests. Real-world — admin workflow sign-off.
+- **Evidence in repo:** `src/app/admin/promotions/page.tsx`, `src/components/admin/promotion-forms.tsx`, `src/lib/actions/admin-promotions.ts` and `src/lib/promotions/` implement campaign drafting/submission, Africa/Accra schedule input, fixed placement slots, overlap checks, Super Admin approval/rejection and archive controls. Migration `020_media_promotions` adds the campaign/placement tables with RLS. `src/components/site/promotion-placements.tsx` renders only approved, unarchived campaigns inside their active schedule. `src/app/media/[id]/[name]/route.ts` keeps unapproved/scheduled artwork and unpublished audio private, checks every private link type, keeps owned unlinked uploads behind a media-manager preview, and prevents public caching of private previews.
+- **Status:** **Verified locally** — the Manager, scheduling, placements, approval-gated publishing and artwork privacy are implemented and exercised against disposable PostgreSQL and Chromium fixtures. Migration 020 and the feature are not applied or deployed in production.
+- **Remains:** production migration/release approval and deployment; human admin workflow sign-off. No external credential or paid service is required.
+- **Verification:** Automated — promotion store/action/model tests, media-route authorization tests and the 64-check disposable staging rehearsal; browser checks covered campaign/artwork/approval/archive/mobile and scheduled public placements. Real-world — human admin sign-off remains.
 - **Cost / credentials:** None.
 
 ### REQ-7 — Complete membership, visitor, attendance, ministry, department, finance, church administration
@@ -182,9 +182,9 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-17 — Complete reports, exports, audit trails, permissions, security, verified backups and restoration
 - **Acceptance criteria:** Reports, exports, audit trails, permissions, security, and verified backups + restoration.
-- **Evidence in repo:** `src/app/admin/reports/` (page + export), `src/lib/audit.ts`, `src/lib/rbac.ts` (29 permissions, 8 admin roles + member), security headers, migration 014 hardening (now integrated). Backup runbooks/scripts and remote backup hardening Live (tracker §12a–12e). Production RLS migration **010 pending** (tracker — production DB ledger stops at 009 + 011).
-- **Status:** **Partial / Blocked (production)** — reports/exports/audit/permissions/security implemented; production RLS migration 010 is a production-gated step (not to be applied now); verified backups live but production evidence/Stage 0 pending.
-- **Remains:** Production RLS migration 010 (production-gated, not now); production backup evidence sign-off; restore rehearsal.
+- **Evidence in repo:** `src/app/admin/reports/` (page + export), `src/lib/audit.ts`, `src/lib/rbac.ts` (37 permissions, 8 admin roles + member), security headers, migration 014 hardening (now integrated). Backup runbooks/scripts and remote backup hardening Live (tracker §12a–12e). The coordinated production migration release (including **014_client_role_lockdown** and successors through **020**) remains production-gated; no production ledger was re-read or changed.
+- **Status:** **Partial / Blocked (production)** — reports/exports/audit/permissions/security implemented; the coordinated production migration release (014 and pending successors through 020) is a production-gated step (not to be applied now); verified backups live but production evidence/Stage 0 pending.
+- **Remains:** Owner-approved production migration release (014 and pending successors through 020), production backup evidence sign-off and restore rehearsal.
 - **Verification:** Automated — `rls.test.ts`, `migration-inventory.test.ts`, audit/RBAC tests (present). Real-world — restore rehearsal + backup verification (production, gated).
 - **Cost / credentials:** None (production-gated steps only).
 
@@ -211,17 +211,17 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 The following pre-existing tracker requirements remain active and are carried forward. They are summarised here so nothing is silently dropped; the authoritative per-requirement detail lives in the tracker and is reconciled in §2.
 
 **Live / Verified locally (already implemented, evidence in tests):**
-- Programme & event publishing, announcements, navy-gold design system, themes, mobile homepage, photographs, help centre, SEO/structured data, PWA install, pastor name/title/portraits, services/directions, media upload (chunked, type-sniffed), AI assistant shell, email/password auth + MFA + recovery codes, portal/academy/leaderboard/results, MoMo account display, permissions/RBAC/audit, contact + prayer intake, security headers, contact-message reliability, backup runbooks/scripts, offline attendance queue + sync, release gate, production backup script, remote backup hardening.
+- Programme & event publishing, announcements, navy-gold design system, themes, mobile homepage, photographs, help centre, SEO/structured data, PWA install, pastor name/title/portraits, services/directions, media upload (chunked, type-sniffed), the shared audio-reactive analyser player (REQ-3), the Media & Promotions Manager with scheduling/placements/approval/privacy (REQ-6), AI assistant shell, email/password auth + MFA + recovery codes, portal/academy/leaderboard/results, MoMo account display, permissions/RBAC/audit, contact + prayer intake, security headers, contact-message reliability, backup runbooks/scripts, offline attendance queue + sync, release gate, production backup script, remote backup hardening.
 - Academy, quiz generation/marking/approval, best-scores, pastor administration/approval controls, event registration, testimonies/prayer/visitor follow-up, reports/exports, branch management, timezone-correct schedules/countdowns.
 
 **Blocked (external — church must supply):**
-- AI provider key (AI-2 → REQ-10/11), online giving merchant account (GIVE-2/3 → REQ-1), Google OAuth (AUTH-2 → REQ-2), email provider for password reset/message notifications (AUTH-3, MSG-3 → REQ-9/14), SMS gateway (REQ-9), app store accounts (MOB-1/2 → REQ-16), production RLS migration 010 (REQ-17, production-gated), production backup evidence/Stage 0 (REQ-17, production-gated).
+- AI provider key (AI-2 → REQ-10/11), online giving merchant account (GIVE-2/3 → REQ-1), Google OAuth (AUTH-2 → REQ-2), email provider for password reset/message notifications (AUTH-3, MSG-3 → REQ-9/14), SMS gateway (REQ-9), app store accounts (MOB-1/2 → REQ-16), coordinated production migration release including 014 (REQ-17, production-gated), production backup evidence/Stage 0 (REQ-17, production-gated).
 
 **Not implemented (gaps → §4):**
-- Livestream channel (REQ-5), Media & Promotions Manager (REQ-6), department admin CRUD (REQ-7), notifications delivery queues/preferences + SMS (REQ-9), sermon recording uploads workflow (REQ-5), audio-reactive visualiser (REQ-3), multi-language readiness (REQ-15). **Standalone logo symbol (REQ-4) is delivered** — closed below, not dropped.
+- Livestream channel (REQ-5), department admin CRUD (REQ-7), notifications delivery queues/preferences + SMS (REQ-9), sermon recording uploads workflow (REQ-5), multi-language readiness (REQ-15). **Standalone logo symbol (REQ-4), audio-reactive visualiser (REQ-3) and Media & Promotions Manager (REQ-6) are delivered and verified locally** — closed below, not dropped.
 
 **Production-gated (not to be applied now):**
-- Migration 010 (RLS), deployment of PR #22 to production, production secret/credential changes, any `main` merge.
+- Coordinated production migration release (014 and pending successors through 020), deployment to production, production secret/credential changes, any `main` merge.
 
 ---
 
@@ -230,7 +230,7 @@ The following pre-existing tracker requirements remain active and are carried fo
 Ordered by the PART 5 priority (security → core church ops → public experiences → payments/auth → media/audio → digital ministry → communications → advanced mobile).
 
 1. **Security / data protection (highest):**
-   - Production RLS migration 010 — production-gated; prepare and verify locally only.
+   - Coordinated production migration release, including 014 and successors through 020 — production-gated; prepare and verify locally only.
    - Verified backup + restore rehearsal (production-gated evidence).
    - Keep migration 014 hardening (now integrated) active; no regressions.
 2. **Core church operations:**
@@ -238,13 +238,13 @@ Ordered by the PART 5 priority (security → core church ops → public experien
    - Branch management polish + multi-language readiness infrastructure (REQ-15).
 3. **Public experiences:**
    - ~~Standalone OECI logo symbol (REQ-4)~~ — **closed** (standalone symbol, icon set, metadata, manifest, structured data and verification sheet shipped; see REQ-4).
-   - Audio-reactive visualiser on every player (REQ-3) — Web Audio AnalyserNode, pause/seek wiring, reduced-motion preserved.
+   - ~~Audio-reactive visualiser on every player (REQ-3)~~ — **closed locally**: real AnalyserNode, playback/pause/seek, mobile and reduced-motion checks passed.
    - Livestream channel (REQ-5).
-   - Media & Promotions Manager: campaigns, scheduling, placements, publishing approvals (REQ-6).
+   - ~~Media & Promotions Manager: campaigns, scheduling, placements, publishing approvals (REQ-6)~~ — **closed locally**: approval-gated scheduling, placements and artwork privacy passed disposable database/browser checks; production release remains gated.
 4. **Payments & authentication:**
    - Real payment checkout: wire provider adapter to signed webhook, receipts, reconciliation (REQ-1) — blocked on merchant account.
    - Google OAuth + account linking + recovery (REQ-2) — blocked on OAuth client credentials.
-5. **Media & audio:** covered by REQ-3/5/6 above.
+5. **Media & audio:** REQ-3 and REQ-6 are closed locally; REQ-5 retains the separate livestream-channel gap above.
 6. **Digital ministry:**
    - AI assistant live provider key + grounding enforcement (REQ-10) — blocked on provider key.
    - Academy AI quiz live generation (REQ-11) — depends on REQ-10 key.
@@ -277,7 +277,7 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 
 **Phase A — Security & data protection (protect what exists):**
 1. Verify migration 014 hardening is active and tests pass (done — integrated).
-2. Prepare (do not apply) production RLS migration 010; run `db:release-check` and `rls.test.ts` locally.
+2. Prepare (do not apply) the coordinated production migration release, including 014 and successors through 020; run `db:release-check` and the RLS tests locally.
 3. Complete backup/restore rehearsal evidence (production-gated; document only).
 
 **Phase B — Core church operations:**
@@ -286,9 +286,9 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 
 **Phase C — Public experiences:**
 6. ~~Standalone OECI logo symbol (REQ-4)~~ — **delivered** on `arena/1aca5278-…`: standalone symbol, icons/favicons/PWA/manifest/metadata/structured data and `docs/brand/verification.png`.
-7. Audio-reactive visualiser (REQ-3) — Web Audio AnalyserNode; pause/seek; reduced-motion preserved; tests.
-8. Livestream channel page (REQ-5).
-9. Media & Promotions Manager (REQ-6) — campaigns, scheduling, placements, publishing approvals; tests.
+7. ~~Audio-reactive visualiser (REQ-3)~~ — **delivered and verified locally** on PR #40.
+8. Livestream channel page (REQ-5) — remains the separate gap.
+9. ~~Media & Promotions Manager (REQ-6)~~ — **delivered and verified locally** on PR #40; production migration/deployment remains gated.
 
 **Phase D — Payments & authentication:**
 10. Payment checkout wiring (REQ-1) — blocked on merchant account; complete all code + signed-webhook tests so it is ready to enable.
@@ -311,12 +311,8 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 
 ## 7. Exact next execution target
 
-**Phase C, step 6 (the standalone OECI logo symbol) is closed.** Delivered on `arena/1aca5278-overcomersembassychurchinterna`: `public/brand/oeci-symbol.svg` and the generated icon/favicon/PWA set, metadata/manifest/structured-data wiring, and the `docs/brand/verification.png` evidence sheet (REQ-4).
+**Current execution update: PR #40 closes REQ-3 and REQ-6 locally.** The shared player now uses a real analyser, and the Media & Promotions Manager supports scheduling, placements, approval-gated publishing, private artwork and scheduled public placements. The final release step is the owner-approved production migration/backup/release procedure — not another implementation pass and not an automatic deployment.
 
-**Next execution target: Phase C, step 7 — the audio-reactive visualiser (REQ-3).**
-
-Rationale: it is now the highest-priority gap in the public-experience phase, it is self-contained (one `AnalyserNode` wired into the existing players), it needs no external credential or cost, and it must preserve the reduced-motion and accessibility behaviour already verified on every player.
-
-Scope note for step 7: the player components in `src/components/audio/` are shared with the audio/media workspaces — read the current versions immediately before editing, and report rather than overwrite any concurrent change.
+The other register gaps remain exactly as listed above. In particular, the livestream channel, department administration, notifications delivery/SMS and externally credentialed integrations are not silently marked complete by this update.
 
 _Boundaries reaffirmed: no merge to `main`, no deployment, no production migration, no production secret change, no purchases._
