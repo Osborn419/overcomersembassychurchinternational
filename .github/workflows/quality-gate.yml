@@ -16,13 +16,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: quality-gate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   CI: "true"
-  PGLITE_DATA_DIR: ${{ runner.temp }}/oeci-quality-pglite
+  PGLITE_DATA_DIR: /tmp/oeci-quality-pglite
   OECI_ALLOW_PGLITE: "1"
   NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
   OECI_PUBLIC_PHOTOGRAPHS: "0"
