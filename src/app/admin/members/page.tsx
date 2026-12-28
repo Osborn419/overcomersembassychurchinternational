@@ -3,6 +3,8 @@ import { q } from "@/lib/db";
 import { readRows } from "@/lib/db/normalise";
 import { Badge, ButtonLink } from "@/components/ui";
 import { MemberStatusForm } from "@/components/admin/admin-forms";
+import { IssueResetLinkForm } from "@/components/admin/reset-link-form";
+import { can } from "@/lib/rbac";
 import { roleLabel } from "@/lib/rbac";
 import { formatInTimezone } from "@/lib/academy/periods";
 
@@ -133,6 +135,9 @@ export default async function MembersAdminPage({
                   <td className="text-right">
                     {member.role !== "super_admin" && (
                       <MemberStatusForm profileId={member.id} status={member.status} />
+                    )}
+                    {can(actor, "members.manage") && member.role !== "super_admin" && (
+                      <IssueResetLinkForm profileId={member.id} />
                     )}
                   </td>
                 </tr>

@@ -15,22 +15,17 @@
  */
 
 /**
- * The standalone OECI symbol — the church's mark alone, with no wordmark, no
- * tile and no background. Transparent, so it sits on any surface; drawn in the
- * icon-safe gold so a browser tab is legible in either theme.
- *
- * This is the file for site identity only (favicon, PWA, structured data). The
- * full lock-up with the church's name is `/brand/oeci-logo.svg`; the landscape
- * social artwork is `/og-image.jpg`. They are not interchangeable.
- *
- * Prefer `<LogoMark />` from `@/components/brand/logo`, which inlines the mark so
- * it can inherit `currentColor`. This path is for the few places that need a URL
- * (the service worker precache, metadata).
+ * The original full in-site mark, restored from `main`. Prefer `<LogoMark />`
+ * from `@/components/brand/logo`, which inlines the same traced geometry and
+ * inherits `currentColor`. This URL is for metadata and the service worker.
  */
-export const OFFICIAL_MARK = "/brand/oeci-symbol.svg";
+export const OFFICIAL_MARK = "/brand/oeci-mark.svg";
 
 /** Full church lock-up (symbol + wordmark), for print, email and partner use. */
 export const OFFICIAL_LOCKUP = "/brand/oeci-logo.svg";
 
-/** Square raster logo for search-engine structured data. */
-export const ORGANISATION_LOGO = "/icons/oeci-logo-512.png";
+/**
+ * PR #38's traced standalone square icon for search-engine structured data.
+ * It is separate from the full lock-up and from `/og-image.jpg`.
+ */
+export const ORGANISATION_LOGO = "/icons/icon-512.png";

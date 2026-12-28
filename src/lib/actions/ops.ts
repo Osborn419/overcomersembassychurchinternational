@@ -897,8 +897,19 @@ export async function verifyGiving(_prev: OpsState | null, formData: FormData): 
     const actor = await guard("finance.manage");
     const id = text(formData, "id");
     const reverse = formData.get("unverify") === "on";
-    const existing = await queryOne<{ status: string }>(`SELECT status FROM giving_records WHERE id = $1`, [id]);
+    const existing = await queryOne<{ status: string; method: string }>(
+      `SELECT status, method FROM giving_records WHERE id = $1`,
+      [id],
+    );
     if (!existing) return { ok: false, message: "Record not found." };
+    /*
+     * Online-provider rows are verified by the payment service from a
+     * provider-verified outcome — never by hand. Allowing a manual tick here
+     * would let an unverified online payment read as verified money.
+     */
+    if (existing.method === "provider") {
+      return { ok: false, message: "Online payments are verified through the provider, not by hand. Use Reconcile on the online payment." };
+    }
     if (existing.status === "failed") return { ok: false, message: "A failed record cannot be verified." };
 
     await q(

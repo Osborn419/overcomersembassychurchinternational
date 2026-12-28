@@ -123,9 +123,9 @@ export function assertOeciProject(rawUrl: string, expectedRef: string = OECI_PRO
  * The ledger is identity too: the wrong schema history is the wrong database.
  *
  * Only two states are recognised — the nine migrations production has today, and the
- * eighteen it will have after the pending release: the same nine plus 010, 012, 013,
- * 014, 015, 016, 017, 019 and 020. Anything else, including a partially applied release, is
- * refused unless a state is deliberately added here and reviewed.
+ * nineteen it will have after the pending release: the same nine plus 010, 012, 013,
+ * 014, 015, 016, 017, 018, 019 and 020. Anything else, including a partially applied release,
+ * is refused unless a state is deliberately added here and reviewed.
  *
  * The second state must stay identical to the nine baseline migrations plus
  * `RELEASE_MIGRATIONS` in `src/lib/db/release-check.ts`; a test in
@@ -147,8 +147,9 @@ export const KNOWN_LEDGER_STATES: string[][] = [
   ],
   /*
    * After the pending release: the same nine plus 010, 012, 013, 014, 015, 016,
-   * 017, 019 and 020. 017 is additive — one `NOT NULL DEFAULT 0` column on
+   * 017, 018, 019 and 020. 017 is additive — one `NOT NULL DEFAULT 0` column on
    * `announcements` plus its CHECK — so it creates no table and nothing else here changes.
+   * 018 adds the payments/Google-auth tables with their own RLS and role revocation.
    */
   [
     "002_core",
@@ -167,6 +168,7 @@ export const KNOWN_LEDGER_STATES: string[][] = [
     "015_programme_promotion_audio",
     "016_academy_ai_and_best_scores",
     "017_announcement_revision",
+    "018_payments_google_auth_password_reset",
     "019_service_and_visitor_integration",
     "020_media_promotions",
   ],

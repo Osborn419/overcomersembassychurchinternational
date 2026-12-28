@@ -10,6 +10,9 @@ import {
   providerStatus,
   summariseGiving,
 } from "@/lib/ops/finance";
+import { listRecentPayments } from "@/lib/payments/service";
+import { ReconcilePaymentForm } from "@/components/admin/payment-admin-forms";
+import Link from "next/link";
 
 export const metadata = { title: "Giving" };
 export const dynamic = "force-dynamic";
@@ -35,6 +38,7 @@ export default async function GivingPage({
   const records = await listGiving(from, to, method);
   const totals = summariseGiving(records);
   const provider = providerStatus();
+  const onlinePayments = await listRecentPayments(25).catch(() => []);
 
   return (
     <div className="space-y-6">
@@ -48,8 +52,66 @@ export default async function GivingPage({
       </header>
 
       <Notice tone="info">
-        No payment is taken on this site. {provider.reason}
+        {provider.liveCheckoutEnabled
+          ? "Online giving is live. Provider-verified payments appear below and in the ledger as verified — only after server-side verification."
+          : provider.configured
+            ? `A payment provider is configured in ${provider.mode} mode (${provider.provider}). ${provider.reason}`
+            : `No payment is taken on this site yet. ${provider.reason}`}
       </Notice>
+
+      <section className="card overflow-hidden" aria-label="Online payments">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <h2 className="text-[13px] font-semibold text-fg">Online payments</h2>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/admin/giving/categories" className="btn btn-ghost btn-sm">Giving categories</Link>
+            <a href={`/admin/giving/payments/export?from=${from}&to=${to}`} className="btn btn-ghost btn-sm">
+              Export payments CSV
+            </a>
+          </div>
+        </div>
+        {onlinePayments.length === 0 ? (
+          <p className="px-5 py-4 text-[12.5px] text-muted">No online payments yet. Manual Mobile Money recording below is unaffected.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {onlinePayments.map((payment) => (
+              <li key={payment.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[13px] font-semibold text-fg">{formatGhs(payment.amountPesewas)}</p>
+                    <Badge tone="neutral">{categoryLabel(payment.category)}</Badge>
+                    <Badge
+                      tone={
+                        payment.status === "succeeded" ? "success"
+                        : payment.status === "needs_review" ? "warn"
+                        : payment.status === "failed" || payment.status === "cancelled" || payment.status === "expired" ? "warn"
+                        : "pending"
+                      }
+                    >
+                      {payment.status}
+                    </Badge>
+                    <span className="text-[10.5px] uppercase tracking-wide text-muted">{payment.provider}</span>
+                  </div>
+                  <p className="mt-0.5 break-all text-[11px] text-muted">
+                    {payment.ourReference}
+                    {payment.providerReference ? ` · provider ${payment.providerReference}` : ""}
+                    {payment.receiptNo ? ` · ${payment.receiptNo}` : ""}
+                    {payment.donorName ? ` · ${payment.donorName}` : ""}
+                    {payment.createdAt ? ` · ${payment.createdAt.slice(0, 10)}` : ""}
+                  </p>
+                  {payment.status === "needs_review" && (
+                    <p className="mt-0.5 text-[11px] text-danger-fg">
+                      Provider amount did not match our record — check with the provider before issuing any receipt.
+                    </p>
+                  )}
+                </div>
+                {(payment.status === "pending" || payment.status === "processing" || payment.status === "needs_review") && (
+                  <ReconcilePaymentForm reference={payment.ourReference} />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <form className="card flex flex-wrap items-end gap-3 p-4" method="get">
         <label className="text-[11.5px] font-medium text-muted">
@@ -128,7 +190,11 @@ export default async function GivingPage({
                     {record.donorName ?? "Donor not named"}
                     {record.note ? ` · ${record.note}` : ""}
                   </p>
-                  <VerifyGivingForm id={record.id} status={record.status} />
+                  {record.method === "provider" ? (
+                    <p className="mt-1 text-[11px] text-muted">Online payment — verified through the provider above.</p>
+                  ) : (
+                    <VerifyGivingForm id={record.id} status={record.status} />
+                  )}
                 </li>
               ))}
             </ul>

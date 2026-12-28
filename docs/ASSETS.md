@@ -32,10 +32,11 @@ the homepage, About, the gallery, ministries and events — not only in the gall
 
 | Asset | Path | Status |
 | --- | --- | --- |
-| Reference artwork | `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. Kept untouched as the reference the vector is built from. |
-| Standalone symbol | `public/brand/oeci-symbol.svg` (+ `-mono.svg`, `oeci-mark.svg`) | The church's mark alone, rebuilt as clean vector on the measured proportions of the reference artwork. Transparent, no tile, no frame. Used for site identity. |
+| Reference artwork | `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. Kept untouched as the reference artwork. |
+| Full in-site mark | `src/components/brand/logo.tsx`, `public/brand/oeci-mark.svg`, `public/icons/logo-mark.svg` | Restored byte-for-byte from `origin/main`; no reconstructed two-arc geometry. |
+| Standalone traced symbol | `public/icons/oeci-symbol.svg`, `public/brand/oeci-symbol.svg` (+ `-mono.svg`) | PR #38's original traced square emblem, derived from the restored original path. Transparent, no tile, no frame. Used for site identity only. |
 | Full church logo | `public/brand/oeci-logo.svg` / `.png` | Symbol plus wordmark, for print, email and partner use. Never used as an icon. |
-| Application icons | `public/icons/*`, `public/favicon.ico` | Rendered from the standalone symbol by `npm run brand`. |
+| Application icons | `public/icons/*`, `public/favicon.ico` | Rendered from PR #38's traced standalone symbol by `npm run brand`; the full lockup and OG artwork are not regenerated. |
 | Social preview | `public/og-image.jpg` | Landscape 1200×630 artwork. Contains no photograph. Never used as an icon. |
 
 See `docs/BRAND-ASSETS.md` for how the three assets are kept separate and how they are regenerated.

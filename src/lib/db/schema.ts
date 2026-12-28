@@ -1667,6 +1667,214 @@ $$;
 `;
 
 /**
+ * Migration 018 — online payments, Google sign-in identities and password reset.
+ * ---------------------------------------------------------------------------
+ * Deliberately separate from the media and church-management migrations: this
+ * step is the payments/auth workstream (branch arena/053e2848-…), and keeping
+ * it additive and self-contained means it can be reviewed, applied or held
+ * back without touching programme/media tables.
+ *
+ * It is additive only:
+ *   • `profiles.password_hash` becomes nullable so a Google-created member can
+ *     exist with no password until they set one (password sign-in refuses a
+ *     null hash; see src/lib/auth/actions.ts). Existing rows are untouched.
+ *   • `giving_records.status` widens to cancelled/expired/refunded for online
+ *     transactions. Manual recording is unchanged.
+ *   • New tables: giving_categories (administrator-configured purposes),
+ *     payment_transactions (one row per online attempt, linked 1:1 to the
+ *     giving ledger), payment_webhook_events (idempotency/audit — payload
+ *     hashes only, never raw payloads), external_identities (Google `sub`
+ *     anchored to a profile — provider-independent shape), oauth_transactions
+ *     (state+nonce hashes for the Google flow), password_reset_tokens
+ *     (hashed, single-use) and mfa_pending_logins (second-factor step after
+ *     an external sign-in).
+ *
+ * No provider account, credential or live checkout is created by this step.
+ * RLS is enabled and Supabase client roles revoked, matching 014's posture
+ * for tables created after it.
+ */
+const PAYMENTS_GOOGLE_AUTH_PASSWORD_RESET = `
+ALTER TABLE profiles ALTER COLUMN password_hash DROP NOT NULL;
+
+DO $$
+BEGIN
+  ALTER TABLE giving_records DROP CONSTRAINT IF EXISTS giving_records_status;
+  ALTER TABLE giving_records ADD CONSTRAINT giving_records_status
+    CHECK (status IN ('recorded', 'pending', 'verified', 'failed', 'cancelled', 'expired', 'refunded'));
+EXCEPTION WHEN undefined_table THEN
+  RAISE NOTICE 'giving_records missing; 018 run out of order';
+END
+$$;
+
+CREATE TABLE IF NOT EXISTS giving_categories (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  value       text NOT NULL UNIQUE,
+  label       text NOT NULL,
+  description text,
+  is_active   boolean NOT NULL DEFAULT true,
+  sort_order  integer NOT NULL DEFAULT 100,
+  created_by  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT giving_categories_value_check CHECK (value ~ '^[a-z][a-z0-9_-]{1,39}$')
+);
+CREATE INDEX IF NOT EXISTS giving_categories_active_idx
+  ON giving_categories (is_active, sort_order, label);
+
+INSERT INTO giving_categories (value, label, sort_order) VALUES
+  ('tithe', 'Tithe', 10),
+  ('offering', 'Offering', 20),
+  ('donation', 'Donation', 30),
+  ('seed', 'Seed', 40),
+  ('building', 'Building fund', 50),
+  ('welfare', 'Welfare', 60),
+  ('missions', 'Missions', 70),
+  ('other', 'Other', 80)
+ON CONFLICT (value) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  giving_record_id      uuid NOT NULL REFERENCES giving_records(id) ON DELETE CASCADE,
+  provider              text NOT NULL,
+  our_reference         text NOT NULL,
+  provider_reference    text,
+  provider_transaction_id text,
+  amount_pesewas        integer NOT NULL,
+  fee_pesewas           integer,
+  currency              text NOT NULL DEFAULT 'GHS',
+  status                text NOT NULL DEFAULT 'pending',
+  channel               text,
+  failure_code          text,
+  donor_email           text,
+  expires_at            timestamptz,
+  verified_at           timestamptz,
+  receipt_issued_at     timestamptz,
+  created_at            timestamptz NOT NULL DEFAULT now(),
+  updated_at            timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT payment_transactions_provider_check
+    CHECK (provider IN ('paystack', 'flutterwave', 'mock')),
+  CONSTRAINT payment_transactions_amount_check CHECK (amount_pesewas > 0),
+  CONSTRAINT payment_transactions_currency_check CHECK (currency ~ '^[A-Z]{3}$'),
+  CONSTRAINT payment_transactions_status_check
+    CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'cancelled',
+                      'expired', 'needs_review', 'refunded', 'partially_refunded'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_our_ref_key
+  ON payment_transactions (our_reference);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_provider_ref_key
+  ON payment_transactions (provider, provider_reference)
+  WHERE provider_reference IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_giving_key
+  ON payment_transactions (giving_record_id);
+CREATE INDEX IF NOT EXISTS payment_transactions_status_idx
+  ON payment_transactions (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS payment_transactions_expiry_idx
+  ON payment_transactions (expires_at)
+  WHERE status IN ('pending', 'processing');
+
+CREATE TABLE IF NOT EXISTS payment_webhook_events (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider          text NOT NULL,
+  provider_event_id text,
+  payment_reference text,
+  event_type        text,
+  signature_valid   boolean NOT NULL DEFAULT false,
+  payload_hash      text NOT NULL,
+  outcome           text NOT NULL DEFAULT 'received',
+  received_at       timestamptz NOT NULL DEFAULT now(),
+  processed_at      timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_webhook_events_key
+  ON payment_webhook_events (provider, provider_event_id)
+  WHERE provider_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS payment_webhook_events_received_idx
+  ON payment_webhook_events (received_at DESC);
+
+CREATE TABLE IF NOT EXISTS external_identities (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id       uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  provider         text NOT NULL,
+  provider_subject text NOT NULL,
+  provider_email   text,
+  email_verified   boolean NOT NULL DEFAULT false,
+  linked_at        timestamptz NOT NULL DEFAULT now(),
+  last_seen_at     timestamptz,
+  revoked_at       timestamptz,
+  CONSTRAINT external_identities_provider_check CHECK (provider IN ('google'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS external_identities_subject_key
+  ON external_identities (provider, provider_subject);
+CREATE UNIQUE INDEX IF NOT EXISTS external_identities_profile_provider_key
+  ON external_identities (profile_id, provider);
+CREATE INDEX IF NOT EXISTS external_identities_profile_idx
+  ON external_identities (profile_id);
+
+CREATE TABLE IF NOT EXISTS oauth_transactions (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  state_hash  text NOT NULL,
+  nonce_hash  text NOT NULL,
+  provider    text NOT NULL DEFAULT 'google',
+  mode        text NOT NULL DEFAULT 'sign_in',
+  profile_id  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  next_url    text,
+  ip_hash     text,
+  expires_at  timestamptz NOT NULL,
+  consumed_at timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT oauth_transactions_mode_check CHECK (mode IN ('sign_in', 'link'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS oauth_transactions_state_key
+  ON oauth_transactions (state_hash);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id    uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  token_hash    text NOT NULL,
+  expires_at    timestamptz NOT NULL,
+  used_at       timestamptz,
+  ip_hash       text,
+  created_by_admin_id uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS password_reset_tokens_hash_key
+  ON password_reset_tokens (token_hash);
+CREATE INDEX IF NOT EXISTS password_reset_tokens_profile_idx
+  ON password_reset_tokens (profile_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mfa_pending_logins (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id  uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  token_hash  text NOT NULL,
+  provider    text NOT NULL DEFAULT 'google',
+  expires_at  timestamptz NOT NULL,
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mfa_pending_logins_hash_key
+  ON mfa_pending_logins (token_hash);
+
+ALTER TABLE giving_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment_webhook_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE external_identities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE oauth_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE password_reset_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mfa_pending_logins ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    REVOKE ALL ON giving_categories, payment_transactions, payment_webhook_events,
+                  external_identities, oauth_transactions, password_reset_tokens,
+                  mfa_pending_logins
+      FROM anon, authenticated;
+  END IF;
+END
+$$;
+`;
+
+/**
  * 019 — church-schedule and visitor-intake integration.
  * Numbering is coordinated with audio/media (015) and payments PR #39 (018).
  *
@@ -1811,6 +2019,7 @@ export const MIGRATIONS: MigrationStep[] = [
   { name: "015_programme_promotion_audio", sql: PROGRAMME_PROMOTION_AUDIO },
   { name: "016_academy_ai_and_best_scores", sql: ACADEMY_AI_AND_BEST_SCORES },
   { name: "017_announcement_revision", sql: ANNOUNCEMENT_REVISION },
+  { name: "018_payments_google_auth_password_reset", sql: PAYMENTS_GOOGLE_AUTH_PASSWORD_RESET },
   { name: "019_service_and_visitor_integration", sql: SERVICE_AND_VISITOR_INTEGRATION },
   { name: "020_media_promotions", sql: MEDIA_PROMOTIONS },
 ];

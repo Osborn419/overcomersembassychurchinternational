@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-28T21:40:04.893Z",
+  "startedAt": "2026-12-28T23:25:43.444Z",
   "phases": {
     "fresh": {
       "applied": [
@@ -19,10 +19,11 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
-      "tableCount": 55,
+      "tableCount": 62,
       "tables": [
         "achievements",
         "activity_log",
@@ -40,7 +41,9 @@
         "event_media",
         "event_registrations",
         "events",
+        "external_identities",
         "faqs",
+        "giving_categories",
         "giving_channels",
         "giving_records",
         "live_streams",
@@ -49,14 +52,19 @@
         "media_upload_chunks",
         "media_upload_sessions",
         "message_outbox",
+        "mfa_pending_logins",
         "ministries",
         "monthly_scores",
         "notifications",
+        "oauth_transactions",
         "owner_recovery_codes",
         "pages",
+        "password_reset_tokens",
         "pastor_biography_facts",
         "pastor_biography_revisions",
         "pastor_biography_sections",
+        "payment_transactions",
+        "payment_webhook_events",
         "permissions_catalogue",
         "prayer_requests",
         "profiles",
@@ -110,6 +118,7 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
@@ -152,7 +161,7 @@
         "testimonies",
         "visit_requests"
       ],
-      "tableCount": 55
+      "tableCount": 62
     },
     "migration019": {
       "sunday_normalized": 1,
@@ -179,6 +188,7 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
@@ -199,6 +209,7 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
@@ -219,15 +230,16 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ]
     },
     "constraints": {
-      "total": 596,
-      "foreignKeys": 89,
-      "checks": 42,
-      "uniques": 17,
+      "total": 663,
+      "foreignKeys": 96,
+      "checks": 49,
+      "uniques": 18,
       "unvalidated": 0
     },
     "seed": {
@@ -309,7 +321,7 @@
       "givingTotal": 125000
     },
     "rls": {
-      "tables": 56,
+      "tables": 63,
       "enabled": [
         "achievements",
         "activity_log",
@@ -327,7 +339,9 @@
         "event_media",
         "event_registrations",
         "events",
+        "external_identities",
         "faqs",
+        "giving_categories",
         "giving_channels",
         "giving_records",
         "live_streams",
@@ -336,14 +350,19 @@
         "media_upload_chunks",
         "media_upload_sessions",
         "message_outbox",
+        "mfa_pending_logins",
         "ministries",
         "monthly_scores",
         "notifications",
+        "oauth_transactions",
         "owner_recovery_codes",
         "pages",
+        "password_reset_tokens",
         "pastor_biography_facts",
         "pastor_biography_revisions",
         "pastor_biography_sections",
+        "payment_transactions",
+        "payment_webhook_events",
         "permissions_catalogue",
         "prayer_requests",
         "profiles",
@@ -454,7 +473,17 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "external_identities",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "faqs",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "giving_categories",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         },
@@ -499,6 +528,11 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "mfa_pending_logins",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "ministries",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
@@ -514,12 +548,22 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "oauth_transactions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "owner_recovery_codes",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         },
         {
           "table": "pages",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "password_reset_tokens",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         },
@@ -535,6 +579,16 @@
         },
         {
           "table": "pastor_biography_sections",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "payment_transactions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "payment_webhook_events",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         },
@@ -1140,7 +1194,7 @@
     "backup": {
       "server": "postgres (PostgreSQL) 16.2",
       "differences": [],
-      "restoredTables": 55,
+      "restoredTables": 62,
       "restoredLedger": [
         "002_core",
         "003_engagement",
@@ -1158,11 +1212,12 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
-      "rows": 19,
-      "archiveBytes": 174816
+      "rows": 27,
+      "archiveBytes": 197543
     },
     "production": {
       "ledger": [
@@ -1222,6 +1277,7 @@
         "015_programme_promotion_audio",
         "016_academy_ai_and_best_scores",
         "017_announcement_revision",
+        "018_payments_google_auth_password_reset",
         "019_service_and_visitor_integration",
         "020_media_promotions"
       ],
@@ -1239,12 +1295,12 @@
     {
       "label": "fresh install applies every migration through the application runner",
       "ok": true,
-      "detail": "18 of 18 migrations recorded"
+      "detail": "19 of 19 migrations recorded"
     },
     {
       "label": "fresh install creates the full schema",
       "ok": true,
-      "detail": "55 application tables + schema_migrations = 56"
+      "detail": "62 application tables + schema_migrations = 63"
     },
     {
       "label": "upgrade starts from the exact production state",
@@ -1259,12 +1315,12 @@
     {
       "label": "the runner applies exactly the pending migrations and nothing else",
       "ok": true,
-      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 019_service_and_visitor_integration, 020_media_promotions"
+      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision, 018_payments_google_auth_password_reset, 019_service_and_visitor_integration, 020_media_promotions"
     },
     {
       "label": "upgraded schema matches a fresh install table for table",
       "ok": true,
-      "detail": "55 tables"
+      "detail": "62 tables"
     },
     {
       "label": "019 normalizes only the exact legacy schedules and preserves expected-visit consent",
@@ -1274,22 +1330,22 @@
     {
       "label": "every migration re-executes cleanly against an existing schema",
       "ok": true,
-      "detail": "18 on fresh, 18 on upgraded"
+      "detail": "19 on fresh, 19 on upgraded"
     },
     {
       "label": "re-running leaves the ledger untouched",
       "ok": true,
-      "detail": "18 rows"
+      "detail": "19 rows"
     },
     {
       "label": "every constraint is validated",
       "ok": true,
-      "detail": "596 constraints"
+      "detail": "663 constraints"
     },
     {
       "label": "foreign keys exist across the operational tables",
       "ok": true,
-      "detail": "89 foreign keys"
+      "detail": "96 foreign keys"
     },
     {
       "label": "constraint rejects an attendance record for a session that does not exist",
@@ -1409,7 +1465,7 @@
     {
       "label": "row level security is enabled on every protected table",
       "ok": true,
-      "detail": "56 tables"
+      "detail": "63 tables"
     },
     {
       "label": "no RLS-enabled table is left with an owner-only policy gap",
@@ -1544,23 +1600,23 @@
     {
       "label": "the restored database is identical to the source",
       "ok": true,
-      "detail": "19 rows, 55 tables, 18 migrations"
+      "detail": "27 rows, 62 tables, 19 migrations"
     },
     {
-      "label": "recorded production baseline is 9 migrations behind the code",
+      "label": "recorded production baseline is 10 migrations behind the code",
       "ok": true,
-      "detail": "9 applied in the recorded baseline, 9 pending"
+      "detail": "9 applied in the recorded baseline, 10 pending"
     }
   ],
   "cluster": {
     "version": "postgres (PostgreSQL) 19.0",
     "binDir": "/home/user/overcomersembassychurchinternational/node_modules/@embedded-postgres/linux-x64/native/bin",
     "port": 55440,
-    "dataDir": "/tmp/oeci-staging-kDnXqv/pgdata",
+    "dataDir": "/tmp/oeci-staging-6sOGvf/pgdata",
     "loopbackOnly": true,
     "tls": "self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)",
     "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
   },
-  "finishedAt": "2026-12-28T21:40:15.836Z",
+  "finishedAt": "2026-12-28T23:25:54.652Z",
   "ok": true
 }

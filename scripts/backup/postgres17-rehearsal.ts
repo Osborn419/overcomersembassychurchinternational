@@ -43,9 +43,10 @@ export const BASELINE_MIGRATIONS = [
  * release set than the one that would be applied is worse than no rehearsal.
  *
  * `017_announcement_revision` and `019_service_and_visitor_integration` add columns
- * or indexes but no tables. `020_media_promotions` adds campaign and placement tables,
- * with their own RLS and client-role revocation. Every new migration is pending here;
- * this baseline-only harness refuses to apply any of them.
+ * or indexes but no tables. `018_payments_google_auth_password_reset` adds the
+ * payments/Google-auth tables, and `020_media_promotions` adds campaign and placement
+ * tables, with their own RLS and client-role revocation. Every new migration is pending
+ * here; this baseline-only harness refuses to apply any of them.
  */
 export const PENDING_MIGRATIONS = [
   "010_message_delivery",
@@ -55,6 +56,7 @@ export const PENDING_MIGRATIONS = [
   "015_programme_promotion_audio",
   "016_academy_ai_and_best_scores",
   "017_announcement_revision",
+  "018_payments_google_auth_password_reset",
   "019_service_and_visitor_integration",
   "020_media_promotions",
 ] as const;

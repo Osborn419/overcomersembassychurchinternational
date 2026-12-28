@@ -370,13 +370,13 @@ try {
     JSON.stringify(freshRun.ledger) === JSON.stringify([...freshRun.order].sort()),
     `${freshRun.ledger.length} of ${totalMigrations} migrations recorded`,
   );
-  /* 55 = every table the 18 migrations create (002–020), table for table with
+  /* 62 = every table the 19 migrations create (002–020), table for table with
      docs/reviews/staging/MIGRATION-INVENTORY.md. Migrations 017 and 019 add no
-     tables; 020 adds campaigns and placements. Keep in step with that document
-     and the inventory test. */
+     tables; 018 adds the seven payments/auth tables and 020 adds campaigns and
+     placements. Keep in step with that document and the inventory test. */
   check(
     "fresh install creates the full schema",
-    freshTables.length === 55,
+    freshTables.length === 62,
     `${freshTables.length} application tables + schema_migrations = ${freshTables.length + 1}`,
   );
 
@@ -1023,6 +1023,7 @@ try {
       "015_programme_promotion_audio",
       "016_academy_ai_and_best_scores",
       "017_announcement_revision",
+      "018_payments_google_auth_password_reset",
       "019_service_and_visitor_integration",
       "020_media_promotions",
     ],

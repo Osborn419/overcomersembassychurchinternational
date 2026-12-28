@@ -126,8 +126,8 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Dependencies |
 |---|---|---|---|---|---|
 | AUTH-1 | Email/password registration, sign-in, sessions, MFA, recovery codes | **Live** | `src/lib/auth/**`, `/login`, `/register`, `/account/security` | — | — |
-| AUTH-2 | Google sign-in | **Not implemented** | No OAuth provider code, no Google client configuration | Implement OAuth (Google Cloud project, consent screen, redirect URIs) | Church Google Cloud account + approval |
-| AUTH-3 | Self-service password reset by email | **Not implemented** | Password resets are handled by the church office by design (`knowledge.ts`); `/account/password` exists for signed-in users | Needs a transactional email provider and a token flow | Email service account + domain (SPF/DKIM) |
+| AUTH-2 | Google sign-in | **Implemented locally; disabled pending church OAuth configuration** | `src/lib/auth/google*.ts`, Google routes and no-takeover/MFA tests | Church Google Cloud project, consent screen, redirect URI and owner approval before enabling | Church Google Cloud account + approval |
+| AUTH-3 | Self-service password reset by email | **Token flow implemented locally; email delivery blocked** | `src/lib/auth/password-reset.ts`, recovery forms/routes and tests | Transactional email provider/domain and owner approval for self-service links | Email service account + domain (SPF/DKIM) |
 | AUTH-4 | Owner (Head Pastor) recovery | **Live** | `owner-security.ts`, recovery codes | — | — |
 
 ### 3.8 Member portal and Teaching Academy
@@ -145,8 +145,8 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Dependencies |
 |---|---|---|---|---|---|
 | GIVE-1 | Two approved MTN Mobile Money accounts, safety guidance | **Live** | `/giving`, `src/lib/church.ts` | — | — |
-| GIVE-2 | Online payment processing, receipts, reconciliation | **Not implemented** | No payment provider code | Provider selection, merchant account, PCI scope, finance workflow | Church finance approval + merchant account |
-| GIVE-3 | Finance administration screens | **Not implemented** | — | Depends on GIVE-2 | — |
+| GIVE-2 | Online payment processing, receipts, reconciliation | **Implemented locally; disabled pending merchant/provider approval** | `src/lib/payments/**`, online giving form, migration 018 and provider/service tests | Choose provider, complete merchant/KYC setup, run sandbox checks and obtain owner live approval | Church finance approval + merchant account |
+| GIVE-3 | Finance administration screens | **Implemented locally; provider-dependent** | `/admin/giving`, category/payment administration, audited export and tests | Verify the production finance workflow after provider configuration | Depends on GIVE-2 |
 
 ### 3.10 Mobile applications
 
@@ -177,7 +177,7 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Approvals |
 |---|---|---|---|---|---|
 | SEC-1 | Nonce CSP, frame-ancestors allow-list, HSTS, security headers | **Live** | `src/middleware.ts` | — | — |
-| SEC-2 | Row Level Security on production tables | **Blocked / in progress** | Recorded read-only baseline on 2026-12-03 found 36 public tables; disposable rehearsal proves the lockdown migrations, not a fresh production state (`docs/reviews/staging/`) | Migrations `010`, `012`–`017` and `019` are written and **not applied**; re-read the live ledger | Verified backup + security review + explicit owner authorisation for the complete pending set |
+| SEC-2 | Row Level Security on production tables | **Blocked / in progress** | Recorded read-only baseline on 2026-12-03 found 36 public tables; disposable rehearsal proves the lockdown migrations, not a fresh production state (`docs/reviews/staging/`) | Migrations `010`, `012`–`020` are written and **not applied**; re-read the live ledger | Verified backup + security review + explicit owner authorisation for the complete pending set |
 | SEC-3 | Verified TLS on the backup path (`verify-full`, CA, no 6543) | **Verified locally** | `docs/OPERATIONS.md`, `src/lib/db/tls.test.ts`, `connection-identity.ts` | First live production backup still gated on Stage 0 | Owner runs Stage 0 |
 | SEC-4 | Backup and restore rehearsal (Stage 0 → Stage 3) | **Verified locally; Stage 0 fix awaiting an owner re-run** | `scripts/backup-stage0-rehearsal.ps1`, `backup-verify.ps1`, `backup-cluster-cleanup.ps1`, 3 PowerShell CI suites | Owner must re-run Stage 0 on Windows 11; 7-Zip and Windows PowerShell 5.1 remain unproven on the real machine | — |
 | SEC-5 | Production smoke and monitoring | **Live** | `production-smoke.yml` (read-only weekly + manual), run `49314986988` | Extend smoke to assert `/events#calendar` and the next-programme spotlight | — |
@@ -202,8 +202,8 @@ The full flow, including who reads what and the exact tests, is documented in
 
 - A separate "Arena programme list" — **rejected as a design**: the church's programme source is the
   `events` table plus the confirmed overlay. Arena/AI reads that, it does not own a copy.
-- "Google sign-in" and "password reset" appear in the brief but no church account exists yet.
-- Online giving implies a payment provider, which the church has not chosen.
+- Google sign-in and password reset are implemented locally, but the church's OAuth and email accounts remain unconfirmed and unconfigured.
+- Online giving is implemented locally behind its configuration gate; the church has not chosen a payment provider.
 
 ---
 
@@ -294,8 +294,8 @@ on a provider key.
    `c3660de`), then deploy and extend the production smoke to `/events#calendar`. It does not need the
    contact-inbox migration or the backup rehearsal, and PR #22 stays review-only.
 2. **Content:** biography, branch details, sermon recordings, real teaching content — all church-supplied.
-3. **Accounts:** transactional email (password reset, message notification), then Google sign-in.
-4. **Giving:** provider selection and finance workflow.
+3. **Accounts:** configure transactional email for delivery and Google OAuth to activate the locally implemented flows.
+4. **Giving:** provider selection, merchant/KYC setup and finance workflow approval before enabling checkout.
 5. **Security:** backup evidence → migration `010` → RLS verification → production acceptance.
 6. **Mobile:** store packaging once developer accounts exist.
 
@@ -317,7 +317,7 @@ verified locally*; nothing here is deployed to production, and no production mig
 | Public FAQ | **Verified locally** | `/admin/faq`, `/faq`, `src/lib/ops/faq.ts` | Written and published by an administrator only; drafts are invisible. JSON-LD is built from published rows only. |
 | Testimonies | **Verified locally** | `/admin/testimonies`, `/testimonies`, `src/lib/ops/testimonies.ts`, `src/lib/actions/testimony.ts` | Public submission with explicit consent, honeypot and rate limit. Publishing requires *both* consent and pastoral approval; private stays pastoral-only; the public query filters on both. Migration widens the legacy table rather than forking it. |
 | Giving ledger and reconciliation | **Verified locally** | `/admin/giving`, `/admin/giving/export`, `src/lib/ops/finance.ts` | Integer pesewas. Mobile Money entries require a transaction reference, are de-duplicated on it, and read `recorded` — never `verified` — until a finance officer verifies against the statement. Receipt numbers `OECI-YYYYMMDD-NNNN`. CSV export is `finance.manage` only and writes an audit entry. |
-| Provider adapters (MoMo + cards) | **Blocked (provider)** | `providerStatus()`, `verifyWebhookSignature()` in `src/lib/ops/finance.ts` | A signed-webhook verifier exists and is unit-tested with a locally generated secret (HMAC-SHA256, five-minute replay window, constant-time compare). **No merchant account, no keys, no live checkout.** The adapter reports `configured:false` and `liveCheckoutEnabled:false`; the public giving page keeps its "no online payment" copy. |
+| Provider adapters (MoMo + cards) | **Implemented locally; activation blocked** | `src/lib/payments/**`, `providerStatus()` and `verifyWebhookSignature()` in `src/lib/ops/finance.ts` | Paystack, Flutterwave and labelled mock adapters, signed-webhook verification and reconciliation tests are present. **No merchant account or credentials are configured.** Checkout remains disabled by default; live mode additionally requires the owner’s `PAYMENTS_LIVE_ENABLED=1` approval. |
 | Reports | **Verified locally** | `/admin/reports`, `/admin/reports/export`, `src/lib/reports.ts` | One shared builder supplies the page and CSV with identical per-block authorization and date ranges. Attendance, visitors, prayer and giving use separate access rules; unauthorized blocks and private prayer/donor details are omitted. |
 | Permissions and roles | **Verified locally** | `src/lib/rbac.ts` | Seven new permissions — `attendance.manage`, `visitors.manage`, `live.manage`, `faq.manage`, `testimonies.review`, `finance.manage` — granted by role, not by page visibility. Every server action re-checks the permission server-side. |
 | Weekday label bug | **Fixed** | `src/lib/church.ts` (`dayName`), `/services`, `/events`, `/branches`, about panel, assistant knowledge | Stored days are 1-based; several call sites indexed a zero-based array, so the Sunday service rendered as "Monday". One helper is now the only conversion; `ops.test.ts` asserts Sunday→Sunday and Wednesday→Wednesday. |
@@ -346,7 +346,7 @@ verification.
 | Member profile administration | Attendance self-view is read-only; profile administration remains a separate staff workflow. |
 | AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
 | Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
-| Online giving | No merchant account. Nothing in the platform can take a payment, and the UI says so. |
+| Online giving | No merchant account. The integrated implementation is disabled by default; no live checkout or production payment is claimed. |
 | SMS | No Ghanaian gateway or credits. No adapter was invented. |
 | Production deployment | Owner approval required. Preview only. |
 
@@ -386,8 +386,9 @@ in draft, which is the rule doing its job.
 
 ## 12. Reconciled status of every original requirement
 
-This is the honest position after the two implementation passes, including what is **not** built. A
-requirement is only marked done when the code, a route and a test exist.
+This is the honest position after the consolidated implementation passes, including what is **not** built
+or not externally activated. A requirement is only marked done when the code, a route and a test exist;
+provider-dependent features must also remain disabled until their owner requirements are met.
 
 | # | Original requirement | Status | Evidence / gap |
 |---|---|---|---|
@@ -398,7 +399,7 @@ requirement is only marked done when the code, a route and a test exist.
 | 5 | Member self-service attendance | **Done (read-only)** | `/portal/attendance` shows a member's own record; editing stays with the office, audited |
 | 6 | Safe offline attendance synchronisation | **Built and tested locally** | Durable per-member queue, bounded retry/attention states and idempotent own-attendance sync; not enabled as a production claim |
 | 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
-| 8 | Online giving architecture | **Blocked (provider)** | Signed-webhook verifier tested; no merchant account, so `liveCheckoutEnabled:false` |
+| 8 | Online giving architecture | **Built locally; provider-gated** | Paystack/Flutterwave/mock adapters, signed verification, receipts and reconciliation tests; no merchant account, so checkout remains disabled and `liveCheckoutEnabled:false` by default |
 | 9 | Media and Promotions Manager with scheduling and approval | **Verified locally** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; disposable browser/database checks passed. Not deployed |
 | 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
 | 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
@@ -410,10 +411,10 @@ requirement is only marked done when the code, a route and a test exist.
 | 17 | FAQ | **Done** | `/admin/faq`, `/faq` |
 | 18 | Consent-based testimony moderation | **Done** | `/admin/testimonies`, `/testimonies`, consent + pastoral approval enforced |
 | 19 | Reports with date filters and CSV | **Done** | `/admin/reports` (range filter) + `/admin/reports/export` (CSV), per-block permissions |
-| 20 | Google sign-in | **Blocked (provider)** | Needs an OAuth client and consent-screen verification from the church's Google account |
-| 21 | Self-service password reset | **Not built** | Requires working outbound email first; without it the reset link cannot be delivered |
+| 20 | Google sign-in | **Built locally; OAuth-gated** | Google authorization-code flow, no-takeover linking, MFA handling and tests; needs an OAuth client and consent-screen verification from the church's Google account |
+| 21 | Self-service password reset | **Token flow built; email delivery blocked** | Hashed single-use reset tokens, recovery forms and tests; requires working outbound email before links can be delivered |
 | 22 | PWA improvements and store preparation | **Partial** | Installable PWA, offline fallback, no private caching; no store packages (no developer accounts) |
-| 23 | Security, RLS, permissions, backups | **Done / ongoing** | 37 permissions, RLS tests tightened, backup runbook in `docs/OPERATIONS.md`; production backup evidence still outstanding |
+| 23 | Security, RLS, permissions, backups | **Built and rehearsed locally; production gated** | 37 permissions, RLS tests tightened and 64/64 disposable rehearsal checks passed; production backup evidence and the complete pending migration release still outstanding |
 | 24 | SEO and final quality audit | **Done / ongoing** | Canonicals, sitemap (incl. `/live`, `/faq`, `/testimonies`, `/about/pastor`), noindex on private routes; final audit repeats after any further work |
 | 25 | Tutorial and Help Centre updated after completion | **Partial** | `/help` exists with the 5:18 video; it has not been extended for the new operations screens |
 | 26 | Head Pastor biography | **Built, publication gated** | See §11 |
@@ -600,12 +601,14 @@ by Windows PowerShell 5.1 failure-path tests.
 **Status: rehearsed on a disposable cluster; nothing applied to production.**
 
 - Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (**64/64 checks** from the final single run).
+- Consolidated code validation: **1038/1038 regression tests**, typecheck and production build passed locally
+  on 2026-12-28. These results do not claim a push, deployment or production migration.
 - Inventory and order: `docs/reviews/staging/MIGRATION-INVENTORY.md`, pinned by
   `src/lib/db/migration-inventory.test.ts` so it cannot go stale silently.
 - Recorded production baseline (read-only on 2026-12-03, not a fresh production read): `002…009` + `011`
-  applied, **36 tables**; `010`, `012`, `013`, `014`, `015`, `016`, `017`, `019` and `020` are pending
-  relative to that recorded baseline. The rehearsal rebuilt that state table for table and applied the
-  nine pending migrations, ending at **55 application tables and 18 ledger rows**. Re-read the live
+  applied, **36 tables**; `010`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019` and `020` are pending
+  relative to that recorded baseline. The consolidated rehearsal rebuilt that state table for table and applied the
+  ten pending migrations, ending at **62 application tables and 19 ledger rows**. Re-read the live
   ledger before any real release.
 - Fresh install, upgrade, re-run, constraints, synthetic seeds, RLS, roles, permissions and a
   `pg_dump`/`pg_restore` round trip all passed; the restore matched the source on rows, policies,
@@ -618,8 +621,9 @@ by Windows PowerShell 5.1 failure-path tests.
   connects as the table owner and is unaffected.
 - Migration numbering is coordinated across workstreams: audio/media uses 015, payments PR #39 uses 018,
   this remediation uses `019_service_and_visitor_integration`, and the Media & Promotions Manager adds
-  `020_media_promotions`. No number is reused or renumbered; the combined 015 → 018 → 019 → 020
-  disposable check is recorded separately.
+  `020_media_promotions`. The consolidated array retains 016 and 017 before 018, places 018 immediately
+  before 019, and keeps 020 after 019. No number is reused or renumbered; the coordinated chain is
+  **015 → 018 → 019 → 020**, and the consolidated disposable rehearsal passed 64/64 checks.
 - Not done, deliberately: no production migration, no production backup claim, no new paid service.
   The recommended sequence and rollback procedure are in §8 of the evidence pack.
 
@@ -635,7 +639,7 @@ by Windows PowerShell 5.1 failure-path tests.
 - Reports use one authorization-aware builder for the page and CSV. `reports.view` opens the page but does
   not grant every block: attendance uses `attendance.manage`, visitors use `visitors.manage`, prayer uses
   its visibility rules, and giving is aggregate-only under `finance.view`.
-- The final disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run, legacy-row
-  safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It covered 18
-  migrations and 55 application tables on this branch. Migrations 019, 020 and the other pending
-  migrations remain **unapplied to production**.
+- The final consolidated disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run,
+  legacy-row safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It
+  covered **19 migrations and 62 application tables** on this branch. Migrations 018, 019, 020 and the
+  other pending migrations remain **unapplied to production**.

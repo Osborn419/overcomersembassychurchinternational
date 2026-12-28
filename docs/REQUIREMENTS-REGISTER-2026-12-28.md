@@ -1,7 +1,7 @@
 # OECI — Authoritative Requirements Register & Consolidated Implementation Plan
 
 _Date: 2026-12-28 · Main tracking branch: `arena/1aca5278-overcomersembassychurchinterna` (PR #37) · based on `arena/db6a8615-overcomersembassychurchinterna` @ `b26f57c0`_
-_This register was authored on `arena/9b9632cd-overcomersembassychurchinterna` (`35573a2`, `544c334`) and is now carried on the implementing branch, where it was reconciled with the branding implementation actually shipped. Current REQ-3/REQ-6 implementation update: `arena/2cf97ea1-overcomersembassychurchinterna` (PR #40), 2026-12-28._
+_This register was authored on `arena/9b9632cd-overcomersembassychurchinterna` (`35573a2`, `544c334`) and is now carried on the implementing branch, where it was reconciled with the branding implementation actually shipped. REQ-3/REQ-6 update: PR #40; the later PR #39 payments/authentication consolidation and its local evidence are recorded in §7, 2026-12-28._
 _Supersedes: `docs/MASTER-REQUIREMENTS-TRACKER.md` as the single source of truth for status (its factual baseline is preserved and reconciled here, not discarded)._
 
 ## 0. Status vocabulary (used consistently in this register)
@@ -46,18 +46,18 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-1 — Real payment checkout (Mobile Money + cards), secure verification, receipts, finance reconciliation
 - **Acceptance criteria:** Donors can pay via the two approved MTN Mobile Money accounts and via an approved card/hosted-checkout provider; every payment is verified through a signed webhook (no hand-entered provider records); donors receive a receipt; finance records reconcile against provider records; no card data is stored on the platform.
-- **Evidence in repo:** `src/lib/ops/finance.ts` implements the finance record model, signed-webhook verification path, receipt logic and reconciliation scaffolding. `providerStatus()` returns `liveCheckoutEnabled: false` — the provider adapter is a **stub with no credentials** (lines ~216–245). The giving page `src/app/(site)/giving/page.tsx` publishes the two approved MTN MoMo accounts with registered names and a safety notice. No live checkout provider is wired.
-- **Status:** **Blocked (external)** — MoMo account display is Live; the card/hosted-checkout provider, merchant account, and signing secret are not configured.
-- **Remains to make fully functional:** Church-supplied payment-provider merchant account + API key/signing secret; wire the provider adapter to the real signed-webhook endpoint; enable `liveCheckoutEnabled` only after the church approves; receipt delivery wiring; production reconciliation job.
-- **Verification:** Automated — provider adapter unit tests with a locally generated secret (already present); signed-webhook integration test. Real-world — a sandbox/test-mode provider transaction end-to-end, receipt issued, reconciliation matches.
+- **Evidence in repo:** `src/lib/payments/**` now provides Paystack, Flutterwave and labelled mock adapters, server-side configuration gating, signed-webhook verification, receipts and reconciliation. `src/lib/ops/finance.ts` delegates `providerStatus()` to that configuration; with no merchant configuration it reports `configured:false` and `liveCheckoutEnabled:false`. The giving page retains the two approved MTN MoMo accounts and renders online checkout only when the server explicitly enables it. Migration `018_payments_google_auth_password_reset` adds the payment/auth tables with RLS and client-role revocation.
+- **Status:** **Verified locally / Blocked (external)** — the implementation is integrated and tested locally; no provider has been selected, no merchant account or credentials are configured, and live checkout remains disabled.
+- **Remains to make fully functional:** Church-supplied provider selection and merchant/KYC account, test-key sandbox verification, owner approval before `PAYMENTS_LIVE_ENABLED=1`, receipt-delivery decision, and production reconciliation verification.
+- **Verification:** Automated — payment configuration, signature, service, admin and migration tests pass in the consolidated suite. Real-world — a provider sandbox transaction, receipt and reconciliation still require the church’s approved provider account.
 - **Cost / credentials:** Payment-provider merchant account and API key (church-owned; no project cost).
 
 ### REQ-2 — Google OAuth sign-in, secure account linking, password recovery
 - **Acceptance criteria:** Visitors can sign in with Google; accounts can be securely linked; password recovery works.
-- **Evidence in repo:** Auth exists at `src/lib/auth/` (`actions.ts`, `guards.ts`, `session.ts`). Email/password auth, MFA and recovery codes are Live (tracker AUTH-1). **Google/OAuth is NOT wired** — grep confirms no `google`/`oauth` import in `src/lib/auth` or `(auth)`.
-- **Status:** **Absent / Blocked (external)** — OAuth adapter absent; Google OAuth client ID/secret not configured.
-- **Remains:** OAuth adapter implementation; Google OAuth client credentials; account-linking flow; ensure recovery-code and MFA flows remain intact when OAuth is added.
-- **Verification:** Automated — OAuth adapter unit tests (mocked token exchange). Real-world — a sandbox Google OAuth sign-in, link/unlink, and recovery flow.
+- **Evidence in repo:** `src/lib/auth/google*.ts`, the Google authorization-code routes, no-takeover account-linking plan, MFA pending flow and password-reset token flow are implemented under `src/lib/auth/` and `(auth)`. Google sign-in remains hidden unless both server-side OAuth values are configured; password and MFA remain the fallback. Migration `018` adds the external-identity, OAuth transaction, password-reset and MFA-pending tables with RLS.
+- **Status:** **Verified locally / Blocked (external)** — the implementation is integrated and tested locally; Google OAuth client credentials and an email delivery provider are not configured.
+- **Remains:** Church Google Cloud project, consent screen, redirect URI and owner approval; an email provider/domain for self-service reset delivery. Preserve the existing recovery-code and MFA checks during activation.
+- **Verification:** Automated — Google plan/service/token tests, password-reset tests and the consolidated regression suite pass. Real-world — sandbox Google sign-in, link/unlink and recovery delivery still require church-controlled credentials.
 - **Cost / credentials:** Google OAuth client ID + secret (free; church-owned Google account).
 
 ### REQ-3 — Animated audio-reactive visualiser on every audio player
@@ -70,17 +70,16 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-4 — Professional standalone OECI logo symbol (search/tabs/app icons)
 - **Acceptance criteria:** A professional standalone square logo symbol for search results, browser tabs and app icons — **NOT a rectangular picture of the logo** — kept separate from the full website logo lockup and from social-sharing (OG) artwork.
-- **Evidence in repo:** `scripts/build-brand-assets.mjs` generates the whole set byte-deterministically (`npm run brand`) from one geometry block, so no asset is hand-edited. The symbol is the crescent "O" as two flat arcs (`M59.489 87.513A8 25.5 0 1 1 59.489 37.287` / `M60.511 32.487A8 25.5 0 1 1 60.511 82.713`, `stroke-width 10.2`, round caps, ink box **31.2 × 67.2**, aspect 0.464 against the official 0.475). Outputs, all transparent with no tile and no frame:
-  - `public/brand/oeci-symbol.svg` (flat gold `#A9833C`), `oeci-symbol-mono.svg` (single ink `#070B16`), `oeci-mark.svg`, `oeci-logo.svg`, `oeci-logo.png`
-  - `public/icons/icon-192.png`, `icon-512.png`, `favicon-32/48/96.png`, `logo-mark.svg`
-  - `public/icons/apple-touch-icon.png` (gold-soft on `#070B16`, r36) and `maskable-512.png` (gold on `#070B16`, mark at 0.64 for safe-zone padding) — the only two assets that carry a background, because the platform crops them
-  - `public/favicon.ico` (3 PNG entries: 16/32/48)
-- **Three-asset rule enforced:** (1) standalone symbol = icons/favicons/PWA/manifest; (2) `LogoMark`/`LogoLockup` for in-site use, brand gold `#C8A45C`; (3) `public/og-image.jpg` 1200×630 landscape social artwork — never substituted for an icon, and never used as a page logo.
-- **Wiring:** `src/components/brand/logo.tsx` (`MARK_VIEWBOX "44.4 26.4 31.2 67.2"`, `MARK_ASPECT`), `src/lib/assets.ts` (`OFFICIAL_MARK`, `OFFICIAL_LOCKUP`, `ORGANISATION_LOGO`), `src/app/layout.tsx` metadata icons, `public/manifest.webmanifest`, `src/lib/structured-data.ts` (`logo` → `/icons/oeci-logo-512.png`), `public/sw.js` cache (`oeci-v5`).
-- **Status:** **Live (Verified locally)** — symbol, icon set, metadata and structured data complete; icongen path (`scripts/build-icons.mjs`) retired in favour of `npm run brand`.
-- **Evidence sheet:** `docs/brand/verification.png` (1160×1226) renders the symbol on light and dark, true-size favicons on white and on `#070B16`, 16 px at 6× nearest-neighbour, launcher/maskable icons, the lockup, and the social card; embedded in `docs/BRAND-ASSETS.md` and cross-referenced from `docs/ASSETS.md`.
-- **Remains:** human visual sign-off in a real browser tab, search result and install prompt (no browser in this environment — rasterised evidence only). Church-side original artwork (SVG/EPS/AI or 1200px+ raster) would let the reconstructed vector be checked against its source; it is **not** blocking.
-- **Verification:** Automated — `npm test` covers asset existence/size/metadata references and mark geometry; `npm run brand` is reproducible (identical md5 on repeat runs). Real-world — asset sheet inspection.
+- **Evidence in repo:** The full in-site mark and its source SVGs are restored byte-for-byte from `origin/main`; PR #38's original traced standalone square symbol is reconciled only into favicon/site-icon assets and metadata wiring. The symbol is not the rejected two-arc reconstruction. `scripts/build-brand-assets.mjs` regenerates only the standalone traced icon set with `npm run brand`; it does not rewrite the full lockup, full-mark sources or OG artwork.
+  - `public/icons/oeci-symbol.svg`, `public/brand/oeci-symbol.svg` and `oeci-symbol-mono.svg` — PR #38 traced square source
+  - `public/icons/icon-192.png`, `icon-512.png`, `maskable-512.png`, `favicon-32/48/96.png`, `apple-touch-icon.png`
+  - `public/favicon.ico` (3 PNG entries: 16/32/48), `public/icons/oeci-logo-512.png` for structured data
+- **Three-asset rule enforced:** (1) standalone traced symbol = icons/favicons/PWA/manifest; (2) restored `LogoMark`/`LogoLockup` and full lockup files for in-site use; (3) `public/og-image.jpg` 1200×630 landscape social artwork — never substituted for an icon, and never used as a page logo.
+- **Wiring:** restored `src/components/brand/logo.tsx` (`MARK_VIEWBOX "0 0 47 97"`, `MARK_ASPECT 47 / 97`), `src/lib/assets.ts` (`OFFICIAL_MARK` → `/brand/oeci-mark.svg`, `ORGANISATION_LOGO` → `/icons/icon-512.png`), `src/app/layout.tsx` metadata icons, `public/manifest.webmanifest`, `src/lib/structured-data.ts`, `public/sw.js` cache (`oeci-v6`).
+- **Status:** **Verified locally** — traced standalone symbol, icon set, metadata and structured data complete; PR #38 remains unmerged and no production activation is claimed.
+- **Evidence:** `docs/reviews/logo-symbol/evidence-light.png`, `evidence-dark.png` and `oeci-symbol.svg` are PR #38's original traced-symbol evidence. `docs/brand/verification.png` is the older reconstructed-arc sheet and is not used as evidence for this configuration.
+- **Remains:** human visual sign-off in a real browser tab, search result and install prompt (no browser in this environment — rasterised evidence only).
+- **Verification:** Automated — `src/components/brand/oeci-symbol.test.ts` covers provenance, geometry, dimensions, transparency, metadata references, small-size ink and separation from the lockup/OG artwork; the full Node regression covers the integrated branch. Real-world — PR #38 review images and human browser inspection.
 - **Cost / credentials:** None.
 
 ### REQ-5 — Professional sermon/audio/video/livestream/media-library experiences
@@ -182,17 +181,17 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-17 — Complete reports, exports, audit trails, permissions, security, verified backups and restoration
 - **Acceptance criteria:** Reports, exports, audit trails, permissions, security, and verified backups + restoration.
-- **Evidence in repo:** `src/app/admin/reports/` (page + export), `src/lib/audit.ts`, `src/lib/rbac.ts` (37 permissions, 8 admin roles + member), security headers, migration 014 hardening (now integrated). Backup runbooks/scripts and remote backup hardening Live (tracker §12a–12e). The coordinated production migration release (including **014_client_role_lockdown** and successors through **020**) remains production-gated; no production ledger was re-read or changed.
-- **Status:** **Partial / Blocked (production)** — reports/exports/audit/permissions/security implemented; the coordinated production migration release (014 and pending successors through 020) is a production-gated step (not to be applied now); verified backups live but production evidence/Stage 0 pending.
-- **Remains:** Owner-approved production migration release (014 and pending successors through 020), production backup evidence sign-off and restore rehearsal.
-- **Verification:** Automated — `rls.test.ts`, `migration-inventory.test.ts`, audit/RBAC tests (present). Real-world — restore rehearsal + backup verification (production, gated).
+- **Evidence in repo:** `src/app/admin/reports/` (page + export), `src/lib/audit.ts`, `src/lib/rbac.ts` (37 permissions, 8 admin roles + member), security headers, migration 014 hardening and the consolidated migration/RLS tests. Backup runbooks/scripts are verified locally; production evidence/Stage 0 remains pending. The coordinated release has 19 migrations and 62 application tables plus `schema_migrations`; the recorded baseline has nine applied migrations and 36 tables, leaving `010` and `012`–`020` pending. The consolidated order preserves **015 → 018 → 019 → 020** without renumbering.
+- **Status:** **Partial / Blocked (production)** — reports/exports/audit/permissions/security and the disposable rehearsal are verified locally; the coordinated production migration release remains production-gated and no production ledger was re-read or changed.
+- **Remains:** Owner-approved production migration release for the complete pending set, production backup evidence sign-off and restore rehearsal.
+- **Verification:** Automated — `rls.test.ts`, `migration-inventory.test.ts`, audit/RBAC tests and the disposable PostgreSQL rehearsal (**64/64 checks**) pass locally. Real-world — production backup/restore and migration verification remain gated.
 - **Cost / credentials:** None (production-gated steps only).
 
 ### REQ-18 — Professional website branding, favicon/site identity, search visibility, social previews, accessibility, responsive design, performance
 - **Acceptance criteria:** Professional branding, favicon/site identity, SEO/search visibility, social previews, accessibility (WCAG 2.2 AA), responsive design, and performance.
 - **Evidence in repo:** Navy-gold design system, themes, `src/components/site/json-ld.tsx` (SEO/structured data), favicon/icon assets (see REQ-4), social preview wiring, responsive mobile-first layout, accessibility handling (reduced motion, `aria-hidden` decorative, roles). DESIGN-REQUIREMENT mandates WCAG 2.2 AA and performance budget. PART 4 public-language standard applied this session.
 - **Status:** **Live (Verified locally)** — navy-and-gold identity, three-asset logo system (REQ-4), favicons/apple-touch/PWA icons, browser metadata, canonical URLs, Open Graph + Twitter/X cards with the landscape social image, robots/sitemap, JSON-LD structured data, light/dark/system themes, reduced motion, keyboard and screen-reader handling, and a mobile-first responsive layout across every public route.
-- **Evidence (this branch):** 20 public routes return 200 with exactly one `h1`, `<html lang="en-GH">`, a skip link, `<main>`, viewport and theme-color metas, a unique title, a canonical URL and JSON-LD whose `logo` resolves to `/icons/oeci-logo-512.png`; a banned-phrase scan over the same 20 routes (`not supplied`, `being prepared`, `not implemented`, `awaiting completion`, `coming soon`, `under construction`, `to be confirmed`, …) returns no matches; `tsc --noEmit` clean, 886/886 tests, `next build` green.
+- **Evidence (PR #40 baseline, 2026-12-28):** 20 public routes returned 200 with exactly one `h1`, `<html lang="en-GH">`, a skip link, `<main>`, viewport and theme-color metas, a unique title, a canonical URL and JSON-LD whose `logo` resolves to `/icons/oeci-logo-512.png`; a banned-phrase scan over the same 20 routes (`not supplied`, `being prepared`, `not implemented`, `awaiting completion`, `coming soon`, `under construction`, `to be confirmed`, …) returned no matches; `tsc --noEmit` was clean, 886/886 tests passed and `next build` was green. The later PR #39 consolidation is recorded separately below; these historical counts are not represented as the final consolidated result.
 - **Language standard:** the PART 4 public-language standard is implemented across the site — public pages render only confirmed values, and the member portal uses "To be announced" rather than "Not supplied".
 - **Remains:** nothing code-side in this requirement. Real-device visual sign-off at 320/375/390/768/1024/1440 px and in a live browser is a human step (no browser in this environment).
 - **Verification:** Automated — public-audit/editorial-notes/accessibility tests (present). Real-world — visual + accessibility audit (human step; no headless renderer in sandbox).
@@ -200,7 +199,7 @@ The 19 numbered requirements below are the user's explicit additional requiremen
 
 ### REQ-19 — All additional existing requirements and previously recorded OECI decisions
 - **Acceptance criteria:** Do not restrict to the 18 numbered items; reconcile every previously recorded OECI requirement and decision.
-- **Evidence in repo:** Consolidated from `docs/MASTER-REQUIREMENTS-TRACKER.md` §3.1–3.13 and §12–13, `docs/PROJECT-CONTEXT.md`, `docs/CONTENT-CHECKLIST.md`, `docs/DESIGN-REQUIREMENT.md`, `docs/OPERATIONS.md`. All prior statuses (Live/Verified locally/Partial/Not implemented/Blocked) are preserved and reflected in REQ-1–18 above and in §3 below.
+- **Evidence in repo:** Consolidated from `docs/MASTER-REQUIREMENTS-TRACKER.md` §3.1–3.13 and §12–13, `docs/PROJECT-CONTEXT.md`, `docs/CONTENT-CHECKLIST.md`, `docs/DESIGN-REQUIREMENT.md`, `docs/OPERATIONS.md`. Prior requirements remain active; their current statuses are reconciled in REQ-1–18 above and in §3 below rather than freezing obsolete implementation claims.
 - **Status:** Reconciled — see §3 for the preserved baseline of previously recorded requirements.
 - **Remains:** See §4 (gaps) and §6 (sequence).
 
@@ -213,6 +212,7 @@ The following pre-existing tracker requirements remain active and are carried fo
 **Live / Verified locally (already implemented, evidence in tests):**
 - Programme & event publishing, announcements, navy-gold design system, themes, mobile homepage, photographs, help centre, SEO/structured data, PWA install, pastor name/title/portraits, services/directions, media upload (chunked, type-sniffed), the shared audio-reactive analyser player (REQ-3), the Media & Promotions Manager with scheduling/placements/approval/privacy (REQ-6), AI assistant shell, email/password auth + MFA + recovery codes, portal/academy/leaderboard/results, MoMo account display, permissions/RBAC/audit, contact + prayer intake, security headers, contact-message reliability, backup runbooks/scripts, offline attendance queue + sync, release gate, production backup script, remote backup hardening.
 - Academy, quiz generation/marking/approval, best-scores, pastor administration/approval controls, event registration, testimonies/prayer/visitor follow-up, reports/exports, branch management, timezone-correct schedules/countdowns.
+- **Verified locally; activation blocked:** the PR #39 online-giving adapters, signed webhooks, receipts/reconciliation, Google authorization-code flow/account-linking safeguards and password-reset token flow are implemented and covered by the consolidated local suite. No provider is enabled by this documentation update.
 
 **Blocked (external — church must supply):**
 - AI provider key (AI-2 → REQ-10/11), online giving merchant account (GIVE-2/3 → REQ-1), Google OAuth (AUTH-2 → REQ-2), email provider for password reset/message notifications (AUTH-3, MSG-3 → REQ-9/14), SMS gateway (REQ-9), app store accounts (MOB-1/2 → REQ-16), coordinated production migration release including 014 (REQ-17, production-gated), production backup evidence/Stage 0 (REQ-17, production-gated).
@@ -242,8 +242,8 @@ Ordered by the PART 5 priority (security → core church ops → public experien
    - Livestream channel (REQ-5).
    - ~~Media & Promotions Manager: campaigns, scheduling, placements, publishing approvals (REQ-6)~~ — **closed locally**: approval-gated scheduling, placements and artwork privacy passed disposable database/browser checks; production release remains gated.
 4. **Payments & authentication:**
-   - Real payment checkout: wire provider adapter to signed webhook, receipts, reconciliation (REQ-1) — blocked on merchant account.
-   - Google OAuth + account linking + recovery (REQ-2) — blocked on OAuth client credentials.
+   - Activate real payment checkout (REQ-1): the adapters, signed webhooks, receipts and reconciliation are implemented locally; provider selection, merchant/KYC setup, sandbox verification and owner live approval remain.
+   - Activate Google OAuth + account linking + recovery (REQ-2): the OAuth and token flows are implemented locally; church OAuth credentials and an email delivery provider remain.
 5. **Media & audio:** REQ-3 and REQ-6 are closed locally; REQ-5 retains the separate livestream-channel gap above.
 6. **Digital ministry:**
    - AI assistant live provider key + grounding enforcement (REQ-10) — blocked on provider key.
@@ -263,7 +263,7 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 | Payment-provider merchant account + signing secret | REQ-1 | Church-owned account; no project cost | Card/hosted checkout cannot go live without it. |
 | Google OAuth client ID + secret | REQ-2 | Free | Church-owned Google account. |
 | AI provider API key (free tier) | REQ-10/11 | Free tier available | Church-owned key; no purchases. |
-| Email provider + sending domain | REQ-9/14 | Free tier available | Decision X15 open. |
+| Email provider + sending domain | REQ-2/9/14 | Free tier available | Required for password-reset delivery and message notifications; decision X15 remains open for the notification design. |
 | SMS gateway | REQ-9 | Variable (church-owned account) | No project purchase. |
 | Livestream platform | REQ-5 | External platform | Church-owned channel. |
 | App store developer accounts | REQ-16 | Church-owned | Native apps only; PWA already works. |
@@ -291,8 +291,8 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 9. ~~Media & Promotions Manager (REQ-6)~~ — **delivered and verified locally** on PR #40; production migration/deployment remains gated.
 
 **Phase D — Payments & authentication:**
-10. Payment checkout wiring (REQ-1) — blocked on merchant account; complete all code + signed-webhook tests so it is ready to enable.
-11. Google OAuth (REQ-2) — blocked on client credentials; implement adapter + linking + tests.
+10. Payment provider activation (REQ-1) — select the provider, complete merchant/KYC setup, verify in sandbox and obtain owner approval before enabling live checkout; the local implementation and tests are already present.
+11. Google OAuth and recovery activation (REQ-2) — supply church OAuth credentials and an email delivery provider; the local authorization-code, account-linking and reset-token implementations and tests are already present.
 
 **Phase E — Digital ministry:**
 12. AI assistant live provider + grounding enforcement (REQ-10) — blocked on provider key.
@@ -311,8 +311,8 @@ Ordered by the PART 5 priority (security → core church ops → public experien
 
 ## 7. Exact next execution target
 
-**Current execution update: PR #40 closes REQ-3 and REQ-6 locally.** The shared player now uses a real analyser, and the Media & Promotions Manager supports scheduling, placements, approval-gated publishing, private artwork and scheduled public placements. The final release step is the owner-approved production migration/backup/release procedure — not another implementation pass and not an automatic deployment.
+**Current execution update: PR #40 closes REQ-3 and REQ-6 locally; the PR #39 reconciliation adds the REQ-1/REQ-2 implementation locally.** The shared player uses a real analyser, the Media & Promotions Manager supports scheduling, placements, approval-gated publishing, private artwork and scheduled public placements, and the payment/auth flows are present behind their configuration gates.
 
-The other register gaps remain exactly as listed above. In particular, the livestream channel, department administration, notifications delivery/SMS and externally credentialed integrations are not silently marked complete by this update.
+The consolidated local evidence is **1045/1045 tests passed** (999 source tests plus 46 PostgreSQL rehearsal script tests), typecheck and production build passed, and the disposable PostgreSQL rehearsal passed **64/64 checks** with 19 migrations and 62 application tables plus the ledger. This is not a deployment or production-migration claim. The remaining payment/Google/password-reset work is external provider configuration and owner approval; the livestream channel, department administration and notifications delivery/SMS gaps also remain.
 
 _Boundaries reaffirmed: no merge to `main`, no deployment, no production migration, no production secret change, no purchases._
