@@ -128,8 +128,8 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
               </div>
             ) : (
               <AwaitingConfirmation
-                subject="Recording not yet published"
-                needs={`No ${sermon.mediaStatus === "awaiting_asset" ? "recording" : "media asset"} has been supplied for this message yet.`}
+                subject="Recording to be released"
+                needs={`The audio or video recording for this message will be published here as soon as it is available.`}
               />
             )}
 
@@ -239,7 +239,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
           <AwaitingConfirmation
             compact
             subject={PENDING_VERIFICATION.media.subject}
-            needs="The church has not supplied its official channel links yet."
+            needs="The church's official channel links will be added here as they are confirmed."
           />
         </aside>
       </div>

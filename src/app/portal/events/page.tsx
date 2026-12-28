@@ -72,12 +72,12 @@ export default async function PortalEventsPage() {
                       ? formatInTimezone(event.startsAt, event.timezone, {
                           weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
                         })
-                      : "Not supplied"}
+                      : "To be announced"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-muted">Where</dt>
-                  <dd className="text-fg">{event.venue ?? "Not supplied"}</dd>
+                  <dd className="text-fg">{event.venue ?? "To be announced"}</dd>
                 </div>
               </dl>
               {event.requiresRegistration && event.startsAt && (

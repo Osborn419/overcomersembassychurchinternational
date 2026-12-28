@@ -378,7 +378,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Venue</dt>
                   <dd className="text-right text-fg-soft" data-testid="programme-detail-venue">
-                    {entry.venue ?? "Not supplied"}
+                    {entry.venue ?? "To be announced"}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
@@ -421,7 +421,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
             {missing && (
               <AwaitingConfirmation
                 subject="Programme details"
-                needs="Some details for this programme have not been supplied, so they are shown as not supplied rather than guessed."
+                needs="Some details for this programme will be announced in due course. Nothing here is a guess — confirmed details are shown as they are published."
               />
             )}
 

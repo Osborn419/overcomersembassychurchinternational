@@ -120,7 +120,7 @@ export default async function SermonsPage() {
               <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-muted">
                 {withMedia.length > 0
                   ? `${withMedia.length} verified recording${withMedia.length === 1 ? "" : "s"} available.`
-                  : "No recording has been supplied yet. Nothing is filled in with placeholder media."}
+                  : "New recordings are published here as the church releases them."}
               </p>
             </div>
             <Badge tone="neutral">Published by the Media Team</Badge>
@@ -129,8 +129,8 @@ export default async function SermonsPage() {
           <div className="mt-8">
             {withMedia.length === 0 ? (
               <EmptyState
-                title="No recordings supplied yet"
-                body="A recording needs a title, date, speaker and an audio or video source before it can appear here. The church has not supplied any yet, so this space stays empty rather than holding invented audio."
+                title="Recent messages in the library"
+                body="Recordings of the church's teaching are published here as they are made available. When a new recording is released it appears in this space with its title, date and speaker."
                 action={
                   <ButtonLink href="/academy" variant="outline">
                     Study in the Academy meanwhile
@@ -169,7 +169,7 @@ export default async function SermonsPage() {
                       </h3>
                       <p className="mt-1.5 text-[12px] text-muted">
                         {sermon.preacher ? `${sermon.preacher} · ` : ""}
-                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be confirmed"}
+                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be announced"}
                       </p>
                     </div>
                   </li>
@@ -230,7 +230,7 @@ export default async function SermonsPage() {
                         {note.title}
                       </h3>
                       <p className="mt-2 text-[12px] text-muted">
-                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date not recorded"}
+                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date to be announced"}
                         {note.scriptureRefs.length > 0 && (
                           <> · {note.scriptureRefs.join(", ")}</>
                         )}
@@ -273,8 +273,8 @@ export default async function SermonsPage() {
             {notes.some((note) => !note.isPublished) && (
               <div className="mt-8">
                 <AwaitingConfirmation
-                  subject="Further sermon notes in preparation"
-                  needs="Additional summaries are being written up. The notes above are complete and published as supplied."
+                  subject="More sermon notes on the way"
+                  needs="New message summaries are added to this library as they are published. The notes above are complete and available to read."
                 />
               </div>
             )}
@@ -320,7 +320,7 @@ export default async function SermonsPage() {
           <div className="mt-7">
             <AwaitingConfirmation
               subject="Official media channels"
-              needs="The church has not supplied its YouTube, Facebook, Instagram or podcast accounts yet. No link is shown until it does."
+              needs="The church's official YouTube, Facebook, Instagram and podcast accounts will be linked here as they are confirmed, so a visitor is always sent to the right place."
             />
           </div>
         </div>

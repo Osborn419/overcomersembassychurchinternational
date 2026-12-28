@@ -3,7 +3,7 @@ import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
-import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
+import { AwaitingConfirmation, ButtonLink, EmptyState } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { dayName, formatServiceRange, PENDING_VERIFICATION, WEEKLY_SERVICES } from "@/lib/church";
 
@@ -60,68 +60,8 @@ export default async function ServicesPage() {
             ))}
           </div>
         </section>
-        {pending.length > 0 && (
-          <div className="mb-10">
-            <AwaitingConfirmation
-              subject={PENDING_VERIFICATION.serviceTimes.subject}
-              needs={PENDING_VERIFICATION.serviceTimes.needs}
-            />
-          </div>
-        )}
-
-        {confirmed.length === 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
-            {pending.map(({ branch, service }) => (
-              <article key={service.id} className="card p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                      {branch.name}
-                    </p>
-                    <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
-                  </div>
-                  <PendingBadge label="Time pending" />
-                </div>
-                <dl className="mt-5 grid grid-cols-2 gap-3">
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Day
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {service.dayOfWeek != null ? dayName(service.dayOfWeek) : "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Time
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {formatServiceRange(service.startTime, service.endTime) ?? "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Timezone
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">{service.timezone}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Location
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">Not supplied</dd>
-                  </div>
-                </dl>
-                {service.description && (
-                  <p className="mt-4 border-t border-rule pt-4 text-[12.5px] leading-relaxed text-muted">
-                    {service.description}
-                  </p>
-                )}
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="grid gap-5 md:grid-cols-2">
+        {confirmed.length > 0 && (
+          <div className="mt-8 grid gap-5 md:grid-cols-2">
             {confirmed.map(({ branch, service }) => (
               <article key={service.id} className="card p-6">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
@@ -138,10 +78,19 @@ export default async function ServicesPage() {
           </div>
         )}
 
+        {pending.length > 0 && (
+          <div className="mt-8">
+            <AwaitingConfirmation
+              subject={PENDING_VERIFICATION.serviceTimes.subject}
+              needs={PENDING_VERIFICATION.serviceTimes.needs}
+            />
+          </div>
+        )}
+
         {rows.length === 0 && (
           <p className="mt-8 text-[13px] leading-relaxed text-muted">
-            Branch-level times have not been supplied yet, so only the headquarters schedule above
-            is published.{" "}
+            The headquarters weekly schedule above is the church's confirmed gathering time.
+            {" "}
             <Link href="/visit" className="link-underline text-gold-deep">
               Plan your visit
             </Link>
