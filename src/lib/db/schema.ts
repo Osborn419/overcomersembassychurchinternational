@@ -1406,8 +1406,30 @@ $$;
  * subject to RLS, so nothing in the product changes — what changes is that the
  * publishable-key path can no longer reach the church's data at all.
  *
+ * Hardening (final security pass): the live audit confirmed all 37 public tables
+ * have RLS disabled and the client roles hold broad table privileges, and that the
+ * default privileges grant broad permissions to future objects. Beyond the tables
+ * and sequences, this step now also
+ *
+ *   - revokes EXECUTE on every existing public function from the client roles *and*
+ *     from PUBLIC, which PostgreSQL grants function execution to by default — the
+ *     earlier form left that path open;
+ *   - withdraws the matching default privileges on functions, so a function created
+ *     later is born without any execution grant;
+ *   - corrects the default privileges of the roles that actually create the
+ *     application's objects — `postgres` and `supabase_admin` — in both the
+ *     schema-specific form (`IN SCHEMA public`) and the global form (no `IN
+ *     SCHEMA`, which covers every schema). Without `FOR ROLE`, `ALTER DEFAULT
+ *     PRIVILEGES` only rewrites the defaults of the role executing the statement;
+ *     `FOR ROLE` rewrites the defaults applied to objects that role creates, which
+ *     is what closes objects created by `supabase_admin` (Supabase's own tooling).
+ *
+ * `service_role` is named nowhere and keeps its privileges by design. The owner
+ * (`postgres`), which the application's server-side connection uses, is never
+ * revoked from and is unaffected.
+ *
  * Guarded exactly like the earlier revokes: on a plain PostgreSQL or PGlite instance
- * those roles do not exist, and the block does nothing.
+ * the Supabase roles do not exist, and the blocks do nothing.
  */
 const CLIENT_ROLE_LOCKDOWN = `
 DO $$
@@ -1418,9 +1440,45 @@ BEGIN
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
     REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
-    REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated;
+    REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated, PUBLIC;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+  END IF;
+
+  /*
+   * Default privileges of the object-creating roles, schema-specific and global.
+   * ALTER DEFAULT PRIVILEGES FOR ROLE r rewrites the defaults applied to
+   * objects r creates; with IN SCHEMA public it is schema-specific, without it
+   * it is global and covers every schema. Both forms are applied for both
+   * creator roles so a table, sequence or function born later is closed wherever
+   * it is created. Guarded: the creator role and the client roles must exist, and
+   * the executing role must be able to speak for the creator (the role itself or
+   * a superuser). 'supabase_admin' does not exist on PGlite or plain PostgreSQL
+   * and that block is skipped; 'postgres' exists everywhere.
+   */
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+     AND pg_has_role(current_user, 'supabase_admin', 'MEMBER') THEN
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON TABLES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
   END IF;
 
   FOR target IN

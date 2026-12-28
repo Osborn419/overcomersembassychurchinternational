@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-25T22:31:48.275Z",
+  "startedAt": "2026-12-28T17:59:02.280Z",
   "phases": {
     "fresh": {
       "applied": [
@@ -15,9 +15,12 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ],
-      "tableCount": 49,
+      "tableCount": 53,
       "tables": [
         "achievements",
         "activity_log",
@@ -26,6 +29,7 @@
         "attempts",
         "attendance_records",
         "attendance_sessions",
+        "audio_recordings",
         "branches",
         "contact_message_events",
         "contact_message_notes",
@@ -55,6 +59,7 @@
         "prayer_requests",
         "profiles",
         "questions",
+        "quiz_best_scores",
         "quizzes",
         "recognition_cycles",
         "roles",
@@ -67,7 +72,9 @@
         "teachings",
         "testimonies",
         "visit_requests",
-        "visitor_records"
+        "visitor_follow_ups",
+        "visitor_records",
+        "visitor_visits"
       ]
     },
     "upgrade": {
@@ -95,7 +102,10 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ],
       "tablesBefore": 36,
       "tablesBeforeList": [
@@ -136,7 +146,7 @@
         "testimonies",
         "visit_requests"
       ],
-      "tableCount": 49
+      "tableCount": 53
     },
     "rerun": {
       "freshReExecuted": [
@@ -152,7 +162,10 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ],
       "upgradeReExecuted": [
         "002_core",
@@ -167,7 +180,10 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ],
       "ledgerAfter": [
         "002_core",
@@ -182,14 +198,17 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ]
     },
     "constraints": {
-      "total": 498,
-      "foreignKeys": 68,
-      "checks": 24,
-      "uniques": 13,
+      "total": 567,
+      "foreignKeys": 83,
+      "checks": 37,
+      "uniques": 15,
       "unvalidated": 0
     },
     "seed": {
@@ -271,7 +290,7 @@
       "givingTotal": 125000
     },
     "rls": {
-      "tables": 50,
+      "tables": 54,
       "enabled": [
         "achievements",
         "activity_log",
@@ -280,6 +299,7 @@
         "attempts",
         "attendance_records",
         "attendance_sessions",
+        "audio_recordings",
         "branches",
         "contact_message_events",
         "contact_message_notes",
@@ -309,6 +329,7 @@
         "prayer_requests",
         "profiles",
         "questions",
+        "quiz_best_scores",
         "quizzes",
         "recognition_cycles",
         "roles",
@@ -322,7 +343,9 @@
         "teachings",
         "testimonies",
         "visit_requests",
-        "visitor_records"
+        "visitor_follow_ups",
+        "visitor_records",
+        "visitor_visits"
       ],
       "forced": [],
       "policies": []
@@ -361,6 +384,11 @@
         },
         {
           "table": "attendance_sessions",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "audio_recordings",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         },
@@ -510,6 +538,11 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "quiz_best_scores",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "quizzes",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
@@ -570,7 +603,17 @@
           "authenticated": "denied (42501)"
         },
         {
+          "table": "visitor_follow_ups",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
           "table": "visitor_records",
+          "anon": "denied (42501)",
+          "authenticated": "denied (42501)"
+        },
+        {
+          "table": "visitor_visits",
           "anon": "denied (42501)",
           "authenticated": "denied (42501)"
         }
@@ -580,7 +623,7 @@
     "lockdownFinding": {
       "database": "oec_before_014",
       "appliedThrough": "013_pastor_biography",
-      "tables": 49,
+      "tables": 51,
       "exposedTables": [
         "achievements",
         "activity_log",
@@ -619,8 +662,22 @@
       ],
       "exposedPairs": 68
     },
+    "functionLockdown": {
+      "existing": {
+        "aclBefore": "=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres",
+        "aclAfter": "postgres=X/postgres,service_role=X/postgres",
+        "denied": true,
+        "ownerCalls": true
+      },
+      "future": {
+        "acl": "postgres=X/postgres,service_role=X/postgres",
+        "denied": true,
+        "ownerCalls": true
+      },
+      "adminBornTableAcl": "service_role=arwdDxtm/supabase_admin,supabase_admin=arwdDxtm/supabase_admin"
+    },
     "permissions": {
-      "permissionCount": 33,
+      "permissionCount": 35,
       "roleMatrix": [
         {
           "role": "super_admin",
@@ -637,6 +694,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "announcements.manage",
@@ -660,7 +719,7 @@
             "activity.view",
             "settings.manage"
           ],
-          "count": 33,
+          "count": 35,
           "missing": []
         },
         {
@@ -672,12 +731,14 @@
             "ministries.manage",
             "announcements.manage",
             "media.manage",
+            "audio.manage",
+            "audio.publish",
             "messages.manage",
             "live.manage",
             "faq.manage",
             "biography.manage"
           ],
-          "count": 9,
+          "count": 11,
           "missing": [
             "teachings.manage",
             "quizzes.manage",
@@ -710,13 +771,15 @@
           "label": "Media Administrator",
           "permissions": [
             "media.manage",
+            "audio.manage",
+            "audio.publish",
             "content.manage",
             "announcements.manage",
             "events.manage",
             "event.media.manage",
             "live.manage"
           ],
-          "count": 6,
+          "count": 8,
           "missing": [
             "content.publish",
             "teachings.manage",
@@ -766,6 +829,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "announcements.manage",
@@ -795,12 +860,13 @@
           "permissions": [
             "events.manage",
             "event.media.manage",
+            "audio.manage",
             "announcements.manage",
             "reports.view",
             "messages.manage",
             "attendance.manage"
           ],
-          "count": 6,
+          "count": 7,
           "missing": [
             "content.manage",
             "content.publish",
@@ -811,6 +877,7 @@
             "leaderboard.manage",
             "leaderboard.approve",
             "events.approve",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "members.view",
@@ -856,6 +923,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "members.export",
@@ -894,6 +963,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "announcements.manage",
@@ -938,6 +1009,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "messages.manage",
@@ -974,6 +1047,8 @@
             "events.manage",
             "events.approve",
             "event.media.manage",
+            "audio.manage",
+            "audio.publish",
             "ministries.manage",
             "branches.manage",
             "announcements.manage",
@@ -999,8 +1074,8 @@
           ]
         }
       ],
-      "superAdminCount": 33,
-      "contentAdminCount": 9,
+      "superAdminCount": 35,
+      "contentAdminCount": 11,
       "memberCount": 0,
       "assertions": {
         "super_admin holds every permission": true,
@@ -1016,7 +1091,7 @@
     "backup": {
       "server": "postgres (PostgreSQL) 16.2",
       "differences": [],
-      "restoredTables": 49,
+      "restoredTables": 53,
       "restoredLedger": [
         "002_core",
         "003_engagement",
@@ -1030,10 +1105,13 @@
         "011_programme_confirmation",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio",
+        "016_academy_ai_and_best_scores",
+        "017_announcement_revision"
       ],
-      "rows": 18,
-      "archiveBytes": 143032
+      "rows": 19,
+      "archiveBytes": 164944
     },
     "production": {
       "ledger": [
@@ -1089,7 +1167,8 @@
         "010_message_delivery",
         "012_church_operations",
         "013_pastor_biography",
-        "014_client_role_lockdown"
+        "014_client_role_lockdown",
+        "015_programme_promotion_audio"
       ],
       "readOnly": true,
       "observedAt": "2026-12-03"
@@ -1105,12 +1184,12 @@
     {
       "label": "fresh install applies every migration through the application runner",
       "ok": true,
-      "detail": "13 of 13 migrations recorded"
+      "detail": "16 of 16 migrations recorded"
     },
     {
       "label": "fresh install creates the full schema",
       "ok": true,
-      "detail": "49 application tables + schema_migrations = 50"
+      "detail": "53 application tables + schema_migrations = 54"
     },
     {
       "label": "upgrade starts from the exact production state",
@@ -1125,32 +1204,32 @@
     {
       "label": "the runner applies exactly the pending migrations and nothing else",
       "ok": true,
-      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown"
+      "detail": "applied 010_message_delivery, 012_church_operations, 013_pastor_biography, 014_client_role_lockdown, 015_programme_promotion_audio, 016_academy_ai_and_best_scores, 017_announcement_revision"
     },
     {
       "label": "upgraded schema matches a fresh install table for table",
       "ok": true,
-      "detail": "49 tables"
+      "detail": "53 tables"
     },
     {
       "label": "every migration re-executes cleanly against an existing schema",
       "ok": true,
-      "detail": "13 on fresh, 13 on upgraded"
+      "detail": "16 on fresh, 16 on upgraded"
     },
     {
       "label": "re-running leaves the ledger untouched",
       "ok": true,
-      "detail": "13 rows"
+      "detail": "16 rows"
     },
     {
       "label": "every constraint is validated",
       "ok": true,
-      "detail": "498 constraints"
+      "detail": "567 constraints"
     },
     {
       "label": "foreign keys exist across the operational tables",
       "ok": true,
-      "detail": "68 foreign keys"
+      "detail": "83 foreign keys"
     },
     {
       "label": "constraint rejects an attendance record for a session that does not exist",
@@ -1260,7 +1339,7 @@
     {
       "label": "row level security is enabled on every protected table",
       "ok": true,
-      "detail": "50 tables"
+      "detail": "54 tables"
     },
     {
       "label": "no RLS-enabled table is left with an owner-only policy gap",
@@ -1271,6 +1350,46 @@
       "label": "anon and authenticated cannot read any table through the Data API roles",
       "ok": true,
       "detail": "every table denied"
+    },
+    {
+      "label": "a function created after the lockdown is born closed",
+      "ok": true,
+      "detail": "postgres=X/postgres,service_role=X/postgres"
+    },
+    {
+      "label": "anon, authenticated and PUBLIC are refused a function born after the lockdown",
+      "ok": true,
+      "detail": "every call denied (42501)"
+    },
+    {
+      "label": "the owner still calls the function born after the lockdown",
+      "ok": true,
+      "detail": "7"
+    },
+    {
+      "label": "a table created by supabase_admin after the lockdown is born closed",
+      "ok": true,
+      "detail": "service_role=arwdDxtm/supabase_admin,supabase_admin=arwdDxtm/supabase_admin"
+    },
+    {
+      "label": "control: the pre-014 function carries client-role and PUBLIC execute grants",
+      "ok": true,
+      "detail": "=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres"
+    },
+    {
+      "label": "the lockdown revokes client-role and PUBLIC execution on the existing function",
+      "ok": true,
+      "detail": "postgres=X/postgres,service_role=X/postgres"
+    },
+    {
+      "label": "anon, authenticated and PUBLIC are refused the existing function after the lockdown",
+      "ok": true,
+      "detail": "every call denied (42501)"
+    },
+    {
+      "label": "the owner — the application's connection — still calls the existing function",
+      "ok": true,
+      "detail": "42"
     },
     {
       "label": "permissions: super_admin holds every permission",
@@ -1355,23 +1474,23 @@
     {
       "label": "the restored database is identical to the source",
       "ok": true,
-      "detail": "18 rows, 49 tables, 13 migrations"
+      "detail": "19 rows, 53 tables, 16 migrations"
     },
     {
-      "label": "production is four migrations behind the code",
+      "label": "production is 5 migrations behind the code",
       "ok": true,
-      "detail": "9 applied, 4 pending"
+      "detail": "9 applied, 5 pending"
     }
   ],
   "cluster": {
     "version": "postgres (PostgreSQL) 19.0",
     "binDir": "/home/user/overcomersembassychurchinternational/node_modules/@embedded-postgres/linux-x64/native/bin",
     "port": 55440,
-    "dataDir": "/tmp/oeci-staging-GXfLFE/pgdata",
+    "dataDir": "/tmp/oeci-staging-U2PRML/pgdata",
     "loopbackOnly": true,
     "tls": "self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)",
     "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
   },
-  "finishedAt": "2026-12-25T22:31:56.283Z",
+  "finishedAt": "2026-12-28T17:59:14.454Z",
   "ok": true
 }

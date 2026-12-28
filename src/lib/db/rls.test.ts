@@ -88,12 +88,77 @@ async function openLikeSupabase(): Promise<PGlite> {
   await pg.exec(
     "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
   );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
+  );
 
   for (const migration of MIGRATIONS.slice(rlsIndex)) {
     await pg.exec(migration.sql);
   }
 
   return pg;
+}
+
+/**
+ * The same Supabase-shaped database, stopped at a chosen migration: everything up
+ * to and including `name` is applied, with Supabase's default privileges in place
+ * before the later steps. Used to build the state the lockdown finds — objects
+ * that already exist and already carry the broad grants — before 014 runs.
+ */
+async function openThrough(name: string): Promise<PGlite> {
+  const pg = await PGlite.create();
+
+  await pg.exec(
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;",
+  );
+
+  const index = MIGRATIONS.findIndex((migration) => migration.name === name);
+  assert.notEqual(index, -1, `${name} must exist`);
+
+  for (const migration of MIGRATIONS.slice(0, index + 1)) {
+    await pg.exec(migration.sql);
+  }
+
+  await pg.exec(
+    "GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
+  );
+
+  return pg;
+}
+
+/** Read the ACL PostgreSQL stores for a public function. */
+async function functionAcl(
+  pg: PGlite,
+  name: string,
+): Promise<string> {
+  const rows = await pg.query<{ acl: string | null }>(
+    `SELECT array_to_string(p.proacl, ',') AS acl
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = $1`,
+    [name],
+  );
+  return rows.rows[0]?.acl ?? "";
+}
+
+/**
+ * Match a grantee in an ACL string. PUBLIC is stored with an empty grantee name
+ * (`=X/postgres`), so it needs its own pattern; every other role is `role=privs`.
+ */
+function granteePattern(grantee: string): RegExp {
+  return grantee === "PUBLIC" ? /(^|,)=/ : new RegExp(`(^|,)\\s*${grantee}=`);
 }
 
 /** Run one statement as a client role, always returning to the owner afterwards. */
@@ -462,4 +527,237 @@ test("after every migration no table is reachable by the client roles", async (t
   /* The owner — the role the application actually connects as — is unaffected. */
   const owned = await pg.query<{ n: number }>("SELECT count(*)::int AS n FROM public.profiles");
   assert.equal(typeof owned.rows[0]?.n, "number", "the owner still reads every table");
+});
+
+/*
+ * The function-execution half of the final security pass (014, hardened).
+ *
+ * PostgreSQL grants EXECUTE on functions to PUBLIC by default, so revoking from
+ * `anon` and `authenticated` alone leaves the function path open: any role with no
+ * grant of its own — which is every role, including the two client roles — can
+ * still call a public function. The hardened 014 revokes from PUBLIC as well, on
+ * existing functions and in the default privileges, and corrects the default
+ * privileges of both object-creating roles (`postgres`, `supabase_admin`) in the
+ * schema-specific and the global form.
+ */
+
+test("the lockdown revokes client-role and PUBLIC execution on existing functions", async (t) => {
+  const pg = await openThrough("013_pastor_biography");
+  t.after(() => pg.close());
+
+  /* A function that exists before the lockdown, with the broad grants a fresh
+     Supabase project hands out: the client roles and PUBLIC can all execute it. */
+  await pg.exec(
+    "CREATE FUNCTION public.lockdown_existing_probe() RETURNS integer " +
+      "LANGUAGE sql IMMUTABLE AS 'SELECT 42'",
+  );
+  await pg.exec("GRANT EXECUTE ON FUNCTION public.lockdown_existing_probe() TO anon, authenticated;");
+  await pg.exec("GRANT EXECUTE ON FUNCTION public.lockdown_existing_probe() TO PUBLIC;");
+
+  const before = await pg.query<{ n: number }>("SELECT public.lockdown_existing_probe() AS n");
+  assert.equal(before.rows[0]?.n, 42, "the owner can call the function before the lockdown");
+
+  const beforeAcl = await functionAcl(pg, "lockdown_existing_probe");
+  for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
+    assert.match(
+      beforeAcl,
+      granteePattern(grantee),
+      `control: ${grantee} can execute the function before 014`,
+    );
+  }
+
+  /* Apply the lockdown and everything that follows it. */
+  const lockdownIndex = MIGRATIONS.findIndex((migration) => migration.name === "014_client_role_lockdown");
+  assert.notEqual(lockdownIndex, -1, "014_client_role_lockdown must exist");
+  for (const migration of MIGRATIONS.slice(lockdownIndex)) {
+    await pg.exec(migration.sql);
+  }
+
+  const acl = await functionAcl(pg, "lockdown_existing_probe");
+  for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
+    assert.equal(
+      granteePattern(grantee).test(acl),
+      false,
+      `the function must no longer carry an execute grant for ${grantee}`,
+    );
+  }
+
+  await assertDenied(pg, "anon", "SELECT public.lockdown_existing_probe()", "existing function call");
+  await assertDenied(pg, "authenticated", "SELECT public.lockdown_existing_probe()", "existing function call");
+
+  /* PUBLIC itself: a role with no grant of its own is refused, which is exactly
+     what the PUBLIC revoke achieves. */
+  await pg.exec("CREATE ROLE public_probe NOLOGIN;");
+  await assertDenied(pg, "public_probe", "SELECT public.lockdown_existing_probe()", "PUBLIC execution");
+
+  /* The owner — the application's server-side connection — still calls it. */
+  const after = await pg.query<{ n: number }>("SELECT public.lockdown_existing_probe() AS n");
+  assert.equal(after.rows[0]?.n, 42, "the owner still calls the function after the lockdown");
+});
+
+test("functions created after the lockdown are born closed", async (t) => {
+  const pg = await openLikeSupabase();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE FUNCTION public.lockdown_future_probe() RETURNS integer " +
+      "LANGUAGE sql IMMUTABLE AS 'SELECT 7'",
+  );
+
+  /* The harness granted Supabase's function defaults before the migrations, so
+     without 014's default-privilege revoke this function would carry anon=X and
+     authenticated=X. It must carry neither, nor PUBLIC. */
+  const acl = await functionAcl(pg, "lockdown_future_probe");
+  for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
+    assert.equal(
+      granteePattern(grantee).test(acl),
+      false,
+      `a new function must not carry an execute grant for ${grantee}`,
+    );
+  }
+  assert.match(
+    acl,
+    /(^|,)\s*service_role=/,
+    "service_role keeps its default function grant: only the client roles and PUBLIC were revoked",
+  );
+
+  await assertDenied(pg, "anon", "SELECT public.lockdown_future_probe()", "future function call");
+  await assertDenied(pg, "authenticated", "SELECT public.lockdown_future_probe()", "future function call");
+  await pg.exec("CREATE ROLE public_probe NOLOGIN;");
+  await assertDenied(pg, "public_probe", "SELECT public.lockdown_future_probe()", "PUBLIC execution");
+
+  const owned = await pg.query<{ n: number }>("SELECT public.lockdown_future_probe() AS n");
+  assert.equal(owned.rows[0]?.n, 7, "the owner still calls the new function");
+});
+
+test("default privileges are corrected for postgres and supabase_admin, schema-specific and global", async (t) => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
+      " CREATE ROLE supabase_admin NOLOGIN; GRANT postgres TO supabase_admin;" +
+      " GRANT CREATE ON SCHEMA public TO supabase_admin;",
+  );
+
+  /*
+   * The broad defaults a Supabase project has, for both object-creating roles and
+   * in both forms PostgreSQL supports: schema-specific (`IN SCHEMA public`) and
+   * global (no `IN SCHEMA`, which governs objects created in every schema). The
+   * global grant is what makes the global-revoke assertion below meaningful: without
+   * 014's global revoke, a table created by postgres in another schema would be
+   * born with the anon grant.
+   */
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON TABLES TO anon, authenticated;",
+  );
+
+  /* The application's own migration run, as the application connects: postgres. */
+  for (const migration of MIGRATIONS) {
+    await pg.exec(migration.sql);
+  }
+
+  /* Objects born after the lockdown, created by each object-creating role. */
+  await pg.exec("CREATE TABLE public.postgres_born_probe (id integer PRIMARY KEY)");
+  await pg.exec(
+    "SET ROLE supabase_admin; CREATE TABLE public.admin_born_probe (id integer PRIMARY KEY); RESET ROLE;",
+  );
+  await pg.exec(
+    "SET ROLE supabase_admin; CREATE FUNCTION public.admin_born_fn() RETURNS integer " +
+      "LANGUAGE sql IMMUTABLE AS 'SELECT 1'; RESET ROLE;",
+  );
+  await pg.exec("CREATE SCHEMA other; CREATE TABLE other.global_probe (id integer)");
+
+  const tableAcl = async (schema: string, table: string) => {
+    const rows = await pg.query<{ acl: string | null }>(
+      `SELECT array_to_string(c.relacl, ',') AS acl
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND c.relname = $2`,
+      [schema, table],
+    );
+    return rows.rows[0]?.acl ?? "";
+  };
+
+  for (const [schema, table] of [
+    ["public", "postgres_born_probe"],
+    ["public", "admin_born_probe"],
+    ["other", "global_probe"],
+  ] as const) {
+    const acl = await tableAcl(schema, table);
+    for (const role of CLIENT_ROLES) {
+      assert.equal(
+        new RegExp(`(^|,)\\s*${role}=`).test(acl),
+        false,
+        `${schema}.${table} (created after 014) must not carry a grant for ${role}`,
+      );
+    }
+  }
+
+  const fnAcl = await functionAcl(pg, "admin_born_fn");
+  for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
+    assert.equal(
+      granteePattern(grantee).test(fnAcl),
+      false,
+      `the function created by supabase_admin must not carry an execute grant for ${grantee}`,
+    );
+  }
+
+  /* The stored defaults themselves no longer name the client roles or PUBLIC, for
+     tables, sequences or functions, in any schema. */
+  const defaults = await pg.query<{ objtype: string; acl: string | null }>(
+    `SELECT d.defaclobjtype::text AS objtype, array_to_string(d.defaclacl, ',') AS acl
+       FROM pg_default_acl d`,
+  );
+  assert.ok(defaults.rows.length > 0, "the service_role defaults are still recorded");
+  for (const row of defaults.rows) {
+    for (const grantee of [...CLIENT_ROLES, "PUBLIC"]) {
+      assert.equal(
+        granteePattern(grantee).test(row.acl ?? ""),
+        false,
+        `no default privilege (${row.objtype}) may name ${grantee}`,
+      );
+    }
+  }
+
+  /*
+   * The controls. Re-grant each form by hand and show that it re-opens exactly the
+   * scope it governs: the schema-specific form governs public, the global form
+   * governs every schema. Without these, the assertions above could pass simply
+   * because the harness never granted anything.
+   */
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon;",
+  );
+  await pg.exec("CREATE TABLE public.schema_specific_control (id integer PRIMARY KEY)");
+  assert.match(
+    await tableAcl("public", "schema_specific_control"),
+    /(^|,)\s*anon=/,
+    "control: with the schema-specific default restored, a public table is exposed to anon",
+  );
+
+  await pg.exec("ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON TABLES TO anon;");
+  await pg.exec("CREATE TABLE other.global_control (id integer)");
+  assert.match(
+    await tableAcl("other", "global_control"),
+    /(^|,)\s*anon=/,
+    "control: with the global default restored, a table in another schema is exposed to anon",
+  );
+
+  /* And the owner is unaffected throughout: it reads and calls what it created. */
+  const ownedTable = await pg.query<{ id: number }>("SELECT id FROM public.postgres_born_probe");
+  assert.equal(ownedTable.rows.length, 0, "the owner still reads the table it created");
+  const ownedFn = await pg.query<{ n: number }>("SELECT public.admin_born_fn() AS n");
+  assert.equal(ownedFn.rows[0]?.n, 1, "the owner still calls the function it created");
 });
