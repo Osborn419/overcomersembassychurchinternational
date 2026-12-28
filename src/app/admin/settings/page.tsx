@@ -32,7 +32,6 @@ export default async function SettingsAdminPage() {
                 perfectBonus: settings.scoring.perfectBonus,
                 firstAttemptPassBonus: settings.scoring.firstAttemptPassBonus,
                 minimumPoints: settings.minimumPoints,
-                publicByDefault: settings.publicByDefault,
                 registrationsOpen: settings.registrationsOpen,
               }}
             />
@@ -45,7 +44,7 @@ export default async function SettingsAdminPage() {
             <ol className="mt-3 space-y-2.5 text-[12px] leading-relaxed text-muted">
               <li>
                 <span className="font-semibold text-fg">1. Collecting.</span> Scores accumulate through
-                the month. Members see their own totals only.
+                the month. The members’ portal shows progress and the monthly ranking.
               </li>
               <li>
                 <span className="font-semibold text-fg">2. Pending approval.</span> When the month
@@ -56,8 +55,8 @@ export default async function SettingsAdminPage() {
                 confirms the winners, with the option to reorder or exclude a name.
               </li>
               <li>
-                <span className="font-semibold text-fg">4. Published.</span> Only then are certificates,
-                notifications and any public announcement issued.
+                <span className="font-semibold text-fg">4. Published.</span> Only then are certificates
+                and member notifications issued. The public website does not display the ranking.
               </li>
             </ol>
             <a href="/admin/recognition" className="mt-3 inline-block text-[11.5px] font-semibold text-gold-deep hover:underline">
@@ -82,7 +81,7 @@ export default async function SettingsAdminPage() {
               </div>
               <div>
                 <dt className="font-semibold text-fg">Prayer requests</dt>
-                <dd>Never published. Visible only to the pastoral team.</dd>
+                <dd>Within the app, access is limited by the pastoral role and the request’s audience setting. See the production database audit before release.</dd>
               </div>
               <div>
                 <dt className="font-semibold text-fg">Backups</dt>

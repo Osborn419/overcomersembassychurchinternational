@@ -31,7 +31,7 @@ export default async function AnnouncementsAdminPage() {
       <header>
         <h1 className="font-display text-2xl text-fg">Announcements</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Published announcements appear on the public site and in the members&apos; portal.
+          Public notices also appear on the website. Members-only and recognition notices stay in the portal.
         </p>
       </header>
 
@@ -56,7 +56,7 @@ export default async function AnnouncementsAdminPage() {
                     {announcement.is_published ? "Published" : "Draft"}
                   </Badge>
                   {announcement.importance === "high" && <Badge tone="gold">Important</Badge>}
-                  <Badge tone="neutral">{announcement.audience}</Badge>
+                  <Badge tone="neutral">{announcement.category === "recognition" ? "members" : announcement.audience}</Badge>
                 </div>
                 <p className="mt-1 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-muted">
                   {announcement.body}

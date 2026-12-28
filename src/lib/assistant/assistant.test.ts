@@ -285,11 +285,10 @@ test("the assistant knows the vision in the wording the church publishes", async
     assert.ok(KNOWLEDGE_BASE.includes(wording), `vision aim missing: ${wording}`);
   }
   assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.name));
-  assert.ok(KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.repeatedExpression));
+  assert.ok(!KNOWLEDGE_BASE.includes(MINISTRY_MEDIUM.repeatedExpression));
 });
 
 test("the assistant is told not to compose a mission statement", () => {
-  assert.match(KNOWLEDGE_BASE, /No separate mission statement has been given/);
-  assert.match(KNOWLEDGE_BASE, /do not compose one/i);
+  assert.match(KNOWLEDGE_BASE, /do not compose a mission statement/i);
   assert.match(KNOWLEDGE_BASE, /not a published statement of faith/i);
 });

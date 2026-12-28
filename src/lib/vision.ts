@@ -14,8 +14,7 @@
  *      approved a rephrasing, the approved wording is what the public site and
  *      the Church Assistant publish, while the original recorded phrase stays
  *      here as the source of record.
- *   2. No mission statement is manufactured. The recording does not contain a
- *      separate one, so the site says so.
+ *   2. No mission statement is manufactured or teased on the public site.
  *   3. Sentences that describe one initiative (the Teaching Academy) are not
  *      promoted to statements about the whole church.
  */
@@ -89,21 +88,15 @@ export const MINISTRY_MEDIUM = {
   repeatedExpression: "Where the empowerment will take over by the Word of Faith",
   /*
    * `provisional` is the internal record of this expression's status. It is
-   * deliberately not turned into a public sentence about how the wording was
-   * arrived at; visitors read the expression, not the editorial process behind
-   * it. See docs/content/head-pastor-recording-review.md.
+   * not published or given to the assistant. See the internal recording review.
    */
   status: "provisional" as const,
 } as const;
 
 /**
- * The recording does not contain a separate mission statement. This constant
- * exists so that fact is stated rather than filled in with a made-up sentence.
+ * The recording does not contain a separate mission statement.
  */
 export const MISSION_STATEMENT = null;
-
-export const MISSION_NOTE =
-  "The recording does not give a separate mission statement, so none is published. A separate mission statement will be published when the church supplies one.";
 
 /**
  * A sentence from the recording that belongs to a specific initiative, not to the

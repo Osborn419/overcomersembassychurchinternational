@@ -85,7 +85,9 @@ export async function saveAnnouncement(
     const body = String(formData.get("body") ?? "").trim();
     const importance = String(formData.get("importance") ?? "normal");
     const category = String(formData.get("category") ?? "general");
-    const audience = String(formData.get("audience") ?? "members");
+    const audience = category !== "recognition" && formData.get("audience") === "public"
+      ? "public"
+      : "members";
     const publish = formData.get("publish") === "on";
 
     if (title.length < 4) return { ok: false, fieldErrors: { title: "Give the announcement a title." } };

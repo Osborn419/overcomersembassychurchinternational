@@ -12,8 +12,6 @@
  */
 import {
   MINISTRY_MEDIUM,
-  MISSION_NOTE,
-  MISSION_STATEMENT,
   VISION_AIMS,
   VISION_SOURCE,
   visionPublicWording,
@@ -23,7 +21,7 @@ export function VisionStatement() {
   return (
     <div className="space-y-8">
       <ol className="space-y-4">
-        {VISION_AIMS.map((aim, index) => (
+        {VISION_AIMS.filter((aim) => !aim.awaitingConfirmation).map((aim, index) => (
           // Keyed on the published wording, not on `aim.spoken`. React writes the
           // key into the RSC payload, so keying on the recorded phrase would put
           // it in the page source even though it is never displayed.
@@ -39,17 +37,7 @@ export function VisionStatement() {
                 <span aria-hidden className="text-muted">“</span>
                 {visionPublicWording(aim)}
                 <span aria-hidden className="text-muted">”</span>
-                {aim.awaitingConfirmation && (
-                  <span className="ml-2 rounded-full border border-[color:var(--t-warn-bd,#e8d9b0)] bg-[color:var(--t-warn-bg,#fbf5e6)] px-2 py-0.5 align-middle text-[9.5px] font-semibold uppercase tracking-[0.12em] text-[color:var(--t-warn-fg,#6b5314)]">
-                    Awaiting his confirmation
-                  </span>
-                )}
               </p>
-              {/*
-                No per-aim note is rendered. An earlier version printed the
-                editorial history of each aim here; that belongs in internal
-                documentation, not on a public page.
-              */}
             </div>
           </li>
         ))}
@@ -62,20 +50,6 @@ export function VisionStatement() {
         <p className="mt-2 font-display text-[1.35rem] leading-tight text-fg">
           {MINISTRY_MEDIUM.name}
         </p>
-        <p className="mt-2 text-[13px] leading-relaxed text-fg-soft">
-          “{MINISTRY_MEDIUM.repeatedExpression}”
-        </p>
-      </div>
-
-      <div className="rounded-[16px] border border-dashed border-rule bg-subtle p-5">
-        <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-muted">
-          Mission statement
-        </p>
-        {MISSION_STATEMENT ? (
-          <p className="mt-2 text-[13.5px] leading-relaxed text-fg-soft">{MISSION_STATEMENT}</p>
-        ) : (
-          <p className="mt-2 text-[12.5px] leading-relaxed text-muted">{MISSION_NOTE}</p>
-        )}
       </div>
 
       {/*

@@ -3,7 +3,7 @@ import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { ChurchLocation } from "@/components/site/church-location";
-import { Badge, ButtonLink, PendingBadge } from "@/components/ui";
+import { ButtonLink } from "@/components/ui";
 import { getBranches } from "@/lib/content";
 import { CHURCH, dayName, formatServiceRange } from "@/lib/church";
 
@@ -17,14 +17,11 @@ export const metadata: Metadata = publicPageMetadata({
 export const revalidate = 300;
 
 /**
- * The church currently operates from ONE location, in Sakumono. This page states
- * that plainly and shows the verified location and map, then sets out the global
- * vision. Additional branches are listed only once the church has officially
- * established and published them, so the page grows with the church rather than
- * implying a network that does not exist yet.
+ * The confirmed headquarters is independent of the optional branch directory,
+ * including when there are no branch rows (or no database in a preview).
  */
 export default async function LocationPage() {
-  const branches = await getBranches();
+  const branches = await getBranches().catch(() => []);
   // The headquarters entry is the current location, already shown above; any
   // other published branch is a genuinely established additional location.
   const additional = branches.filter((branch) => !branch.isHeadquarters);
@@ -36,17 +33,17 @@ export default async function LocationPage() {
       <PageHero
         eyebrow="Find us"
         title="Our Current Location"
-        intro="Overcomers Embassy Church International meets at one confirmed location in Sakumono, in the Tema Metropolitan Assembly area of Greater Accra, Ghana. The verified location and map are below."
+        intro="Overcomers Embassy Church International meets at its headquarters in Sakumono, in the Tema Metropolitan Assembly area of Greater Accra, Ghana."
       />
 
       <div className="container-page py-16">
         <section aria-labelledby="current-location">
           <h2 id="current-location" className="font-display text-2xl text-fg">
-            Our current location
+            Sakumono headquarters
           </h2>
           <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-muted">
-            This is the church&rsquo;s only established location today. The Plus Code below is the
-            precise locator the church supplied; open it in any map app to find the compound.
+            {additional.length === 0 && "This is the church’s current location. "}
+            Use the Plus Code below for directions to the church.
           </p>
           <div className="mt-6">
             <ChurchLocation />
@@ -77,19 +74,15 @@ export default async function LocationPage() {
                 <article key={branch.id} className="card p-6">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-display text-lg text-fg">{branch.name}</h3>
-                    {branch.isHeadquarters && <Badge tone="ink">Headquarters</Badge>}
-                    {branch.contentStatus !== "verified" && <PendingBadge label="Details pending" />}
                   </div>
                   <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-[12.5px]">
                     {[
-                      ["Address", branch.addressLine ?? "Not supplied"],
-                      ["City", branch.city ?? "Not supplied"],
-                      ["Region", branch.region ?? "Not supplied"],
+                      ["Address", branch.addressLine],
+                      ["City", branch.city],
+                      ["Region", branch.region],
                       ["Country", branch.country],
-                      ...(branch.phone
-                        ? ([[ "Phone", branch.phone ]] as [string, string][])
-                        : []),
-                    ].map(([label, value]) => (
+                      ["Phone", branch.phone],
+                    ].filter(([, value]) => value?.trim()).map(([label, value]) => (
                       <div key={label}>
                         <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
                           {label}
@@ -107,9 +100,8 @@ export default async function LocationPage() {
                         {branch.services.map((service) => (
                           <li key={service.id} className="text-[12.5px] text-muted">
                             {service.label}
-                            {service.dayOfWeek != null ? ` · ${dayName(service.dayOfWeek)}` : ""} —{" "}
-                            {formatServiceRange(service.startTime, service.endTime) ??
-                              "time not supplied"}
+                            {dayName(service.dayOfWeek) ? ` · ${dayName(service.dayOfWeek)}` : ""}
+                            {service.startTime ? ` — ${formatServiceRange(service.startTime, service.endTime)}` : ""}
                           </li>
                         ))}
                       </ul>

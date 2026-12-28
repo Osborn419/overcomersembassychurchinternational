@@ -260,7 +260,6 @@ export async function saveSettings(
     const perfect = Number(formData.get("perfectBonus") ?? 50);
     const firstPass = Number(formData.get("firstAttemptPassBonus") ?? 20);
     const minimumPoints = Number(formData.get("minimumPoints") ?? 10);
-    const publicByDefault = formData.get("publicByDefault") === "on";
     const registrations = formData.get("registrationsOpen") === "on";
 
     const ints = [participation, perfect, firstPass, minimumPoints];
@@ -289,7 +288,6 @@ export async function saveSettings(
       timezone,
     });
     await upsert("recognition.minimumPoints", minimumPoints);
-    await upsert("privacy.publicByDefault", publicByDefault);
     await upsert("registrations.open", registrations);
 
     await recordActivity(actor, {

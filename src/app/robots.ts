@@ -12,13 +12,11 @@ import { siteUrl } from "@/lib/env";
  *
  *   /portal, /admin, /account  — authenticated member and staff data
  *   /api                        — JSON endpoints and the dev session route
- *   /leaderboard                — participation records about named members
  *   /prayer                     — a submission form, nothing to index
  *   /academy/attempt, /result   — per-user pages
  *
- * These are also blocked by an `X-Robots-Tag: noindex` header in middleware and
- * by the sign-in redirect, so a crawler that ignores robots.txt still cannot
- * index the content. robots.txt is a request; the header is the enforcement.
+ * Authentication is enforced separately. Let bots fetch the informational
+ * /leaderboard page so they can see its noindex directive and update old results.
  */
 export const revalidate = 3600;
 
@@ -33,7 +31,6 @@ export default function robots(): MetadataRoute.Robots {
           "/admin",
           "/account",
           "/api/",
-          "/leaderboard",
           "/prayer",
           "/academy/attempt",
           "/academy/result",

@@ -18,6 +18,7 @@ import { CHURCH, dayName, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES } from
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 import { MINISTRY_MEDIUM, VISION_AIMS, visionPublicWording } from "@/lib/vision";
 
 export type AssistantLink = {
@@ -43,12 +44,12 @@ export const ASSISTANT_LINKS = {
   events: { label: "Events", href: "/events", note: "Programmes with dates the church has confirmed." },
   sermons: { label: "Sermons", href: "/sermons", note: "The media library; recordings appear when supplied." },
   academy: { label: "Teaching Academy", href: "/academy", note: "Teachings and marked assessments." },
-  leaderboard: { label: "Monthly recognition", href: "/leaderboard", note: "The current month's learning participation." },
+  leaderboard: { label: "Monthly recognition", href: "/leaderboard", note: "How members can view learning rankings in the portal." },
   giving: { label: "Giving", href: "/giving", note: "Both approved MTN Mobile Money accounts and the safety checklist." },
   contact: { label: "Contact", href: "/contact", note: "Phone, WhatsApp, email and the contact form." },
-  prayer: { label: "Prayer request", href: "/prayer", note: "A private request to the pastoral team." },
+  prayer: { label: "Prayer request", href: "/prayer", note: "Prayer request form and pastoral contact information." },
   help: { label: "Help and Tutorial Centre", href: "/help", note: `Written guides and the ${SITE_TOUR_VIDEO.title}.` },
-  assistantGuide: { label: "How to use the assistant", href: "/help#assistant", note: "The written guide to this assistant." },
+  assistantGuide: { label: "Church Assistant help", href: "/help#assistant", note: "Assistant availability and church contact details." },
   register: { label: "Create an account", href: "/register", note: "Join the members' platform." },
   login: { label: "Sign in", href: "/login", note: "Return to your portal." },
   branches: { label: "Our Location", href: "/branches", note: "The church's current location in Sakumono and its global vision." },
@@ -124,7 +125,7 @@ export function buildKnowledgeBase(
   const pastorBioLines =
     published.pastorBiography && published.pastorBiography.length > 0
       ? published.pastorBiography.map((section) => `- ${section.heading}: ${section.body.slice(0, 500)}`).join("\n")
-      : "The Head Pastor's written biography, calling, ministry history and personal quotes HAVE NOT BEEN SUPPLIED. Say that plainly if asked; never write one.";
+      : "No published biography is loaded. Refer visitors to the Head Pastor’s profile or the office; do not compose one.";
 
   const sermonLines =
     published.sermons && published.sermons.length > 0
@@ -144,7 +145,7 @@ export function buildKnowledgeBase(
     published.teachings && published.teachings.length > 0
       ? published.teachings
           .slice(0, 8)
-          .map((teaching) => `- ${teaching.title} (${teaching.level}${teaching.series ? `, ${teaching.series}` : ""}) — /academy`)
+          .map((teaching) => `- ${isSampleTeaching(teaching.slug) ? "Sample material, not official church teaching: " : ""}${teaching.title} (${teaching.level}${teaching.series ? `, ${teaching.series}` : ""}) — /academy`)
           .join("\n")
       : "Published teachings appear on /academy as the church releases them.";
 
@@ -156,14 +157,8 @@ export function buildKnowledgeBase(
           .join("\n")
       : "A full list of ministries has not been published yet. Point visitors to /ministries or the church office.";
 
-  /**
-   * The church currently operates ONE location, in Sakumono. Additional branches
-   * are described only once the church has officially established and published
-   * them, so this list stays empty until then.
-   */
-  const otherBranches = (published.branches ?? []).filter(
-    (branch) => !branch.name.toLowerCase().includes("headquarters"),
-  );
+  // Headquarters is given below; these are only the published additions.
+  const otherBranches = published.branches ?? [];
   const branchLines =
     otherBranches.length > 0
       ? otherBranches
@@ -173,7 +168,7 @@ export function buildKnowledgeBase(
             return `- ${branch.name}${where ? ` (${where})` : ""}${branch.notes ? ` — ${branch.notes.slice(0, 180)}` : ""}`;
           })
           .join("\n")
-      : "No additional branch has been established yet. The church operates from its single current location in Sakumono; do not describe branches across the world as already existing.";
+      : "No additional locations are listed in the published information. Refer visitors to /branches.";
 
   const faqLines =
     published.faqs && published.faqs.length > 0
@@ -198,7 +193,7 @@ export function buildKnowledgeBase(
     "Published biography page: /about/pastor.",
     "",
     "=== WHERE THE CHURCH MEETS ===",
-    `The church currently operates from ONE location: Sakumono, in the Tema Metropolitan Assembly area of the ${SUNDAY_VENUE.region}, Ghana.`,
+    `The church’s headquarters is in Sakumono, in the Tema Metropolitan Assembly area of the ${SUNDAY_VENUE.region}.`,
     `Plus Code ${SUNDAY_VENUE.plusCode}. Full Plus Code: 6CQXJWPW+398.`,
     "The Plus Code is the precise locator the church supplied. No street or postal address has been supplied; do not invent one.",
     "Directions page: /visit. It offers a Get directions link that opens Google Maps with the Plus Code.",
@@ -223,13 +218,10 @@ export function buildKnowledgeBase(
     "=== LIVE & RECORDINGS (/live) ===",
     liveLine,
     "",
-    "=== VISION AND MISSION ===",
-    "The vision, as the church publishes it (recorded for the church, approx. 0:00-0:51):",
-    ...VISION_AIMS.map((aim, index) =>
-      `${index + 1}. "${visionPublicWording(aim)}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
-    ),
-    `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}". "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
-    "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
+    "=== VISION ===",
+    ...VISION_AIMS.filter((aim) => !aim.awaitingConfirmation).map((aim) => visionPublicWording(aim)),
+    `The ministry medium is "${MINISTRY_MEDIUM.name}". It is not a published statement of faith.`,
+    "Do not compose a mission statement or describe the vision aims as the mission.",
     "",
     "=== SERMONS (/sermons) ===",
     sermonLines,
@@ -237,7 +229,7 @@ export function buildKnowledgeBase(
     "=== TEACHING ACADEMY (/academy) ===",
     "The Academy is at /academy: read a teaching, take a marked assessment, and track your best score per assessment.",
     "Scores are calculated on the server, never in the browser. Only a participant's highest score per quiz counts as their official recorded score. Never reveal quiz answer keys.",
-    "There is a monthly recognition page at /leaderboard; rankings reflect learning participation, never spiritual worth.",
+    "Member rankings are in the signed-in portal, not on the public website. They reflect learning participation, never spiritual worth.",
     teachingLines,
     "",
     "=== PUBLISHED FAQ (/faq) ===",
@@ -246,8 +238,8 @@ export function buildKnowledgeBase(
     "=== MEMBERS ===",
     "Register at /register with a name, an email address and a password. Sign in at /login.",
     "The portal shows teachings, assessments, results, announcements, event registration and the member's own details.",
-    "Members' records are private. Never reveal, list or hint at another person's data, and never ask for a password.",
-    "Password resets are handled by the church office while email delivery is being configured.",
+    "Never reveal, list or hint at another person's data, and never ask for a password.",
+    "Contact the church office for sign-in or password help; there is no self-service reset.",
     "",
     "=== GIVING ===",
     "Two approved accounts, both MTN Mobile Money:",
@@ -263,11 +255,11 @@ export function buildKnowledgeBase(
     `Email: ${CHURCH.contact.email}.`,
     "The same number answers WhatsApp and ordinary calls. No second number is used by the church.",
     "Office opening hours have not been supplied. Do not state them.",
-    "Private prayer requests go through /prayer and are never shown publicly.",
+    "The prayer form is at /prayer. For sensitive matters, direct people to call the church office rather than sending details online.",
     "",
     "=== USING THE WEBSITE ===",
     "Menu: Home, About, Services, Sermons, Events, Academy, Our Location, New Here, Contact, then Sign in / Join.",
-    "The Help and Tutorial Centre at /help has written guides for visitors, members and administrators, plus a written guide to this assistant.",
+    "The Help and Tutorial Centre at /help has written guides for visitors, members and administrators, and the recorded website tour.",
     `The official website video tutorial runs ${Math.round(SITE_TOUR_VIDEO.durationSeconds / 60)} minutes and is published on the Help page and in the footer.`,
     "The administrator area is reachable at /admin but is sign-in only. Never describe credentials, recovery codes, security settings or how to get around a sign-in.",
     "",

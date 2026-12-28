@@ -19,7 +19,7 @@ import {
   upcomingProgrammes,
 } from "@/lib/confirmed-programmes";
 import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
-import { displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
+import { activePromotionHeadline, displayProgrammeTitle, findProgramme, mergeProgrammes } from "@/lib/programmes";
 import { ProgrammeCountdown } from "@/components/site/programme-countdown";
 import { hasValidStart } from "@/lib/countdown";
 import { getAudioForEventId } from "@/lib/audio";
@@ -61,7 +61,8 @@ export async function generateMetadata({
 
 export default async function EventPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const serverNow = new Date().toISOString();
+  const now = new Date();
+  const serverNow = now.toISOString();
 
   /*
    * Published records first. The 31st Night Service is an ordinary editable
@@ -155,12 +156,6 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
                 </a>
               </div>
 
-              <div className="mt-8">
-                <AwaitingConfirmation
-                  subject="Programme details"
-                  needs="The order of service and the names of any guest ministers have not been supplied. The date, time and venue above are confirmed; further details will appear when the church supplies them."
-                />
-              </div>
             </div>
 
             <aside className="space-y-4">
@@ -238,6 +233,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
   const missing = !entry.venue || !entry.startsAt;
+  const headline = activePromotionHeadline(entry, now);
 
   return (
     <>
@@ -250,8 +246,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
       <JsonLd data={programmeEventJsonLd(entry)} />
       <PageHero
         eyebrow="Programme"
-title={displayProgrammeTitle(entry.title)}
-        intro={<ProgrammeSummary text={event.summary} title={entry.title} tone="hero" />}
+        title={displayProgrammeTitle(entry.title)}
+        intro={
+          <>
+            {headline && <p className="mb-3 font-medium text-band-fg">{headline}</p>}
+            <ProgrammeSummary text={entry.note} title={entry.title} tone="hero" />
+          </>
+        }
         caption={entry.venue ?? programmeDateLong(entry.date)}
       />
       <section

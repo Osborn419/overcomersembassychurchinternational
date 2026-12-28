@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AnnouncementsPage() {
   await requireActor("/portal/announcements");
-  const announcements = await getAnnouncements(20);
+  const announcements = await getAnnouncements(20, "members");
 
   return (
     <div className="space-y-6">

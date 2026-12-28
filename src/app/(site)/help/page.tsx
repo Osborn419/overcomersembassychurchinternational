@@ -4,6 +4,8 @@ import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
 import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { ButtonLink, Notice } from "@/components/ui";
+import { isPublicAssistantEnabled } from "@/lib/assistant/feature";
+import { providerStatus } from "@/lib/assistant/provider";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 import {
@@ -37,38 +39,9 @@ const AREA_CARDS = [
   {
     audience: "administrators",
     label: "Administrators",
-    blurb: "For authorised staff: the dashboard, events, media, sermons, members and announcements.",
+    blurb: "For authorised staff: the dashboard, programmes, event media, members and announcements.",
   },
 ] as const;
-
-function VideoSlot({ tutorial }: { tutorial: HelpTutorial }) {
-  if (tutorial.video.status === "recorded") {
-    return null; // rendered only once a recording has passed validation elsewhere
-  }
-
-  return (
-    <div className="mt-5 rounded-xl border border-dashed border-rule bg-subtle/60 p-4">
-      <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-muted">
-        Tutorial video
-      </p>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-fg-soft">
-        Planned: <span className="text-fg">{tutorial.video.plannedTitle}</span>
-      </p>
-      <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{tutorial.video.reason}</p>
-    </div>
-  );
-}
-
-function ScreenshotSlot({ tutorial }: { tutorial: HelpTutorial }) {
-  if (!tutorial.screenshot) return null;
-  return (
-    <p className="mt-4 text-[12px] leading-relaxed text-muted">
-      <span className="font-semibold text-fg-soft">Screenshot to follow:</span>{" "}
-      {tutorial.screenshot.subject}. It will be added when the church supplies the image; no
-      placeholder picture stands in for it.
-    </p>
-  );
-}
 
 function Tutorial({ tutorial, index }: { tutorial: HelpTutorial; index: number }) {
   return (
@@ -113,9 +86,6 @@ function Tutorial({ tutorial, index }: { tutorial: HelpTutorial; index: number }
         ))}
       </ol>
 
-      <ScreenshotSlot tutorial={tutorial} />
-      <VideoSlot tutorial={tutorial} />
-
       <p className="mt-5 border-t border-rule pt-4 text-[12.5px] leading-relaxed text-muted">
         <span className="font-semibold text-fg-soft">If this does not work:</span> {tutorial.ifStuck}
       </p>
@@ -124,6 +94,7 @@ function Tutorial({ tutorial, index }: { tutorial: HelpTutorial; index: number }
 }
 
 export default function HelpPage() {
+  const assistantReady = isPublicAssistantEnabled() && providerStatus().configured;
   return (
     <>
       <Breadcrumbs trail={[{ name: "Help & Tutorials", path: "/help" }]} />
@@ -131,7 +102,7 @@ export default function HelpPage() {
       <PageHero
         eyebrow="Help & Tutorials"
         title="Learn your way around."
-        intro="Short, written guides for everything this website does — for visitors, for members and for the administrators the church has authorised. Every tutorial works without a video."
+        intro="Watch the website tour or follow the written guides for visitors, members and authorised administrators."
       />
 
       <div className="container-page py-14">
@@ -198,6 +169,10 @@ export default function HelpPage() {
                 </h2>
                 <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
                   {SITE_TOUR_VIDEO.summary}
+                </p>
+                <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
+                  Recorded on 13 December 2026. Use the written guides on this page for the
+                  current menus and instructions.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 text-[11.5px] text-muted">
@@ -321,33 +296,11 @@ export default function HelpPage() {
             The OECI AI Church Assistant
           </h2>
           <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
-            The gold button in the bottom-right corner of every public page opens the OECI AI Church Assistant.
-            It answers questions about the church&rsquo;s service times, the location, confirmed programmes, the two
-            giving accounts, the Teaching Academy, member sign-in and these guides — and it answers only from what
-            the church has published on this site. It links to the page that carries the detail.
-          </p>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border border-rule bg-subtle p-4">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">It will</p>
-              <ul className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-muted">
-                <li>Quote the published service times, Plus Code and giving accounts exactly.</li>
-                <li>Say when the church has not supplied something — a written biography, a branch address — instead of guessing.</li>
-                <li>Point you to the church office whenever a person should answer.</li>
-              </ul>
-            </div>
-            <div className="rounded-xl border border-rule bg-subtle p-4">
-              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">It will not</p>
-              <ul className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-muted">
-                <li>Ask for a password, a mobile-money PIN, a one-time code or a card number.</li>
-                <li>Show member records, prayer requests, administrator details or database information.</li>
-                <li>Take a payment, register anyone, or claim an action it did not perform.</li>
-              </ul>
-            </div>
-          </div>
-          <p className="mt-4 max-w-2xl text-[12.5px] leading-relaxed text-muted">
-            The assistant is a helper, never the authority. If it cannot answer, or its service is unavailable, it
-            says so and hands you the church office rather than inventing a reply. The step-by-step guide is above
-            under <a href="#use-the-assistant" className="link-underline">How to use the OECI AI Church Assistant</a>.
+            {assistantReady
+              ? "Use the assistant button to ask about published church information, such as service times and directions. Do not share passwords or personal records."
+              : "Automated answers are not available here. You can still find service times, directions and programmes in the visitors’ guide above."}{" "}
+            <Link href="/contact" className="link-underline text-gold-deep">Contact the church office</Link>
+            {" "}to speak with a person.
           </p>
         </section>
 

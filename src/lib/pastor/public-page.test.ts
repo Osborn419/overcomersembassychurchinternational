@@ -7,7 +7,7 @@
  * page died. Three things must now hold, and each has a test here:
  *
  *   1. In database-free Preview mode the query is never reached, nothing is thrown,
- *      and the page gets an empty list so it can render its honest panel.
+ *      and the page gets an empty list so it can show only the leadership profile.
  *   2. That empty list is genuinely empty — `DRAFT_SECTIONS` is never substituted,
  *      because unapproved wording about a living person must not be served from a
  *      path that skipped approval.
@@ -141,14 +141,4 @@ test("the page itself asks previewContentMode in both entry points and imports n
   assert.ok(!code.includes("DRAFT_SECTIONS"), "the page must never reference DRAFT_SECTIONS");
   assert.ok(!code.includes("listPublishedSections"), "the page must not call the query directly any more");
   assert.ok(!code.includes(".catch("), "errors from the read must not be swallowed");
-});
-
-test("the preview panel explains the deployment without inventing biography", () => {
-  const source = readFileSync(PAGE, "utf8");
-  assert.ok(source.includes("Read-only preview"), "the preview state has no label of its own");
-  assert.ok(
-    source.includes("read-only preview of the site with no database"),
-    "no explanation of the preview deployment",
-  );
-  assert.ok(source.includes("Nothing unapproved is shown in its place"));
 });

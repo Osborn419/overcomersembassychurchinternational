@@ -1,6 +1,7 @@
 import { requireActor } from "@/lib/auth/guards";
 import { getMyPrayerRequests } from "@/components/portal/data";
 import { Badge, EmptyState } from "@/components/ui";
+import { normaliseVisibility } from "@/lib/prayer";
 import { formatInTimezone } from "@/lib/academy/periods";
 import { PrayerForm } from "@/components/forms/prayer-form";
 
@@ -16,7 +17,7 @@ export default async function PortalPrayerPage() {
       <header>
         <h1 className="font-display text-2xl text-fg">Prayer requests</h1>
         <p className="mt-1 text-[13px] text-muted">
-          Private by design. Only the pastoral team can read what you share here.
+          Send a request to the pastoral team and review requests you submitted while signed in.
         </p>
       </header>
 
@@ -33,7 +34,7 @@ export default async function PortalPrayerPage() {
           {requests.length === 0 ? (
             <EmptyState
               title="No requests yet"
-              body="Whatever you share stays between you and the pastoral team."
+              body="Requests you submit while signed in will be listed here."
             />
           ) : (
             <ul className="space-y-3">
@@ -42,7 +43,7 @@ export default async function PortalPrayerPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={request.status === "open" ? "gold" : "success"}>{request.status}</Badge>
                     <Badge tone="neutral">
-                      {request.visibility === "private" ? "Especially private" : "Pastoral team"}
+                      {normaliseVisibility(request.visibility) === "head_pastor" ? "Especially private" : "Pastoral team"}
                     </Badge>
                     <span className="text-[10.5px] text-muted">
                       {formatInTimezone(request.createdAt)}

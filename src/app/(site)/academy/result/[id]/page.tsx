@@ -177,7 +177,7 @@ export default async function ResultPage({ params }: { params: Promise<{ id: str
                   Try again
                 </ButtonLink>
               )}
-              <ButtonLink href={`/leaderboard`} variant="outline" size="sm">
+              <ButtonLink href="/portal/leaderboard" variant="outline" size="sm">
                 See the month&rsquo;s rankings
               </ButtonLink>
             </div>

@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import {
   ACADEMY_SCOPE_LINE,
   MINISTRY_MEDIUM,
-  MISSION_NOTE,
   MISSION_STATEMENT,
   VISION_AIMS,
   VISION_SOURCE,
@@ -57,11 +56,6 @@ test("the public wording helper falls back to the recorded phrase", () => {
 
 test("no mission statement is manufactured", () => {
   assert.equal(MISSION_STATEMENT, null);
-  assert.match(MISSION_NOTE, /does not give a separate mission statement/);
-  assert.match(MISSION_NOTE, /none is published/i);
-  // The note states a fact about content; it does not discuss who approves what.
-  assert.doesNotMatch(MISSION_NOTE, /his own words/i);
-  assert.doesNotMatch(MISSION_NOTE, /approv/i);
 });
 
 test("the ministry medium is quoted, provisional, and not a doctrinal statement", () => {

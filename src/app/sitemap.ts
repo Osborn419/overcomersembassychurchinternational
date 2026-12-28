@@ -27,7 +27,7 @@ import { siteUrl } from "@/lib/env";
  *
  *   • /portal, /admin, /account and everything under them (auth-gated; also
  *     covered by an `X-Robots-Tag: noindex` header from middleware)
- *   • /leaderboard — participation data about named members
+ *   • /leaderboard — information page for member-only rankings
  *   • /prayer — a submission form, nothing to index
  *   • /academy/attempt/* and /academy/result/* — per-user pages
  *
