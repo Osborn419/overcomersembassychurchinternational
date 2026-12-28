@@ -8,9 +8,10 @@
  * write path changes what the public read model returns.
  */
 import "./media/test-pglite";
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { q, queryOne } from "@/lib/db";
+import { q, queryOne, getDriver } from "@/lib/db";
+import { testDatabases } from "./media/test-pglite";
 import { migrateExplicitly } from "@/lib/db/migrate";
 import { MEDIA_LIMITS, sniffMediaType, validateUpload } from "@/lib/media/limits";
 import { saveAsset, getAsset } from "@/lib/media/store";
@@ -86,7 +87,7 @@ test("audio limits and the audio upload gate", () => {
 
 /* --------------------------------------------------------- real database */
 
-const ready = (async () => {
+const ready = testDatabases.using("audio", async () => {
   await migrateExplicitly();
   const mk = async (email: string, role: RoleKey) => {
     const rows = await q<{ id: string }>(
@@ -115,7 +116,13 @@ const ready = (async () => {
     sermonId: sermonRows[0]!.id,
     draftSermonId: draftSermonRows[0]!.id,
   };
-})();
+});
+
+after(async () => {
+  await ready;
+  await (await getDriver()).close();
+  testDatabases.close();
+});
 
 const baseInput = {
   title: "Sunday Message Recording",

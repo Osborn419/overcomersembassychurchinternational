@@ -12,8 +12,8 @@
  *   • an incomplete upload saves nothing;
  *   • abandoned and expired uploads leave no file behind.
  */
-import "./test-pglite";
-import { test } from "node:test";
+import { testDatabases } from "./test-pglite";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { getDriver, q, queryOne } from "@/lib/db";
@@ -63,7 +63,7 @@ test("files above the published limits are refused before any part is sent", () 
 
 /* ------------------------------------------------------------ real database */
 
-const ready = (async () => {
+const ready = testDatabases.using("uploads", async () => {
   await migrateExplicitly();
   const rows = await q<{ id: string }>(
     `INSERT INTO profiles (email, password_hash, full_name, role, status, mfa_enabled)
@@ -76,7 +76,13 @@ const ready = (async () => {
      RETURNING id`,
   );
   return { owner: rows[0]!.id, other: other[0]!.id };
-})();
+});
+
+after(async () => {
+  await ready;
+  await (await getDriver()).close();
+  testDatabases.close();
+});
 
 function jpegOf(size: number): Buffer {
   const bytes = randomBytes(size);
