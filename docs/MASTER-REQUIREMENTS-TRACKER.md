@@ -542,8 +542,10 @@ the comparison and the report; `scripts/backup/remote-backup.ts` is the runner C
 content and a restore that widens grants are all caught, that a small or unencrypted
 archive fails, and that no connection string reaches the report. Setup for three storage
 adapters — private GitHub release (default, no new account), S3-compatible bucket, SFTP
-— is in `docs/runbooks/remote-backup.md`. **Blocked on the owner choosing one and adding
-the environment secrets.**
+— is in `docs/runbooks/remote-backup.md`. **Completed 2026-12-29:** the private GitHub release
+path was selected and used; workflow `52533440761` completed an encrypted backup, restored it
+to disposable PostgreSQL 17, verified the restored database, and published release tag
+`backup-2026-12-29T13-44-48-782Z`. The private `oeci-backups` repository holds the evidence.
 
 > Corrected here, 2026-12-27. This section previously said the dump is encrypted with
 > `openssl enc -pbkdf2 -iter 600000`. It is not, and it must not be: `openssl enc` provides
@@ -570,9 +572,12 @@ are not a usable evidence source.
 
 ## 12b. The Data API exposure: containment and the admin check
 
-The production audit found all 37 public relations readable and writable by the
+**Historical exposure baseline (2026-12-03; remediated on 2026-12-29 — see §0).** At the time,
+the production audit found all 37 public relations readable and writable by the
 Supabase `anon` and `authenticated` roles, with row level security off. Migration
-`014_client_role_lockdown` is the fix; it is prepared and unapplied.
+`014_client_role_lockdown` was then prepared but unapplied; it is now recorded in the
+production ledger, and the current read-only inventory confirms 63/63 tables have RLS enabled
+and no direct table grants to those client roles.
 
 **Does the site need the Data API?** No, and that is now a test rather than a claim
 (`src/lib/security/data-api-free.test.ts`): no `@supabase/*` package, no `/rest/v1/`
@@ -596,9 +601,12 @@ Delivered this branch:
   assumed: it reads "not contained" today and "contained" once 014 lands, and a
   database whose roles cannot be measured says so.
 
-Nothing was disabled, revoked or changed in production.
+At the time of the original exposure investigation, nothing was disabled, revoked or changed in production. The later production lockdown is recorded in §0.
 
 ## 12a. Offline attendance and the release gate (this branch)
+
+**Historical release-gate design.** The pending-migration checks below describe the pre-release baseline. The complete migration set was subsequently applied to production on 2026-12-29; use §0 for the current ledger and security status.
+
 
 **Offline self check-in — built.** `src/lib/attendance/offline-queue.ts` queues a
 member's own check-in on the device (localStorage, with an in-memory fallback), sends it
@@ -624,9 +632,9 @@ by Windows PowerShell 5.1 failure-path tests.
 
 ---
 
-## 13. Staging database and migration readiness
+## 13. Historical staging rehearsal and migration readiness
 
-**Status: rehearsed on a disposable cluster; nothing applied to production.**
+**Historical status:** this rehearsal preceded the production migration release. The live production ledger and RLS state as of 2026-12-29 supersede the pre-release baseline below; see §0.
 
 - Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (**64/64 checks** from the final single run).
 - Consolidated code validation: **1038/1038 regression tests**, typecheck and production build passed locally
@@ -652,8 +660,7 @@ by Windows PowerShell 5.1 failure-path tests.
   `020_media_promotions`. The consolidated array retains 016 and 017 before 018, places 018 immediately
   before 019, and keeps 020 after 019. No number is reused or renumbered; the coordinated chain is
   **015 → 018 → 019 → 020**, and the consolidated disposable rehearsal passed 64/64 checks.
-- Not done, deliberately: no production migration, no production backup claim, no new paid service.
-  The recommended sequence and rollback procedure are in §8 of the evidence pack.
+- At the time of this rehearsal: no production migration or backup claim was made and no new paid service was introduced. The production backup and migrations were subsequently completed on 2026-12-29; see §0.
 
 ## 14. Current operations, publication and report remediation
 
@@ -669,5 +676,5 @@ by Windows PowerShell 5.1 failure-path tests.
   its visibility rules, and giving is aggregate-only under `finance.view`.
 - The final consolidated disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run,
   legacy-row safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It
-  covered **19 migrations and 62 application tables** on this branch. Migrations 018, 019, 020 and the
-  other pending migrations remain **unapplied to production**.
+  covered **19 migrations and 62 application tables** on that branch. At the time of that rehearsal the
+  migrations were pending; production application was completed on 2026-12-29 and is confirmed by §0.
