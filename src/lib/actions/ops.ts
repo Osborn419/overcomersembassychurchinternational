@@ -703,18 +703,31 @@ export async function saveFaq(_prev: OpsState | null, formData: FormData): Promi
     const sortOrder = Number(text(formData, "sortOrder") || "100");
 
     const fieldErrors = validateFaqInput({ question, answer, category });
+    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+      fieldErrors.sortOrder = "Use a whole number between 0 and 9999.";
+    }
     if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
 
     if (id) {
+      const existing = await queryOne<{ id: string }>(
+        `SELECT id FROM faqs WHERE id = $1`,
+        [id],
+      );
+      if (!existing) return { ok: false, message: "FAQ answer not found." };
+
+      // Editing any existing answer requires a fresh review before it can be public.
       await q(
-        `UPDATE faqs SET question = $2, answer = $3, category = $4, sort_order = $5, updated_at = now() WHERE id = $1`,
-        [id, question, answer, category, Number.isFinite(sortOrder) ? sortOrder : 100],
+        `UPDATE faqs
+            SET question = $2, answer = $3, category = $4, sort_order = $5,
+                status = 'draft', published_at = NULL, reviewed_by = NULL, updated_at = now()
+          WHERE id = $1`,
+        [id, question, answer, category, sortOrder],
       );
     } else {
       await q(
         `INSERT INTO faqs (question, answer, category, sort_order, created_by)
          VALUES ($1, $2, $3, $4, $5)`,
-        [question, answer, category, Number.isFinite(sortOrder) ? sortOrder : 100, actor.id],
+        [question, answer, category, sortOrder, actor.id],
       );
     }
     await recordActivity(actor, {
@@ -735,7 +748,13 @@ export async function setFaqStatus(_prev: OpsState | null, formData: FormData): 
   try {
     const actor = await guard("faq.manage");
     const id = text(formData, "id");
-    const publish = text(formData, "status") === "published";
+    const requestedStatus = text(formData, "status");
+    if (!id || !["draft", "published"].includes(requestedStatus)) {
+      return { ok: false, message: "Choose a valid FAQ answer and status." };
+    }
+    const existing = await queryOne<{ id: string }>(`SELECT id FROM faqs WHERE id = $1`, [id]);
+    if (!existing) return { ok: false, message: "FAQ answer not found." };
+    const publish = requestedStatus === "published";
     await q(
       `UPDATE faqs
           SET status = $2, published_at = CASE WHEN $2 = 'published' THEN COALESCE(published_at, now()) ELSE NULL END,
