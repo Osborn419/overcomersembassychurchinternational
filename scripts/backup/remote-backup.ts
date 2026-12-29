@@ -13,7 +13,7 @@
  * Environment (secrets come from the protected environment, never from the repo):
  *   BACKUP_DATABASE_URL   session pooler URL with ?sslmode=verify-full
  *   BACKUP_PASSPHRASE     at least 20 characters, held separately from the archive
- *   BACKUP_SSL_CA         Supabase prod-ca-2021.crt PEM text (or its base64 body)
+ *   Supabase TLS trust     reviewed public CA at scripts/backup/certs/prod-ca-2021.crt
  *   BACKUP_TARGET         the dedicated PRIVATE backup repository, owner/repo
  *   BACKUP_STORAGE        github-release (the only adapter implemented end to end)
  *   GH_TOKEN              a fine-grained token with Contents:write on BACKUP_TARGET only
@@ -53,6 +53,8 @@ const WORK = join(process.env.RUNNER_TEMP ?? tmpdir(), `oeci-backup-${randomUUID
 const ARCHIVE = join(WORK, "oeci-production.dump.enc");
 const REPORT = join(WORK, "backup-report.md");
 const CA_PATH = join(WORK, "ca.pem");
+const CA_SOURCE = join(process.cwd(), "scripts", "backup", "certs", "prod-ca-2021.crt");
+const SUPABASE_ROOT_CA_SHA256 = "80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA";
 const RESTORE_DB = `oeci_verify_${Date.now()}`;
 
 const mode = process.env.BACKUP_MODE ?? "verify-only";
@@ -93,8 +95,11 @@ async function main() {
   const url = assertProductionUrl(sourceUrl);
   if (!url.ok) refuse(url.reason);
   if (passphrase.length < 20) refuse("BACKUP_PASSPHRASE must be at least 20 characters.");
-  const caInput = normalizeSupabaseRootCertificate(process.env.BACKUP_SSL_CA);
-  if (!caInput.ok) refuse(caInput.reason);
+  if (!existsSync(CA_SOURCE)) {
+    refuse("the reviewed Supabase root CA file is missing from scripts/backup/certs/prod-ca-2021.crt");
+  }
+  const caInput = normalizeSupabaseRootCertificate(readFileSync(CA_SOURCE, "utf8"));
+  if (!caInput.ok) refuse(`the checked-in Supabase root CA could not be loaded: ${caInput.reason}`);
   if (storage !== "github-release") {
     refuse(`the ${storage} adapter is not implemented end to end; only github-release is offered. Refusing rather than half-working.`);
   }
@@ -103,9 +108,10 @@ async function main() {
 
   mkdirSync(WORK, { recursive: true });
   writeFileSync(CA_PATH, caInput.pem, { mode: 0o600 });
-  const caCheck = await run("openssl", ["x509", "-in", CA_PATH, "-noout"]);
-  if (caCheck.code !== 0) {
-    refuse("BACKUP_SSL_CA could not be parsed as an X.509 certificate. Replace it with the full Supabase root certificate from Database Settings > SSL Configuration; do not paste a filename, quote marks or a GitHub expression.");
+  const caCheck = await run("openssl", ["x509", "-in", CA_PATH, "-noout", "-fingerprint", "-sha256"]);
+  const caFingerprint = caCheck.stdout.trim().split("=").at(-1)?.toUpperCase();
+  if (caCheck.code !== 0 || caFingerprint !== SUPABASE_ROOT_CA_SHA256) {
+    refuse("the checked-in Supabase root CA failed X.509 parsing or did not match the reviewed SHA-256 fingerprint");
   }
 
   const prodEnv = productionEnvironment(CA_PATH);
