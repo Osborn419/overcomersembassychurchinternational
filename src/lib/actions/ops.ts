@@ -961,7 +961,7 @@ export async function saveMinistry(_prev: OpsState | null, formData: FormData): 
     if (summary.length < 15 || summary.length > 280) fieldErrors.summary = "Write a short introduction between 15 and 280 characters.";
     if (body && body.length > 4000) fieldErrors.body = "Keep the full description under 4000 characters.";
     if (leaderName && leaderName.length > 120) fieldErrors.leaderName = "Keep the leader name under 120 characters.";
-    if (contactEmail && (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contactEmail) || contactEmail.length > 254)) {
+    if (contactEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail) || contactEmail.length > 254)) {
       fieldErrors.contactEmail = "Enter a valid public email address.";
     }
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
@@ -977,7 +977,7 @@ export async function saveMinistry(_prev: OpsState | null, formData: FormData): 
 
     const slug = name
       .normalize("NFKD")
-      .replace(/[\\u0300-\\u036f]/g, "")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
