@@ -9,14 +9,13 @@ fail-closed check. A step that fails stops the release.
 
 ## The rule
 
-**Do not merge PR #22 into `main`. Do not deploy the integrated application until all ten
-migrations have been safely applied and verified against production with owner approval.**
+**PR #22 is already merged into `main`. Do not promote the integrated production deployment
+until all ten migrations have been safely applied and verified against production with owner approval.**
 
 The application refuses to serve database-backed pages while any migration in the
 inventory is unrecorded (`ensureMigrated` in `src/lib/db/migrate.ts`). Code that reaches
-production before its migrations therefore fails closed. Any future release from this
-branch requires a separate owner-authorized decision; this runbook does not authorize a
-merge of PR #22 into `main`.
+production before its migrations therefore fails closed. The hosted-Supabase lockdown correction is a separate code review. This runbook does not
+authorize production migration or deployment.
 
 ## Counts you should expect
 
@@ -197,7 +196,8 @@ DATABASE_URL='<production URL>' npm run db:release-check
 Expect **`GO`**, **`pending: (none)`**, a **19-entry ledger**, a `release-complete`
 note, and **`exposed to anon/authenticated: 0`**. There must be no
 `lockdown-defaults-still-exposed` blocker and no `lockdown-defaults-pending` note;
-the stored defaults for both creator roles must have been verified.
+the stored defaults for `postgres` and the connected migration role must be verified;
+the reserved `supabase_admin` role must own no object in `public`.
 
 ## 4. Verify RLS and grants (read-only SQL)
 
@@ -287,8 +287,9 @@ as a client role, which the application never does.
 
 Only after steps 0 to 5 are complete, with the backup signed and stored off-machine:
 
-- Seek approval to merge PR #22 into `main` and release the application.
-- Do not merge or deploy before that approval.
+- PR #22 is already merged into `main`. Seek owner approval for the ten production migrations.
+- Promote the integrated Vercel deployment only after the migration ledger, RLS/grants,
+  public route smoke tests and admin workflows are verified.
 
 ## 7. Rollback
 
@@ -320,5 +321,5 @@ schema rather than undoing it.
 - Copying the backup off-machine and signing the report.
 - Running `db:release-check` and `db:migrate` against production, with the production
   connection string held by the owner.
-- Approving the merge of PR #22 into `main` and the release of the application.
-- Confirming Vercel's production-branch and Git-deploy settings before any merge.
+- Approving the controlled production migration after backup and preflight.
+- Approving promotion of the integrated Vercel deployment after post-migration verification.
