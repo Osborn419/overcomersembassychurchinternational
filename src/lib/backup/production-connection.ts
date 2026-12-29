@@ -1,3 +1,5 @@
+import { X509Certificate } from "node:crypto";
+
 /**
  * The rules a production connection must satisfy, in one place so no call site can
  * forget one of them.
@@ -36,8 +38,22 @@ export function normalizeSupabaseRootCertificate(raw: string | undefined): RootC
   const begin = "-----BEGIN CERTIFICATE-----";
   const end = "-----END CERTIFICATE-----";
 
+  const isCertificate = (value: string | Buffer): boolean => {
+    try {
+      // X509Certificate accepts both PEM text and DER bytes. This prevents arbitrary
+      // words that happen to use the Base64 alphabet from being promoted to a PEM CA.
+      new X509Certificate(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   if (text.startsWith(begin) && text.includes(end)) {
-    return { ok: true, pem: `${text}\n` };
+    if (!isCertificate(text)) {
+      return { ok: false, reason: "BACKUP_SSL_CA contains PEM markers but is not a valid X.509 certificate." };
+    }
+    return { ok: true, pem: text + "\n" };
   }
 
   const compact = text.replace(/\s+/g, "");
@@ -49,13 +65,24 @@ export function normalizeSupabaseRootCertificate(raw: string | undefined): RootC
   }
 
   const padded = compact + "=".repeat((4 - (compact.length % 4)) % 4);
-  const decoded = Buffer.from(padded, "base64").toString("utf8").trim();
-  if (decoded.startsWith(begin) && decoded.includes(end)) {
-    return { ok: true, pem: `${decoded}\n` };
+  const decodedBytes = Buffer.from(padded, "base64");
+  const decodedText = decodedBytes.toString("utf8").trim();
+  if (decodedText.startsWith(begin) && decodedText.includes(end)) {
+    if (!isCertificate(decodedText)) {
+      return { ok: false, reason: "BACKUP_SSL_CA decodes to PEM markers but not a valid X.509 certificate." };
+    }
+    return { ok: true, pem: decodedText + "\n" };
+  }
+
+  if (!isCertificate(decodedBytes)) {
+    return {
+      ok: false,
+      reason: "BACKUP_SSL_CA is valid-looking base64 but does not decode to an X.509 certificate.",
+    };
   }
 
   const lines = compact.match(/.{1,64}/g) ?? [];
-  return { ok: true, pem: `${begin}\n${lines.join("\n")}\n${end}\n` };
+  return { ok: true, pem: [begin, ...lines, end, ""].join("\n") };
 }
 
 
