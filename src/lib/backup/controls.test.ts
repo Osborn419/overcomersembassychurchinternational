@@ -15,7 +15,7 @@ import {
   workflowPinsCommit,
 } from "@/lib/backup/ops-repository";
 import { KNOWN_LEDGER_STATES, assertOeciProject, assertLedgerState, OECI_PROJECT_REF } from "@/lib/backup/production-connection";
-import { PREPARE_ROLES_SQL, REQUIRED_ROLES, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
+import { PREPARE_ROLES_SQL, REQUIRED_ROLES, RESTORE_SUPPORT_ROLES, ROLE_ATTRIBUTES_SQL, assertLocalRestoreUrl, assertRoleAttributes, assertRolesPresent } from "@/lib/backup/restore-prep";
 import { verifyReadBack } from "@/lib/backup/remote";
 import { MIGRATIONS } from "@/lib/db/schema";
 import { RELEASE_MIGRATIONS } from "@/lib/db/release-check";
@@ -121,9 +121,10 @@ test("the restore is prepared with the Supabase roles before anything is restore
   t.after(() => pg.close());
 
   const before = await pg.query<{ rolname: string }>(
-    "SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')",
+    "SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role','supabase_admin')",
   );
-  assert.equal(assertRolesPresent(before.rows).ok, false, "a bare container has none of them");
+  assert.equal(assertRolesPresent(before.rows).ok, false, "a bare container has none of the client roles");
+  assert.equal(before.rows.some((row) => row.rolname === "supabase_admin"), false, "a bare container lacks Supabase's managed admin role too");
 
   await pg.exec(PREPARE_ROLES_SQL);
   await pg.exec(PREPARE_ROLES_SQL); // idempotent: running it twice is not an error
@@ -137,7 +138,15 @@ test("the restore is prepared with the Supabase roles before anything is restore
   const present = assertRolesPresent(after.rows);
   assert.deepEqual(present, { ok: true });
   assert.deepEqual(assertRoleAttributes(after.rows), { ok: true });
-  assert.equal(after.rows.length, REQUIRED_ROLES.length);
+  const clientRoleRows = after.rows.filter((row) => REQUIRED_ROLES.includes(row.rolname as typeof REQUIRED_ROLES[number]));
+  assert.equal(clientRoleRows.length, REQUIRED_ROLES.length);
+
+  const admin = after.rows.find((row) => row.rolname === "supabase_admin");
+  assert.ok(RESTORE_SUPPORT_ROLES.includes(admin?.rolname as typeof RESTORE_SUPPORT_ROLES[number]));
+  assert.equal(admin?.rolcanlogin, false, "the restore-only Supabase admin placeholder cannot log in");
+
+  /* The missing production TOC dependency from the failed full backup must now replay. */
+  await pg.exec("ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO anon");
 
   const service = after.rows.find((row) => row.rolname === "service_role");
   assert.equal(service?.rolbypassrls, true, "service_role bypasses RLS in production too");
