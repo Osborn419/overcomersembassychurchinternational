@@ -36,7 +36,7 @@ this runbook did not contact or change production.
 | `010_message_delivery` | `contact_message_notes`, `contact_message_events`, `message_outbox`, `contact_message_write_failures`; columns on `contact_messages`; RLS on its own tables | The contact inbox, notes and delivery queue are built on these tables |
 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records`; testimony moderation columns and CHECK; backfill of `testimonies` | Attendance, visitors, giving, live streaming and FAQ/testimony pages read them |
 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | `/about/pastor` and the biography approval workflow |
-| `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon` and `authenticated` on existing tables, sequences and functions; default-privilege withdrawal; RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
+| `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon`, `authenticated` and `PUBLIC` on existing tables, sequences and functions; fail-closed default-privilege withdrawal for `postgres` and `supabase_admin` in global and `public` scopes; RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
 | `015_programme_promotion_audio` | Programme promotion columns on `events`; `audio_recordings`; the 31st Night Service event (`ON CONFLICT (slug) DO NOTHING`) | Audio publishing and promoted programmes read these |
 | `016_academy_ai_and_best_scores` | Question review columns; `quiz_best_scores`; idempotent backfill of best scores from finalised attempts (no attempt is deleted) | The academy leaderboard and official best-score rules read it |
 | `017_announcement_revision` | One column, `announcements.revision` (`integer NOT NULL DEFAULT 0`), plus its `>= 0` CHECK. Additive and read-only in effect: no row is rewritten, no table is created, no announcement's content changes | The public announcement pop-up keys each dismissal on `id@revision`, so an edited announcement is shown again as an updated one while an unchanged one stays dismissed |
@@ -60,13 +60,32 @@ The coordinated chain remains `015` → `018` → `019` → `020`, with `016` an
 
 ## 0. Preflight (read-only)
 
+`014` changes default privileges for both `postgres` and `supabase_admin`. A
+non-superuser can change another role's defaults only when it has `USAGE`
+(an inheriting membership) on that role; `MEMBER` alone is not enough for a
+`NOINHERIT` membership. The connection used for this check must therefore be
+the exact owner-approved migration connection: a superuser, or a role with
+`USAGE` on every creator role that exists. Do not silently skip
+`supabase_admin`, and do not grant broad membership to the application role as
+an undocumented workaround.
+
 ```bash
 DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
-Expect **`GO`**, a **9-entry ledger**, **ten pending** migrations
-(`010, 012, 013, 014, 015, 016, 017, 018, 019, 020`), and an informational note that tables are still
-readable through `anon` and `authenticated`.
+With a capable connection, expect **`GO`**, a **9-entry ledger**, **ten pending**
+migrations (`010, 012, 013, 014, 015, 016, 017, 018, 019, 020`), and an
+informational note that tables are still readable through `anon` and
+`authenticated`. A `lockdown-defaults-pending` informational finding is expected
+before `014`; it describes defaults that this release will repair.
+
+If the connection is a non-superuser without `USAGE` on `supabase_admin`—whether
+it has no membership or only a `NOINHERIT` membership—the required result is
+**`NO-GO`** with `lockdown-connection-insufficient`. The audited production
+`postgres` identity has no `supabase_admin` membership and is such a case. Stop
+and have the owner provide an appropriately privileged migration connection; do
+not apply the release on the old connection and do not treat the exposure note as
+a security pass.
 
 `NO-GO` prints the blocker and the release stops. Each blocker is handled as follows:
 
@@ -80,6 +99,18 @@ readable through `anon` and `authenticated`.
 - `unknown-migration` or `unexpected-pending`: the ledger does not match this codebase.
   Stop and investigate.
 - `missing-role`: `anon`, `authenticated` or `service_role` does not exist. Stop.
+- `lockdown-connection-insufficient`: the connected non-superuser lacks `USAGE`
+  (including a `NOINHERIT` membership) on a relevant creator, so it cannot alter
+  every relevant creator's defaults, including `supabase_admin`. Stop; use the
+  owner-approved capable connection and run a fresh check. Do not continue with
+  a different, less privileged connection.
+- `lockdown-connection-client-role` or `lockdown-client-roles-incomplete`: the
+  connection is a Data API client role, or only one of `anon`/`authenticated`
+  exists. Stop and reconcile the roles; never skip the lockdown.
+- `lockdown-defaults-still-exposed`: `014` is already recorded but a future-object
+  default still names a client/`PUBLIC` grantee, is inherited by a client, or is
+  missing the explicit safe function default. Stop for owner-reviewed remediation;
+  do not delete the ledger row or call this release secure.
 
 Things that are **not** blockers, because the migration repairs them itself:
 
@@ -128,6 +159,17 @@ The runner applies each pending migration in its own transaction that also inser
 ledger row, so a failure leaves nothing behind and the ledger stays truthful. It applies
 exactly the pending set. There is no manual SQL and no partial file.
 
+Before applying any pending step, the runner repeats the lockdown connection preflight
+when `010` or `014` is pending. Thus a direct `npm run db:migrate` cannot bypass the
+release gate or commit `010`/`012`/`013` and then discover at `014` that it cannot
+protect `supabase_admin`. Use the same capable connection that produced the fresh
+`GO`; if you change `DATABASE_URL`, run `db:release-check` again with that exact URL.
+If `014` is already recorded, the runner also refuses later pending steps when
+its stored defaults have been reopened. A refused preflight stops before the
+pending migration set is applied. The runner may still ensure its
+`schema_migrations` bookkeeping table exists; that bookkeeping table is not a
+schema migration.
+
 Expected output: ten migrations applied, each recorded once, in the order listed above.
 
 If a migration fails, stop. Read the error, fix its cause, and re-run
@@ -140,7 +182,9 @@ DATABASE_URL='<production URL>' npm run db:release-check
 ```
 
 Expect **`GO`**, **`pending: (none)`**, a **19-entry ledger**, a `release-complete`
-note, and **`exposed to anon/authenticated: 0`**.
+note, and **`exposed to anon/authenticated: 0`**. There must be no
+`lockdown-defaults-still-exposed` blocker and no `lockdown-defaults-pending` note;
+the stored defaults for both creator roles must have been verified.
 
 ## 4. Verify RLS and grants (read-only SQL)
 
@@ -170,6 +214,17 @@ SELECT c.relname, c.relrowsecurity,
    'oauth_transactions', 'password_reset_tokens', 'mfa_pending_logins'
  );
 
+-- default privileges for both object creators, in global and public scopes
+SELECT r.rolname AS creator,
+       COALESCE(n.nspname, '<global>') AS scope,
+       d.defaclobjtype::text AS object_type,
+       d.defaclacl
+  FROM pg_default_acl d
+  JOIN pg_roles r ON r.oid = d.defaclrole
+  LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+ WHERE r.rolname IN ('postgres', 'supabase_admin')
+ ORDER BY r.rolname, scope, object_type;
+
 -- approved service numbering, after 019
 SELECT day_of_week, to_char(start_time, 'HH24:MI'), to_char(end_time, 'HH24:MI'), timezone
   FROM public.service_times
@@ -185,7 +240,13 @@ SELECT count(*) FROM public.events WHERE slug = '31st-night-service-2026-12-31';
 
 Expected: `without_rls` = 0; `exposed` = 0; the 015/016/018/020 tables show `relrowsecurity`
 = true and `client_readable` = false; `profiles` returns a number; the 31st Night count
-is 1.
+is 1. In the default-ACL listing, no entry may grant `anon`, `authenticated`, or
+`PUBLIC`; `service_role` may remain. Each existing creator must have explicit safe
+function defaults in both the global and `public` scopes (an absent table/sequence
+row is safe when no non-owner default remains). `db:release-check` performs the
+authoritative effective-ACL and role-inheritance check; this listing is for human
+review, not a substitute for it. Future-object creation probes belong in the
+synthetic staging rehearsal, not as writes against production.
 
 If the 31st Night count is 2, a row with the same title and a different slug already
 existed. Stop and decide with the owner which record is canonical. Do not delete rows

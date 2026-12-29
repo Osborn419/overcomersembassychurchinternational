@@ -17,6 +17,8 @@
  *   `profiles.leaderboard_consent` and the winner approval workflow in `recognition_cycles`.
  */
 
+import { LOCKDOWN_MIGRATION_DEFAULT_VERIFICATION_QUERY } from "./lockdown";
+
 export type MigrationStep = { name: string; sql: string };
 
 /**
@@ -864,22 +866,32 @@ $$;
 --
 -- Guarded twice: the roles must exist (PGlite, CI and plain PostgreSQL have no
 -- Supabase roles) and the executing role must be able to speak for 'postgres'
--- (superusers and postgres itself can; a member of the role can). When the
--- guard does not hold the defaults are left alone, and the check must then be
--- applied by hand - docs/security/contact-message-rls.md lists the exact
--- statement and the creator-role exceptions.
+-- (superusers and postgres itself can; a role with USAGE/inheritance can). If the roles
+-- are present but the connection cannot alter 'postgres', this migration raises
+-- instead of leaving future tables exposed. The runner checks the complete
+-- creator set before any pending step; 014 separately handles supabase_admin.
 --
--- Only the defaults of 'postgres' in 'public' are touched. Defaults belonging to
--- 'supabase_admin' or any other creator role are deliberately left alone, and
--- 'service_role' is not mentioned anywhere.
+-- Only the defaults of 'postgres' in 'public' are touched here. Defaults
+-- belonging to 'supabase_admin' or any other creator role are handled by 014,
+-- and 'service_role' is not mentioned anywhere.
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN
+  IF (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+      OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated'))
+     AND NOT (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+              AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')) THEN
+    RAISE EXCEPTION '010_message_delivery: anon and authenticated must both exist; refusing to skip future-table protection';
+  END IF;
+
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
-     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
-    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated';
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+       AND NOT pg_has_role(current_user, 'postgres', 'USAGE') THEN
+      RAISE EXCEPTION '010_message_delivery: % cannot change default privileges for postgres; use a superuser or a role with USAGE/inheritance on postgres', current_user;
+    END IF;
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated, PUBLIC';
   END IF;
 END
 $$;
@@ -1406,79 +1418,82 @@ $$;
  * subject to RLS, so nothing in the product changes — what changes is that the
  * publishable-key path can no longer reach the church's data at all.
  *
- * Hardening (final security pass): the live audit confirmed all 37 public tables
- * have RLS disabled and the client roles hold broad table privileges, and that the
- * default privileges grant broad permissions to future objects. Beyond the tables
- * and sequences, this step now also
+ * The default-privilege half is fail-closed. `postgres` and `supabase_admin` both
+ * create objects in production, and each has global and `public`-specific defaults.
+ * A non-superuser can alter another role's defaults only with USAGE (INHERIT) on
+ * that role; a NOINHERIT membership is not sufficient.
+ * If the connected role cannot alter every relevant creator, this migration raises
+ * before revoking anything; it never silently skips a creator and reports success.
+ * The migration runner performs the same check before applying earlier pending
+ * steps, so an unsafe connection cannot commit 010/012/013 and then fail at 014.
  *
- *   - revokes EXECUTE on every existing public function from the client roles *and*
- *     from PUBLIC, which PostgreSQL grants function execution to by default — the
- *     earlier form left that path open;
- *   - withdraws the matching default privileges on functions, so a function created
- *     later is born without any execution grant;
- *   - corrects the default privileges of the roles that actually create the
- *     application's objects — `postgres` and `supabase_admin` — in both the
- *     schema-specific form (`IN SCHEMA public`) and the global form (no `IN
- *     SCHEMA`, which covers every schema). Without `FOR ROLE`, `ALTER DEFAULT
- *     PRIVILEGES` only rewrites the defaults of the role executing the statement;
- *     `FOR ROLE` rewrites the defaults applied to objects that role creates, which
- *     is what closes objects created by `supabase_admin` (Supabase's own tooling).
+ * Existing tables, sequences and functions are revoked from both client roles and
+ * PUBLIC. Defaults are changed for `postgres`, `supabase_admin`, and the connected
+ * creator role in both scopes. Function defaults additionally get an explicit
+ * owner-only EXECUTE grant: revoking the last function grant can remove the catalog
+ * row and restore PostgreSQL's implicit PUBLIC EXECUTE default. The final catalog
+ * query verifies both scopes, all three object types, direct grants, PUBLIC, and
+ * grants inherited through role membership before the migration can commit.
  *
- * `service_role` is named nowhere and keeps its privileges by design. The owner
- * (`postgres`), which the application's server-side connection uses, is never
- * revoked from and is unaffected.
- *
- * Guarded exactly like the earlier revokes: on a plain PostgreSQL or PGlite instance
- * the Supabase roles do not exist, and the blocks do nothing.
+ * `service_role`'s explicit grants are deliberately retained; PUBLIC is revoked so
+ * it cannot leak through the client roles. The owner's own privileges are retained;
+ * the explicit function grant merely makes the safe default visible in the catalog.
+ * On a plain PostgreSQL/PGlite instance with neither client role, the Supabase
+ * revoke/default section is skipped, while RLS is still enabled.
  */
 const CLIENT_ROLE_LOCKDOWN = `
 DO $$
 DECLARE
   target record;
+  creator text;
+  scope text;
+  schema_clause text;
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
-    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+  /* Never mistake a partial Supabase role set for a successful lockdown. */
+  IF (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+      OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated'))
+     AND NOT (EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
+              AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')) THEN
+    RAISE EXCEPTION '014_client_role_lockdown: anon and authenticated must both exist; refusing to skip client-role protection';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('anon', 'authenticated')) THEN
+    /* Check every creator before making any change in this migration. */
+    FOREACH creator IN ARRAY ARRAY['postgres', 'supabase_admin', current_user] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = creator)
+         AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+         AND NOT pg_has_role(current_user, creator, 'USAGE') THEN
+        RAISE EXCEPTION '014_client_role_lockdown: % cannot change default privileges for %; use a superuser or a role with USAGE/inheritance on the relevant creator roles', current_user, creator;
+      END IF;
+    END LOOP;
+
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated, PUBLIC;
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated, PUBLIC;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
-  END IF;
 
-  /*
-   * Default privileges of the object-creating roles, schema-specific and global.
-   * ALTER DEFAULT PRIVILEGES FOR ROLE r rewrites the defaults applied to
-   * objects r creates; with IN SCHEMA public it is schema-specific, without it
-   * it is global and covers every schema. Both forms are applied for both
-   * creator roles so a table, sequence or function born later is closed wherever
-   * it is created. Guarded: the creator role and the client roles must exist, and
-   * the executing role must be able to speak for the creator (the role itself or
-   * a superuser). 'supabase_admin' does not exist on PGlite or plain PostgreSQL
-   * and that block is skipped; 'postgres' exists everywhere.
-   */
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
-     AND pg_has_role(current_user, 'postgres', 'MEMBER') THEN
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON TABLES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
-  END IF;
+    /*
+     * FOR ROLE changes the defaults used by objects that role creates.  The
+     * global form covers every schema; IN SCHEMA public covers the application
+     * schema.  Include current_user as well as the two production creators so a
+     * different migration identity cannot leave its own future objects open.
+     */
+    FOREACH creator IN ARRAY ARRAY['postgres', 'supabase_admin', current_user] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = creator) THEN
+        FOREACH scope IN ARRAY ARRAY['global', 'public'] LOOP
+          schema_clause := CASE WHEN scope = 'public' THEN ' IN SCHEMA public' ELSE '' END;
+          EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s REVOKE ALL ON TABLES FROM anon, authenticated, PUBLIC', creator, schema_clause);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s REVOKE ALL ON SEQUENCES FROM anon, authenticated, PUBLIC', creator, schema_clause);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC', creator, schema_clause);
+          /* Keep an explicit owner-only row; otherwise PUBLIC EXECUTE returns. */
+          EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I%s GRANT EXECUTE ON FUNCTIONS TO %I', creator, schema_clause, creator);
+        END LOOP;
+      END IF;
+    END LOOP;
 
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')
-     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
-     AND pg_has_role(current_user, 'supabase_admin', 'MEMBER') THEN
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON TABLES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-    ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC;
+    /* The same effective-ACL query is used by the read-only release gate. */
+    IF EXISTS (${LOCKDOWN_MIGRATION_DEFAULT_VERIFICATION_QUERY}) THEN
+      RAISE EXCEPTION '014_client_role_lockdown: default-privilege verification failed; future objects are not fully closed';
+    END IF;
   END IF;
 
   FOR target IN

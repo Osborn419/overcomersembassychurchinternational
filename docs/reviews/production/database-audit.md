@@ -7,6 +7,15 @@ certificate verified). No write, no migration, no schema change, no data change,
 deployment. Nothing in this document was inferred: every figure comes from a query
 whose result is quoted below.
 
+> **Current procedure note:** this is historical read-only evidence, not release
+> authorization. The pending release is the ten migrations in
+> `docs/runbooks/migration-release-010-014.md`. The audit also established that the
+> production `postgres` identity is non-superuser and is not a member of
+> `supabase_admin`; the old guarded `014` could therefore skip that creator's
+> defaults. The repository now fails closed instead and requires `USAGE`
+> (inheriting membership), not merely `MEMBER`. No production migration, write,
+> deployment, or merge into `main` is authorized by this audit.
+
 ## 1. Migration ledger
 
 `SELECT name, applied_at FROM public.schema_migrations ORDER BY name` — **9 rows**:
@@ -114,9 +123,11 @@ and the release runbook.
 
 ## 6. What the owner has to decide
 
-1. Apply `010`, `012`, `013`, `014` in one controlled window, after a verified backup,
-   following `docs/runbooks/migration-release-010-014.md`. Until then the exposure stands.
-2. If a window is not possible soon, state that explicitly: the interim risk is that
-   anyone who obtains the project's anon key can read the tables above.
+Use the current ten-migration runbook, not the earlier four-migration sequence:
+a fresh release check must pass with a capable connection, the backup must be
+verified and stored off-machine, and the owner must approve any subsequent merge
+or deployment. Until then the exposure stands and PR #22 must not be merged into
+`main` or deployed.
 
-No production migration has been run, and none will be until that approval is given.
+No production migration has been run, and none will be until the runbook's gates
+and owner approval are complete.

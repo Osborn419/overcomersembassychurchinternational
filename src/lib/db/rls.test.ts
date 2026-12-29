@@ -513,6 +513,11 @@ test("after every migration no table is reachable by the client roles", async (t
       if (new RegExp(`(^|,)\\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
     }
     if (!table.rls) unprotected.push(table.name);
+    assert.match(
+      table.acl ?? "",
+      /(^|,)\s*service_role=/,
+      `${table.name} must retain its explicit service_role grant`,
+    );
   }
 
   assert.deepEqual(exposed, [], `tables still granted to a client role: ${exposed.join(", ")}`);
@@ -760,4 +765,117 @@ test("default privileges are corrected for postgres and supabase_admin, schema-s
   assert.equal(ownedTable.rows.length, 0, "the owner still reads the table it created");
   const ownedFn = await pg.query<{ n: number }>("SELECT public.admin_born_fn() AS n");
   assert.equal(ownedFn.rows[0]?.n, 1, "the owner still calls the function it created");
+});
+
+test("014 pins function defaults even when no service_role default exists", async (t) => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
+      " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE public_probe NOLOGIN;" +
+      " GRANT CREATE ON SCHEMA public TO supabase_admin;",
+  );
+  await pg.exec("CREATE SCHEMA other; GRANT CREATE ON SCHEMA other TO supabase_admin;");
+  await pg.exec("GRANT USAGE ON SCHEMA other TO public_probe;");
+
+  /* Deliberately grant no function default to service_role.  If 014 merely
+     revoked the last client grant, PostgreSQL would remove the default row and
+     a new function would inherit PUBLIC EXECUTE. */
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
+  );
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin GRANT ALL ON FUNCTIONS TO anon, authenticated;",
+  );
+
+  const lockdown = MIGRATIONS.find((migration) => migration.name === "014_client_role_lockdown");
+  assert.ok(lockdown);
+  await pg.exec(lockdown.sql);
+
+  await pg.exec("SET ROLE supabase_admin");
+  await pg.exec(
+    "CREATE FUNCTION public.no_service_role_public_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
+  );
+  await pg.exec(
+    "CREATE FUNCTION other.no_service_role_global_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 2'",
+  );
+  await pg.exec("RESET ROLE");
+
+  for (const [schema, name] of [
+    ["public", "no_service_role_public_fn"],
+    ["other", "no_service_role_global_fn"],
+  ] as const) {
+    const rows = await pg.query<{ acl: string | null }>(
+      `SELECT p.proacl::text AS acl
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = $1 AND p.proname = $2`,
+      [schema, name],
+    );
+    const acl = rows.rows[0]?.acl ?? "";
+    assert.ok(acl.length > 0, `${schema}.${name} must have an explicit safe ACL`);
+    for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
+      assert.equal(
+        granteePattern(grantee).test(acl),
+        false,
+        `${schema}.${name} must not carry ${grantee} execution`,
+      );
+    }
+  }
+
+  await assertDenied(pg, "public_probe", "SELECT public.no_service_role_public_fn()", "PUBLIC execute");
+  await assertDenied(pg, "public_probe", "SELECT other.no_service_role_global_fn()", "PUBLIC execute");
+});
+
+test("014 succeeds as a non-superuser member of both creator roles", async (t) => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
+      " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE migration_runner NOLOGIN NOSUPERUSER;" +
+      " GRANT postgres TO supabase_admin; GRANT postgres TO migration_runner;" +
+      " GRANT supabase_admin TO migration_runner; GRANT CREATE ON SCHEMA public TO supabase_admin;" +
+      " CREATE TABLE public.member_runner_existing (id integer PRIMARY KEY);" +
+      " GRANT ALL ON public.member_runner_existing TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
+  );
+  await pg.exec("SET ROLE migration_runner");
+  const identity = await pg.query<{ superuser: boolean; postgres_usage: boolean; admin_usage: boolean }>(
+    `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
+            pg_has_role(current_user, 'postgres', 'USAGE') AS postgres_usage,
+            pg_has_role(current_user, 'supabase_admin', 'USAGE') AS admin_usage`,
+  );
+  assert.deepEqual(identity.rows[0], {
+    superuser: false,
+    postgres_usage: true,
+    admin_usage: true,
+  });
+
+  const lockdown = MIGRATIONS.find((migration) => migration.name === "014_client_role_lockdown");
+  assert.ok(lockdown);
+  await pg.exec(lockdown.sql);
+  await pg.exec("RESET ROLE");
+
+  const existing = await pg.query<{ acl: string | null }>(
+    "SELECT relacl::text AS acl FROM pg_class WHERE relname = 'member_runner_existing'",
+  );
+  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\\s*(anon|authenticated)=/);
+
+  await pg.exec("SET ROLE supabase_admin");
+  await pg.exec("CREATE TABLE public.member_runner_future (id integer PRIMARY KEY)");
+  await pg.exec(
+    "CREATE FUNCTION public.member_runner_future_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
+  );
+  await pg.exec("RESET ROLE");
+  const future = await pg.query<{ table_acl: string | null; function_acl: string | null }>(
+    `SELECT (SELECT relacl::text FROM pg_class WHERE relname = 'member_runner_future') AS table_acl,
+            (SELECT proacl::text FROM pg_proc WHERE proname = 'member_runner_future_fn') AS function_acl`,
+  );
+  for (const acl of [future.rows[0]?.table_acl ?? "", future.rows[0]?.function_acl ?? ""]) {
+    assert.doesNotMatch(acl, /(^|,)\\s*(anon|authenticated)=/);
+    assert.doesNotMatch(acl, /(^|,)=/);
+  }
 });

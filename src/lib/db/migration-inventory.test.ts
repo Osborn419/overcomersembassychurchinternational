@@ -46,7 +46,11 @@ test("the whole-schema lockdown is present and later table migrations close them
   assert.notEqual(lockdownIndex, -1, "014_client_role_lockdown must be present");
   const lockdown = MIGRATIONS[lockdownIndex];
   assert.match(lockdown?.sql ?? "", /REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated/);
-  assert.match(lockdown?.sql ?? "", /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES/);
+  assert.match(
+    lockdown?.sql ?? "",
+    /ALTER DEFAULT PRIVILEGES FOR ROLE %I%s REVOKE ALL ON TABLES/,
+    "014 must generate default-privilege revokes for each creator and scope",
+  );
   assert.match(lockdown?.sql ?? "", /ENABLE ROW LEVEL SECURITY/);
 
   /*
@@ -64,18 +68,28 @@ test("the whole-schema lockdown is present and later table migrations close them
   );
   assert.match(
     lockdown?.sql ?? "",
-    /ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC/,
+    /ALTER DEFAULT PRIVILEGES FOR ROLE %I%s REVOKE ALL ON FUNCTIONS FROM anon, authenticated, PUBLIC/,
     "014 must withdraw the function default privileges from the client roles and PUBLIC",
   );
   assert.match(
     lockdown?.sql ?? "",
-    /ALTER DEFAULT PRIVILEGES FOR ROLE postgres/,
-    "014 must correct postgres's default privileges",
+    /ARRAY\['postgres', 'supabase_admin', current_user\]/,
+    "014 must correct postgres, supabase_admin, and the connected creator's defaults",
   );
   assert.match(
     lockdown?.sql ?? "",
-    /ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin/,
-    "014 must correct supabase_admin's default privileges",
+    /ARRAY\['global', 'public'\]/,
+    "014 must correct both global and public-specific defaults",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /GRANT EXECUTE ON FUNCTIONS TO %I/,
+    "014 must pin an explicit owner-only function default instead of restoring PUBLIC EXECUTE",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /pg_default_acl/,
+    "014 must verify the stored default ACLs before committing",
   );
 
   /*

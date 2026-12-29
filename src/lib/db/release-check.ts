@@ -25,6 +25,11 @@
  * against the real driver in `scripts/db-release-check.ts`.
  */
 import { MIGRATIONS } from "./schema";
+import {
+  lockdownConnectionIssues,
+  lockdownDefaultIssues,
+  type LockdownQuery,
+} from "./lockdown";
 
 export type ReleaseQuery = <T extends Record<string, unknown>>(
   sql: string,
@@ -101,6 +106,8 @@ export function testimonyStatusDefinitionMatches(definition: string): boolean {
 
 export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> {
   const findings: ReleaseFinding[] = [];
+  const lockdownQuery: LockdownQuery = async <T extends Record<string, unknown>>(sql: string) =>
+    query<T>(sql);
 
   /*
    * The expected release set must be the inventory minus production's ledger. If
@@ -159,7 +166,7 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
     findings.push({
       code: "release-complete",
       severity: "info",
-      message: "All six release migrations are recorded. Verify the schema with the post-release checks.",
+      message: `All ${RELEASE_MIGRATIONS.length} release migrations are recorded. Verify the schema with the post-release checks.`,
     });
   } else if (notPending.length > 0) {
     findings.push({
@@ -186,6 +193,53 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
         severity: "blocker",
         message: `The role ${role} does not exist. 014 revokes from it and every earlier grant names it, so those statements would fail.`,
       });
+    }
+  }
+
+  /*
+   * 010 and 014 both alter default privileges.  Check the connected identity
+   * before any of the pending steps can run.  In particular, production's
+   * non-superuser postgres identity lacks USAGE on supabase_admin: that is a
+   * NO-GO, not a reason for 014 to skip supabase_admin's defaults.
+   */
+  if (
+    pending.includes("010_message_delivery") ||
+    pending.includes("014_client_role_lockdown")
+  ) {
+    for (const issue of await lockdownConnectionIssues(lockdownQuery)) {
+      findings.push({ code: issue.code, severity: "blocker", message: issue.message });
+    }
+  }
+
+  /*
+   * Broad defaults are expected before 014 and are repairable by it.  Once 014
+   * is recorded, however, an unsafe or missing default is a security blocker:
+   * a future table/function must not inherit a client grant or PUBLIC EXECUTE.
+   * Only ask this catalog question when both client roles exist; a plain
+   * PostgreSQL instance has no Supabase client path to measure.
+   */
+  if (roles.includes("anon") && roles.includes("authenticated")) {
+    const defaultIssues = await lockdownDefaultIssues(lockdownQuery);
+    if (defaultIssues.length > 0) {
+      const details = defaultIssues
+        .map(
+          (issue) =>
+            `${issue.creator}/${issue.scope}/${issue.objectType}: ${issue.reason}`,
+        )
+        .join("; ");
+      if (notPending.includes("014_client_role_lockdown")) {
+        findings.push({
+          code: "lockdown-defaults-still-exposed",
+          severity: "blocker",
+          message: `014 is recorded but future-object defaults are not closed: ${details}. Stop; do not treat the release as secure.`,
+        });
+      } else if (pending.includes("014_client_role_lockdown")) {
+        findings.push({
+          code: "lockdown-defaults-pending",
+          severity: "info",
+          message: `${defaultIssues.length} default-privilege scope(s) still need 014: ${details}. This is expected before the lockdown; the connection preflight above must pass before applying it.`,
+        });
+      }
     }
   }
 
