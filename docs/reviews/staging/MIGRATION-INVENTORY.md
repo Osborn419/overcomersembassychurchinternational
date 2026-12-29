@@ -25,7 +25,7 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 10 | `011_programme_confirmation` | — | no | no | in baseline |
 | 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending in baseline** |
 | 12 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | yes | yes | **pending in baseline** |
-| 13 | `014_client_role_lockdown` | — | yes | yes | **pending in baseline** |
+| 13 | `014_client_role_lockdown` | — | yes | yes; closes `postgres` defaults; blocks if reserved `supabase_admin` owns a public object | **pending in baseline** |
 | 14 | `015_programme_promotion_audio` | `audio_recordings` | yes | yes | **pending in baseline** |
 | 15 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending in baseline** |
 | 16 | `017_announcement_revision` | — | no | no | **pending in baseline** |
