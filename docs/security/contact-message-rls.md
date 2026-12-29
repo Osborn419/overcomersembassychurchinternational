@@ -4,6 +4,13 @@ Status: **design + tests complete in PR #22. Not applied to production.**
 Migration 010 has **not** run against production, PR #22 is **unmerged**, and no
 production data was changed by this work.
 
+> **Current release instruction:** the old sequence in §8 is superseded. Do not
+> merge PR #22 into `main` or deploy it. Use
+> `docs/runbooks/migration-release-010-014.md`: it requires a capable migration
+> connection, a fresh release check, a verified off-machine backup, and owner
+> approval. The repository's 010/014 guards now fail closed instead of skipping
+> default-privilege protection.
+
 ## 1. What production actually looks like (read-only evidence)
 
 Measured with three read-only queries against project `afgjvlxvcxezjbodyumo`
@@ -21,6 +28,11 @@ Measured with three read-only queries against project `afgjvlxvcxezjbodyumo`
 REFERENCES, TRIGGER and MAINTAIN. So today `anon` — the key that ships in a
 browser as the publishable key — holds full table rights on every public table,
 and nothing is filtered by RLS.
+
+This is the original 010-era snapshot, not a current safety certification. A
+later read-only audit confirmed that `supabase_admin` also exists and retains
+broad default ACLs; the hardened runbook therefore treats both `postgres` and
+`supabase_admin` as required creators.
 
 That is the real exposure, and it exists **before** migration 010. Without the
 change in this PR, 010's four new tables would inherit exactly the same default
@@ -64,24 +76,25 @@ Appended to `010_message_delivery` (idempotent, additive, no data change):
 
    ```sql
    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-     REVOKE ALL ON TABLES FROM anon, authenticated;
+     REVOKE ALL ON TABLES FROM anon, authenticated, PUBLIC;
    ```
 
    Without it, revoking on five tables only helps until the next migration creates
-   a table, which would be born with `anon=arwdDxtm` again. It runs inside a `DO`
-   block that requires the roles to exist **and** the executing role to be able to
-   speak for `postgres` (`pg_has_role(current_user, 'postgres', 'MEMBER')`). If
-   either guard fails — a plain PostgreSQL server, or a migration run by some other
-   role — the statement is skipped and must be applied by hand; the runbook's new
-   post-migration check reports it.
+   a table, which would be born with `anon=arwdDxtm` again. The `DO` block requires
+   both client roles and an executing role that can alter `postgres` defaults. If
+   the Supabase roles are present but that privilege is missing, 010 raises an
+   exception instead of skipping the statement. With neither client role (plain
+   PostgreSQL/PGlite), the Supabase-specific section is skipped intentionally.
 
-   **Creator-role exceptions.** Only `postgres` defaults are changed. Anything
-   created by `supabase_admin` (Supabase's own tooling, the dashboard's SQL editor
-   runs as `postgres`, not this), by `supabase_storage_admin`, or by any other role
-   keeps that role's own default ACL, and a table such a role creates in `public`
-   would still be exposed. No such role creates application tables today; if one
-   ever does, the fix is the same statement with `FOR ROLE <that role>`.
-   `service_role` is named nowhere and keeps full privileges.
+   **Creator roles are not silently skipped.** Migration 014 extends the lockdown
+   to `postgres` and `supabase_admin`, in both global and `public` scopes, for
+   tables, sequences and functions. It also checks the connected creator role and
+   verifies the stored ACLs before committing. The migration runner performs the
+   same connection preflight before any pending migration, so an insufficient
+   non-superuser connection stops the release. Any additional object-creating role
+   outside the audited production shape must be reviewed by the owner rather than
+   assumed to be covered. `service_role`'s explicit grants are retained by design;
+   `PUBLIC` is revoked so it cannot leak through the client roles.
 
 Two independent barriers: with no policy, even a re-granted `SELECT` returns
 zero rows; the revoke removes the grant as well.
@@ -183,18 +196,20 @@ the tables exist, then every migration — and proves:
 
 ## 7. Residual risks
 
-- **36 tables remain at `anon=arwdDxtm` with RLS off** until the waves above
-  land. This is the largest outstanding exposure and is not fixed by 010.
+- **Before the full release, the other public tables remain exposed.** 010 fixes
+  only its own tables; 014 is the whole-schema step and has not been applied to
+  production. This remains the largest outstanding exposure.
 - **Data API exposure is unverified** (see §4). Confirm the exposed-schema list.
-- **Default privileges are corrected for `postgres` only.** A table created by
-  another role keeps that role's defaults; none does today, but the exception is
-  real and is checked after the migration.
-- **The default-privilege statement is skipped when the guard fails.** If 010 is
-  ever run by a role that is not a member of `postgres`, the five tables are still
-  closed (RLS plus revoke, both unguarded by role membership) but future tables are
-  not. The post-migration check must report zero `anon` defaults.
-- **`service_role` keeps full access** by design; if that key leaks, RLS is
-  irrelevant.
+- **Future defaults require the full lockdown.** 010 corrects `postgres` in
+  `public`; 014 is required to close `postgres` and `supabase_admin` in both global
+  and `public` scopes. A release check with `014` still pending reports the remaining
+  defaults as informational only when the connection preflight passes.
+- **An insufficient connection is a stop, not a skip.** If a non-superuser cannot
+  alter a relevant creator's defaults, 010/014 raise and the runner/release check
+  refuses the release. After `014` is recorded, `lockdown-defaults-still-exposed`
+  is a blocker; do not delete the ledger row or treat the release as secure.
+- **`service_role`'s explicit access is retained** by design; if that key leaks,
+  RLS is irrelevant. Do not rely on implicit `PUBLIC` grants for that role.
 - **The application role is `postgres`**, which bypasses RLS. The application is
   protected from *itself* by server-side authorisation, not by RLS. A leaked
   `DATABASE_URL` is a total compromise regardless of this change.
@@ -202,24 +217,17 @@ the tables exist, then every migration — and proves:
   tables, it will start failing after 010. No such consumer was found in this
   repository; confirm none exists outside it.
 
-## 8. Proposed production sequence
+## 8. Current production sequence
 
-1. Owner review and approval of PR #22 (code + this document).
-2. Re-run: `npm test`, `npx tsc --noEmit`, `npm run build`, and the Windows
-   PowerShell 5.1 workflow — all green.
-3. Take the manual encrypted export and complete the restore drill. There is no managed
-   Supabase backup to fall back on — the Free plan has none — so the procedure in
-   `docs/OPERATIONS.md` § Backups (Windows 11, PowerShell 5.1, 7-Zip) is the only copy.
-4. Apply `010_message_delivery` with `scripts/migrate-supabase.ps1`, then run the
-   Stage 6a status check and the Stage 6b verification.
-5. **New post-migration check**, read-only, immediately after 010:
-   `pg_class.relrowsecurity` is true for the five tables, `pg_policies` has no
-   row for them, `relacl` carries no `anon=` / `authenticated=` entry, and
-   `pg_default_acl` for tables in `public` names neither client role.
-6. Merge PR #22 and let Vercel deploy; production currently runs `c3660de`,
-   which predates 010 and would fail on the missing columns, so the migration
-   must not be left half-done after the merge.
-7. Post-deploy smoke test: submit a contact message on the public form, confirm
-   it appears in the staff inbox with a 20-character reference, and confirm the
-   anonymous Data API call to `/rest/v1/contact_messages` returns `401`/`403` or
-   an empty body.
+The former PR #22 merge/deploy sequence is superseded and must not be used.
+Follow `docs/runbooks/migration-release-010-014.md` instead:
+
+1. Run a fresh `db:release-check` with the exact capable migration connection;
+   any `NO-GO` stops the release.
+2. Complete the runbook's encrypted backup, restore verification, off-machine copy,
+   and signed report before applying anything.
+3. Apply the ten pending migrations with `npm run db:migrate`; do not use manual
+   SQL or the old migration script.
+4. Repeat the read-only release, RLS, grant, and default-ACL checks.
+5. Obtain the owner's explicit approval before any merge or deployment. PR #22
+   must not be merged into `main` or deployed by this document or by the old plan.

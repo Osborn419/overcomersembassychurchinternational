@@ -372,3 +372,179 @@ test("after 014 is recorded, a client-role grant that reappears is a blocker", a
   assert.equal(report.verdict, "NO-GO", "a release that leaves exposure behind is not a GO");
   assert.ok(blockers(report).includes("client-roles-still-exposed"));
 });
+
+/* ------------------------------------------------------- fail-closed lockdown */
+
+test("a non-superuser without supabase_admin membership is a release NO-GO", async (t) => {
+  const pg = await openProductionShape();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE supabase_admin NOLOGIN;" +
+      " CREATE ROLE migration_runner NOLOGIN NOSUPERUSER;" +
+      " GRANT postgres TO migration_runner;",
+  );
+  await pg.exec("SET ROLE migration_runner");
+
+  const report = await releaseCheck(await queryOn(pg));
+
+  assert.equal(report.verdict, "NO-GO");
+  assert.ok(blockers(report).includes("lockdown-connection-insufficient"));
+  const finding = report.findings.find((item) => item.code === "lockdown-connection-insufficient");
+  assert.match(finding?.message ?? "", /supabase_admin/);
+  assert.match(finding?.message ?? "", /MEMBER/);
+  assert.deepEqual(report.pending, RELEASE_MIGRATIONS, "the read-only check applied nothing");
+});
+
+test("a NOINHERIT supabase_admin membership is not sufficient", async (t) => {
+  const pg = await openProductionShape();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE supabase_admin NOLOGIN;" +
+      " CREATE ROLE migration_runner INHERIT NOLOGIN;" +
+      " GRANT postgres TO migration_runner;" +
+      " GRANT supabase_admin TO migration_runner WITH INHERIT FALSE;",
+  );
+  await pg.exec("SET ROLE migration_runner");
+  const identity = await pg.query<{ member: boolean; usage: boolean; postgres_usage: boolean }>(
+    `SELECT pg_has_role(current_user, 'supabase_admin', 'MEMBER') AS member,
+            pg_has_role(current_user, 'supabase_admin', 'USAGE') AS usage,
+            pg_has_role(current_user, 'postgres', 'USAGE') AS postgres_usage`,
+  );
+  assert.deepEqual(identity.rows[0], { member: true, usage: false, postgres_usage: true });
+
+  const report = await releaseCheck(await queryOn(pg));
+  assert.equal(report.verdict, "NO-GO");
+  assert.ok(blockers(report).includes("lockdown-connection-insufficient"));
+  assert.match(
+    report.findings.find((item) => item.code === "lockdown-connection-insufficient")?.message ?? "",
+    /NOINHERIT|USAGE/,
+  );
+
+  await assert.rejects(
+    () => pg.exec(migrationNamed("014_client_role_lockdown").sql),
+    /cannot change default privileges for supabase_admin/,
+  );
+  await pg.exec("RESET ROLE");
+  const exposed = await pg.query<{ allowed: boolean }>(
+    "SELECT has_table_privilege('anon', 'public.profiles'::regclass, 'SELECT') AS allowed",
+  );
+  assert.equal(exposed.rows[0]?.allowed, true, "NOINHERIT refusal must not partially revoke grants");
+});
+
+test("014 refuses an insufficient connection before revoking an existing grant", async (t) => {
+  const pg = await openProductionShape();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE supabase_admin NOLOGIN;" +
+      " CREATE ROLE migration_runner NOLOGIN NOSUPERUSER;" +
+      " GRANT postgres TO migration_runner;",
+  );
+  await pg.exec("SET ROLE migration_runner");
+  await assert.rejects(
+    () => pg.exec(migrationNamed("014_client_role_lockdown").sql),
+    /cannot change default privileges for supabase_admin/,
+  );
+  await pg.exec("RESET ROLE");
+
+  const exposed = await pg.query<{ allowed: boolean }>(
+    "SELECT has_table_privilege('anon', 'public.profiles'::regclass, 'SELECT') AS allowed",
+  );
+  assert.equal(
+    exposed.rows[0]?.allowed,
+    true,
+    "the failed lockdown must not partially revoke existing tables",
+  );
+});
+
+test("a capable connection verifies admin-created future objects and reopened defaults block", async (t) => {
+  const pg = await openProductionShape();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE supabase_admin NOLOGIN;" +
+      " CREATE ROLE release_public_probe NOLOGIN;" +
+      " GRANT CREATE ON SCHEMA public TO supabase_admin;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
+  );
+
+  const before = await releaseCheck(await queryOn(pg));
+  assert.equal(before.verdict, "GO", "a capable connection may repair the pending lockdown");
+  assert.ok(codes(before).includes("lockdown-defaults-pending"));
+
+  for (const name of RELEASE_MIGRATIONS) {
+    await applyMigration(pg, name);
+  }
+  const after = await releaseCheck(await queryOn(pg));
+  assert.equal(after.verdict, "GO");
+  assert.ok(!blockers(after).includes("lockdown-defaults-still-exposed"));
+
+  await pg.exec("SET ROLE supabase_admin");
+  await pg.exec("CREATE TABLE public.release_admin_future (id integer PRIMARY KEY)");
+  await pg.exec(
+    "CREATE FUNCTION public.release_admin_future_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
+  );
+  await pg.exec("RESET ROLE");
+
+  const future = await pg.query<{
+    table_anon: boolean;
+    table_authenticated: boolean;
+    function_anon: boolean;
+    function_authenticated: boolean;
+    function_public: boolean;
+  }>(
+    `SELECT has_table_privilege('anon', 'public.release_admin_future'::regclass, 'SELECT') AS table_anon,
+            has_table_privilege('authenticated', 'public.release_admin_future'::regclass, 'SELECT') AS table_authenticated,
+            has_function_privilege('anon', 'public.release_admin_future_fn()', 'EXECUTE') AS function_anon,
+            has_function_privilege('authenticated', 'public.release_admin_future_fn()', 'EXECUTE') AS function_authenticated,
+            has_function_privilege('release_public_probe', 'public.release_admin_future_fn()', 'EXECUTE') AS function_public`,
+  );
+  assert.deepEqual(future.rows[0], {
+    table_anon: false,
+    table_authenticated: false,
+    function_anon: false,
+    function_authenticated: false,
+    function_public: false,
+  });
+
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon",
+  );
+  const reopened = await releaseCheck(await queryOn(pg));
+  assert.equal(reopened.verdict, "NO-GO");
+  assert.ok(blockers(reopened).includes("lockdown-defaults-still-exposed"));
+  assert.match(
+    reopened.findings.find((item) => item.code === "lockdown-defaults-still-exposed")?.message ?? "",
+    /supabase_admin\/public\/table/,
+  );
+});
+
+test("a default grant inherited by a client role is not a false security pass", async (t) => {
+  const pg = await openProductionShape();
+  t.after(() => pg.close());
+
+  await pg.exec(
+    "CREATE ROLE supabase_admin NOLOGIN;" +
+      " CREATE ROLE client_group NOLOGIN;" +
+      " GRANT client_group TO anon;",
+  );
+  for (const name of RELEASE_MIGRATIONS) {
+    await applyMigration(pg, name);
+  }
+  assert.equal((await releaseCheck(await queryOn(pg))).verdict, "GO");
+
+  await pg.exec(
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO client_group",
+  );
+  const report = await releaseCheck(await queryOn(pg));
+
+  assert.equal(report.verdict, "NO-GO");
+  assert.ok(blockers(report).includes("lockdown-defaults-still-exposed"));
+  assert.match(
+    report.findings.find((item) => item.code === "lockdown-defaults-still-exposed")?.message ?? "",
+    /inherited grant/,
+  );
+});
