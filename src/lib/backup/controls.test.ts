@@ -133,7 +133,7 @@ test("the restore is prepared with the Supabase roles before anything is restore
     rolname: string; rolsuper: boolean; rolcanlogin: boolean; rolinherit: boolean; rolcreatedb: boolean;
     rolcreaterole: boolean; rolreplication: boolean; rolbypassrls: boolean; no_password: boolean;
   }>(
-    "SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, (rolpassword IS NULL OR rolpassword IN ('', '********')) AS no_password FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')",
+    "SELECT rolname, rolsuper, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls, (rolpassword IS NULL OR rolpassword IN ('', '********')) AS no_password FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role','supabase_admin')",
   );
   const present = assertRolesPresent(after.rows);
   assert.deepEqual(present, { ok: true });
