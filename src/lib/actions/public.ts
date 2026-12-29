@@ -17,7 +17,7 @@ import { actionErrorMessage } from "@/lib/auth/guards";
 import { appStore } from "@/lib/messages/app-store";
 import { bestEffort } from "@/lib/messages/resilience";
 import { configuredEmailTransport } from "@/lib/messages/email";
-import { createContactMessage, deliverDue, recordWriteFailure } from "@/lib/messages/store";
+import { createContactMessage, deliverDue, notifyMessageHandlers, recordWriteFailure } from "@/lib/messages/store";
 import { MESSAGE_CATEGORIES, isMessageCategory, newReference } from "@/lib/messages/types";
 import { HONEYPOT_FIELD, STARTED_AT_FIELD, inspectSubmission } from "@/lib/messages/spam";
 import {
@@ -253,7 +253,14 @@ export async function submitContactMessage(
     if (kinds.length > 0) {
       console.error(
         `[contact] message ${saved.reference} was saved but ${kinds.join(", ")} could not be recorded; ` +
-          "the visitor was told it was saved.",
+          "the visitor was told it was sa    // In-app alerts are secondary to the saved message and never expose its contents.
+    const adminAlertRecorded = await bestEffort(() =>
+      notifyMessageHandlers(appStore, { id: saved.id, reference: saved.reference }),
+    );
+    if (!adminAlertRecorded) {
+      console.error(
+        `[contact] message ${saved.reference} was saved but administrator in-app alerts could not be recorded; ` +
+          "the message remains available in the contact inbox.",
       );
     }
 
