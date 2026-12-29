@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { Badge, Notice } from "@/components/ui";
+import { Notice } from "@/components/ui";
 import { Field, Check } from "@/components/forms/form-shell";
 import { saveMinistry, setMinistryStatus, type OpsState } from "@/lib/actions/ops";
 
