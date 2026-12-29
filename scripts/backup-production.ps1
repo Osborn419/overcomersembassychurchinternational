@@ -412,7 +412,7 @@ $ToolLogDir = Join-Path $WorkRoot ('tool-logs-' + [System.Guid]::NewGuid().ToStr
 # Comparing query results, where PowerShell's array unrolling has bitten before,
 # and stopping/removing a cluster safely, both live in files with their own
 # tests. They are used here rather than reimplemented.
-foreach ($library in @('backup-verify.ps1', 'backup-cluster-cleanup.ps1')) {
+foreach ($library in @('backup-verify.ps1', 'backup-cluster-cleanup.ps1', 'backup-restore-prep.ps1')) {
     $path = Join-Path $PSScriptRoot $library
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host ("Missing $library next to this script: $path")
@@ -767,19 +767,26 @@ else {
         profile = $chosenProfile; sslMode = 'verify-full'
     }
 
-    # The probe proves TLS, the target project, and that the ledger is readable.
-    $probeSql = "SELECT current_user, current_database(), coalesce((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'), coalesce((SELECT version FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'none'), (to_regclass('public.schema_migrations') IS NOT NULL)::text"
+    # The TLS probe proves transport and identity. PostgreSQL's server version is
+    # deliberately queried separately: pg_stat_ssl.version is a TLS protocol version,
+    # not a PostgreSQL version, and must never be parsed as one.
+    $probeSql = "SELECT current_user, current_database(), coalesce((SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'), (to_regclass('public.schema_migrations') IS NOT NULL)::text"
     $probeRow = Get-SingleRow -Rows @(Invoke-PsqlTarget -Target $sourceTarget -Query $probeSql) -What 'the TLS and identity probe'
     $fields = $probeRow -split '\|'
-    if ($fields.Count -lt 5) { Stop-Run -Code 2 -Message ('The probe returned an unexpected row: ' + $probeRow) }
+    if ($fields.Count -ne 4) { Stop-Run -Code 2 -Message ('The probe returned an unexpected row: ' + $probeRow) }
     if ($fields[2] -ne 'true') { Stop-Run -Code 2 -Message 'The connection is not using TLS on the server side. Refusing to continue.' }
-    if ($fields[4] -ne 'true') { Stop-Run -Code 2 -Message 'public.schema_migrations is missing: this is not the OECI database. Refusing to continue.' }
-    Add-Check -Name 'TLS connection established with verify-full' -Ok $true -Detail ('server reports ssl=' + $fields[2] + ', ' + $fields[3])
-    $result.project | Add-Member -NotePropertyName serverVersion -NotePropertyValue $fields[3] -Force
+    if ($fields[3] -ne 'true') { Stop-Run -Code 2 -Message 'public.schema_migrations is missing: this is not the OECI database. Refusing to continue.' }
+    Add-Check -Name 'TLS connection established with verify-full' -Ok $true -Detail ('server reports ssl=' + $fields[2])
+
+    $serverVersion = Get-SingleRow -Rows @(Invoke-PsqlTarget -Target $sourceTarget -Query "SELECT current_setting('server_version')") -What 'the PostgreSQL server version'
+    try { $serverMajor = Get-PgServerMajor -Version $serverVersion }
+    catch { Stop-Run -Code 2 -Message ($_.Exception.Message + ' Refusing to continue.') }
+    $result.project | Add-Member -NotePropertyName serverVersion -NotePropertyValue $serverVersion -Force
+    Add-Check -Name 'PostgreSQL server version probed separately' -Ok $true -Detail ($serverVersion + ' (major ' + $serverMajor + ')')
 
     # pg_dump may be older than the server, but it must not be older than the server's
     # major version: that is the point at which its output stops being reliable.
-    $serverMajor = [int](($fields[3] -split ' ')[1] -split '\.')[0]
+
     $dumpMajor = 0
     if ($pgDumpVersion -match '\((?:PostgreSQL|Ubuntu)[^)]*\)\s*(\d+)') { $dumpMajor = [int]$Matches[1] }
     if ($dumpMajor -eq 0 -and $pgDumpVersion -match 'pg_dump \(PostgreSQL\) (\d+)') { $dumpMajor = [int]$Matches[1] }
@@ -1009,24 +1016,6 @@ if ($Mode -eq 'Backup' -or $Mode -eq 'All') {
             Password = ''; CaPath = ''; Remote = $false; Label = 'the disposable restore database'
         }
 
-        # The dump refers to Supabase's roles. They must exist before pg_restore,
-        # or every GRANT statement fails.
-        $prepare = @'
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
-END
-$$;
-
--- A new database already has a public schema, and the dump carries its own
--- CREATE SCHEMA public. Drop it here so the restore recreates it exactly as the
--- source had it, instead of failing on an object that already exists.
-DROP SCHEMA IF EXISTS public CASCADE;
-'@
-        Invoke-PsqlTarget -Target $restoreTarget -Query $prepare -NoRowCheck | Out-Null
-
         # The archive is decrypted to a file inside this run's work folder, checked for the
         # PostgreSQL custom-format signature, then restored from that file. Every stdin pipe
         # tried on Windows PowerShell 5.1 was rejected by pg_restore, while a file argument
@@ -1071,6 +1060,28 @@ DROP SCHEMA IF EXISTS public CASCADE;
             $seen = if ($headerText) { '"' + $headerText + '" (hex ' + $headerHex + ')' } else { 'no bytes' }
             Stop-Run -Code 5 -Message ('The decrypted data is not a PostgreSQL custom-format dump (7-Zip exit ' + $decrypt.ExitCode + ', first bytes ' + $seen + '). Log: ' + $sevenZipLog + '. It is not a proven backup.')
         }
+
+        # Discover every principal referenced by the archive before executing any
+        # restore statement. Schema-only output stays in memory; only this disposable
+        # cluster is changed, and existing roles are left untouched.
+        Write-Step 'inspecting: reading archive principals with pg_restore --schema-only'
+        try {
+            $schemaSql = Invoke-PgRestoreSchemaInspection -PgRestorePath $PgRestorePath -DumpPath $plainDump -TimeoutSeconds 3600
+            $referencedRoles = @(Get-RestoreRoleNames -SchemaSql $schemaSql)
+            $prepareRoles = Build-RestoreRolePreparationSql -ReferencedRoles $referencedRoles
+            $prepare = $prepareRoles + [Environment]::NewLine + @'
+-- A new database already has a public schema, and the dump carries its own
+-- CREATE SCHEMA public. Drop it here so the restore recreates it exactly as the
+-- source had it, instead of failing on an object that already exists.
+DROP SCHEMA IF EXISTS public CASCADE;
+'@
+            Invoke-PsqlTarget -Target $restoreTarget -Query $prepare -NoRowCheck | Out-Null
+        }
+        catch {
+            if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force -ErrorAction SilentlyContinue }
+            Stop-Run -Code 5 -Message ('The archive principals could not be prepared safely: ' + $_.Exception.Message + ' It is not a proven backup.')
+        }
+        Add-Check -Name 'archive principals prepared only in disposable cluster' -Ok $true -Detail ($referencedRoles.Count.ToString() + ' referenced role(s) inspected')
 
         Write-Step ('restoring: pg_restore reads the dump file into 127.0.0.1:' + $RestorePort + ' (up to 2 hours)')
         $restoreLine = (ConvertTo-ToolArgument -Value $PgRestorePath) + ' -h 127.0.0.1 -p ' + [string]$RestorePort + ' -U postgres -d ' + (ConvertTo-ToolArgument -Value $RestoreDatabase) + ' --no-owner --exit-on-error ' + (ConvertTo-ToolArgument -Value $plainDump) + ' >' + (ConvertTo-ToolArgument -Value $pgRestoreLog) + ' 2>&1'

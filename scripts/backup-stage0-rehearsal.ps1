@@ -107,6 +107,12 @@ if (-not (Test-Path -LiteralPath $verifyLibrary)) {
 }
 . $verifyLibrary
 
+$restorePrepLibrary = Join-Path $PSScriptRoot 'backup-restore-prep.ps1'
+if (-not (Test-Path -LiteralPath $restorePrepLibrary)) {
+    throw "Missing restore preparation library: $restorePrepLibrary"
+}
+. $restorePrepLibrary
+
 function Invoke-Native {
     param(
         [Parameter(Mandatory)][string]$FilePath,
@@ -228,18 +234,6 @@ try {
     Start-ScratchCluster -Cluster $restoreCluster
 
     Invoke-Native -FilePath $CreateDb -Arguments @('-h', $Loopback, '-p', $RestorePort, '-U', 'postgres', '-T', 'template0', 'drill') -What 'createdb drill'
-    $prepare = @'
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
-END
-$$;
-DROP SCHEMA public CASCADE;
-'@
-    Invoke-Native -FilePath $Psql -Arguments @('-h', $Loopback, '-p', $RestorePort, '-U', 'postgres', '-d', 'drill', '-v', 'ON_ERROR_STOP=1', '-q', '-c', $prepare) -What 'preparing the restore database'
-
     # -------------------------------------------- 3. dump and encrypt, one pipe
     Write-Host '3. Dumping and encrypting in a single pass (no plaintext file)...'
     $dumpArgs = @(
@@ -375,6 +369,16 @@ DROP SCHEMA public CASCADE;
         throw ('The decrypted data is not a PostgreSQL custom-format dump (7-Zip exit ' + $decrypt.ExitCode +
             ', first bytes ' + $seen + '). Log: ' + $sevenZipLog + '. The archive is not restorable.')
     }
+
+    # Inspect the archive before restoring. The schema SQL remains in memory; only
+    # missing roles are created in this disposable cluster, never in the source.
+    Write-Host '   inspecting: discovering archive principals with pg_restore --schema-only'
+    $schemaSql = Invoke-PgRestoreSchemaInspection -PgRestorePath $PgRestore -DumpPath $plainDump -TimeoutSeconds 1800
+    $referencedRoles = @(Get-RestoreRoleNames -SchemaSql $schemaSql)
+    $prepareRoles = Build-RestoreRolePreparationSql -ReferencedRoles $referencedRoles
+    $prepare = $prepareRoles + [Environment]::NewLine + 'DROP SCHEMA public CASCADE;'
+    Invoke-Native -FilePath $Psql -Arguments @('-h', $Loopback, '-p', $RestorePort, '-U', 'postgres', '-d', 'drill', '-v', 'ON_ERROR_STOP=1', '-q', '-c', $prepare) -What 'preparing the restore database'
+    Write-Host ('   prepared ' + $referencedRoles.Count + ' referenced role(s) in the isolated cluster')
 
     Write-Host ('   restoring: pg_restore reads the dump file into ' + $Loopback + ':' + $RestorePort)
     $restoreLine = (ConvertTo-ToolArgument -Value $PgRestore) + ' -h ' + $Loopback + ' -p ' + [string]$RestorePort +
