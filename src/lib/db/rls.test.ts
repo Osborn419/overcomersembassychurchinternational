@@ -158,7 +158,7 @@ async function functionAcl(
  * (`=X/postgres`), so it needs its own pattern; every other role is `role=privs`.
  */
 function granteePattern(grantee: string): RegExp {
-  return grantee === "PUBLIC" ? /(^|,)=/ : new RegExp(`(^|,)\\s*${grantee}=`);
+  return grantee === "PUBLIC" ? /(^|,)=/ : new RegExp(`(^|,)\s*${grantee}=`);
 }
 
 /** Run one statement as a client role, always returning to the owner afterwards. */
@@ -203,7 +203,7 @@ test("the migration removes the role grants Supabase would have created", async 
     const aclText = row.acl ?? "";
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(aclText),
+        new RegExp(`(^|,)\s*${role}=`).test(aclText),
         false,
         `${row.table_name} must not carry a grant for ${role}`,
       );
@@ -242,7 +242,7 @@ test("tables created after 010 are born closed, not exposed", async (t) => {
     assert.equal(row.relrowsecurity, true, `${row.relname} must have RLS enabled`);
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        new RegExp(`(^|,)\s*${role}=`).test(row.acl ?? ""),
         false,
         `${row.relname} must not carry a grant for ${role}`,
       );
@@ -408,7 +408,7 @@ test("a table created after the migration is not born exposed", async (t) => {
 
   for (const role of CLIENT_ROLES) {
     assert.equal(
-      new RegExp(`(^|,)\\s*${role}=`).test(acl),
+      new RegExp(`(^|,)\s*${role}=`).test(acl),
       false,
       `a new table must not carry a grant for ${role}`,
     );
@@ -446,7 +446,7 @@ test("a table created after the migration is not born exposed", async (t) => {
   for (const row of defaults.rows) {
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        new RegExp(`(^|,)\s*${role}=`).test(row.acl ?? ""),
         false,
         `no default privilege may name ${role}`,
       );
@@ -471,7 +471,7 @@ test("a table created after the migration is not born exposed", async (t) => {
   for (const role of CLIENT_ROLES) {
     assert.match(
       control.rows[0]?.acl ?? "",
-      new RegExp(`(^|,)\\s*${role}=`),
+      new RegExp(`(^|,)\s*${role}=`),
       `control: with the default restored, a new table is exposed to ${role}`,
     );
   }
@@ -510,7 +510,7 @@ test("after every migration no table is reachable by the client roles", async (t
   const unprotected: string[] = [];
   for (const table of tables.rows) {
     for (const role of CLIENT_ROLES) {
-      if (new RegExp(`(^|,)\\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
+      if (new RegExp(`(^|,)\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
     }
     if (!table.rls) unprotected.push(table.name);
     assert.match(
@@ -687,7 +687,7 @@ test("postgres defaults are corrected globally and in public; reserved Supabase 
     const acl = await tableAcl(schema, table);
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(acl),
+        new RegExp(`(^|,)\s*${role}=`).test(acl),
         false,
         `${schema}.${table} (created after 014) must not carry a grant for ${role}`,
       );
@@ -734,7 +734,7 @@ test("postgres defaults are corrected globally and in public; reserved Supabase 
     "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon;",
   );
   await pg.exec("CREATE TABLE public.schema_specific_control (id integer PRIMARY KEY)");
-  assert.match(await tableAcl("public", "schema_specific_control"), /(^|,)\\s*anon=/);
+  assert.match(await tableAcl("public", "schema_specific_control"), /(^|,)\s*anon=/);
 
   const ownedTable = await pg.query<{ id: number }>("SELECT id FROM public.postgres_born_probe");
   assert.equal(ownedTable.rows.length, 0, "the owner still reads the table it created");
@@ -825,7 +825,7 @@ test("014 succeeds for a non-superuser inheriting postgres without supabase_admi
   const existing = await pg.query<{ acl: string | null }>(
     "SELECT relacl::text AS acl FROM pg_class WHERE relname = 'member_runner_existing'",
   );
-  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\\s*(anon|authenticated)=/);
+  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\s*(anon|authenticated)=/);
 
   await pg.exec("SET ROLE migration_runner");
   await pg.exec(
@@ -838,60 +838,8 @@ test("014 succeeds for a non-superuser inheriting postgres without supabase_admi
             (SELECT proacl::text FROM pg_proc WHERE proname = 'member_runner_future_fn') AS function_acl`,
   );
   for (const acl of [future.rows[0]?.table_acl ?? "", future.rows[0]?.function_acl ?? ""]) {
-    assert.doesNotMatch(acl, /(^|,)\\s*(anon|authenticated)=/);
+    assert.doesNotMatch(acl, /(^|,)\s*(anon|authenticated)=/);
     assert.doesNotMatch(acl, /(^|,)=/);
   }
 });
 
-, async (t) => {
-  const pg = await PGlite.create();
-  t.after(() => pg.close());
-
-  await pg.exec(
-    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
-      " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE migration_runner NOLOGIN NOSUPERUSER;" +
-      " GRANT postgres TO supabase_admin; GRANT postgres TO migration_runner;" +
-      " GRANT supabase_admin TO migration_runner; GRANT CREATE ON SCHEMA public TO supabase_admin;" +
-      " CREATE TABLE public.member_runner_existing (id integer PRIMARY KEY);" +
-      " GRANT ALL ON public.member_runner_existing TO anon, authenticated;" +
-      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
-      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
-      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
-  );
-  await pg.exec("SET ROLE migration_runner");
-  const identity = await pg.query<{ superuser: boolean; postgres_usage: boolean; admin_usage: boolean }>(
-    `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
-            pg_has_role(current_user, 'postgres', 'USAGE') AS postgres_usage,
-            pg_has_role(current_user, 'supabase_admin', 'USAGE') AS admin_usage`,
-  );
-  assert.deepEqual(identity.rows[0], {
-    superuser: false,
-    postgres_usage: true,
-    admin_usage: true,
-  });
-
-  const lockdown = MIGRATIONS.find((migration) => migration.name === "014_client_role_lockdown");
-  assert.ok(lockdown);
-  await pg.exec(lockdown.sql);
-  await pg.exec("RESET ROLE");
-
-  const existing = await pg.query<{ acl: string | null }>(
-    "SELECT relacl::text AS acl FROM pg_class WHERE relname = 'member_runner_existing'",
-  );
-  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\\s*(anon|authenticated)=/);
-
-  await pg.exec("SET ROLE supabase_admin");
-  await pg.exec("CREATE TABLE public.member_runner_future (id integer PRIMARY KEY)");
-  await pg.exec(
-    "CREATE FUNCTION public.member_runner_future_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
-  );
-  await pg.exec("RESET ROLE");
-  const future = await pg.query<{ table_acl: string | null; function_acl: string | null }>(
-    `SELECT (SELECT relacl::text FROM pg_class WHERE relname = 'member_runner_future') AS table_acl,
-            (SELECT proacl::text FROM pg_proc WHERE proname = 'member_runner_future_fn') AS function_acl`,
-  );
-  for (const acl of [future.rows[0]?.table_acl ?? "", future.rows[0]?.function_acl ?? ""]) {
-    assert.doesNotMatch(acl, /(^|,)\\s*(anon|authenticated)=/);
-    assert.doesNotMatch(acl, /(^|,)=/);
-  }
-});
