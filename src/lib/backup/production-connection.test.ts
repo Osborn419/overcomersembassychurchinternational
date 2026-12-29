@@ -65,7 +65,8 @@ test("the production environment pins the CA and verify-full", () => {
   assert.equal(env.PGSSLMODE, "verify-full");
   assert.equal(env.PGSSLROOTCERT, "/runner/ca.pem");
   assert.equal(env.PGOPTIONS, "");
-  assert.equal(env.PGSERVICEFILE, "");
+  assert.equal(Object.prototype.hasOwnProperty.call(env, "PGSERVICEFILE"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(env, "PGSERVICE"), false);
 });
 
 test("the local restore environment never carries production TLS or a password", () => {
@@ -73,6 +74,8 @@ test("the local restore environment never carries production TLS or a password",
   assert.equal(env.PGSSLMODE, "disable");
   assert.equal(env.PGPASSWORD, "");
   assert.equal(env.PGSSLROOTCERT, "");
+  assert.equal(Object.prototype.hasOwnProperty.call(env, "PGSERVICEFILE"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(env, "PGSERVICE"), false);
 });
 
 test("a release target is required and is never inferred", () => {
