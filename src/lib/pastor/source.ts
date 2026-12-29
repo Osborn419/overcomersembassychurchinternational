@@ -172,4 +172,31 @@ export const DRAFT_SECTIONS: SectionSeed[] = [
     body:
       "The supplied material describes long-term aspirations for OECI branches in different nations and community institutions such as schools and essential services. These are aspirations, not claims that those branches or institutions already exist.",
   },
+  {
+    key: "vision",
+    kind: "vision",
+    heading: "Proposed vision",
+    sortOrder: 70,
+    factRefs: ["BF-29", "BF-31"],
+    body:
+      "Proposed vision statement: To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations. This is a draft proposal only, not an approved OECI vision statement. The site already quotes three aims in the Head Pastor's recorded words; those aims must be reconciled by him before any formal vision statement is published.",
+  },
+  {
+    key: "mission",
+    kind: "mission",
+    heading: "Proposed mission",
+    sortOrder: 80,
+    factRefs: ["BF-30"],
+    body:
+      "Proposed mission statement: To teach the Word of God, equip people for ministry, raise global leaders, and empower individuals and communities to overcome challenges and fulfil their God-given potential. This wording is a draft proposal only and has not been approved as OECI's formal mission statement.",
+  },
+  {
+    key: "his-account",
+    kind: "testimony",
+    heading: "Personal testimony — draft summary",
+    sortOrder: 90,
+    factRefs: ["BF-19", "BF-20"],
+    body:
+      "Prophet Robert recalls a period of intensive prayer and fasting as important to his spiritual development. He also describes experiences involving a white dove and a prophetic encounter as part of his recognition of his calling. These are supplied recollections, not independently verified events. This is a draft summary of a personal testimony; the Head Pastor must confirm the exact wording and approve it before publication. It is not evidence or a slogan.",
+  },
 ];
