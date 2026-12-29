@@ -868,12 +868,13 @@ $$;
 -- Supabase roles) and the executing role must be able to speak for 'postgres'
 -- (superusers and postgres itself can; a role with USAGE/inheritance can). If the roles
 -- are present but the connection cannot alter 'postgres', this migration raises
--- instead of leaving future tables exposed. The runner checks the complete
--- creator set before any pending step; 014 separately handles supabase_admin.
+-- instead of leaving future tables exposed. The runner checks the application
+-- creator before any pending step. Hosted Supabase reserves supabase_admin; 014
+-- blocks if it owns any object in public rather than trying to change its defaults.
 --
--- Only the defaults of 'postgres' in 'public' are touched here. Defaults
--- belonging to 'supabase_admin' or any other creator role are handled by 014,
--- and 'service_role' is not mentioned anywhere.
+-- Only the defaults of 'postgres' in 'public' are touched here. The internal
+-- supabase_admin defaults are not changeable by a project owner, and
+-- service_role is not mentioned anywhere.
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN
