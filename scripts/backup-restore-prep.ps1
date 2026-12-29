@@ -42,7 +42,7 @@ function ConvertTo-PgIdentifier {
 function Add-RestoreRole {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Roles,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Roles,
         [Parameter(Mandatory)][string]$Name
     )
     Assert-RestoreRoleName -Name $Name -Quoted $true
@@ -183,9 +183,9 @@ function Test-RestoreIdentifierCharacter {
 function Add-RestoreSingleRole {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Tokens,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Tokens,
         [Parameter(Mandatory)][int]$Start,
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Roles,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Roles,
         [string[]]$Boundary = @()
     )
     if ($Start -ge $Tokens.Count) { throw 'The restore SQL ended where a role identifier was expected.' }
@@ -203,9 +203,9 @@ function Add-RestoreSingleRole {
 function Add-RestoreRoleList {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Tokens,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Tokens,
         [Parameter(Mandatory)][int]$Start,
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Roles,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Roles,
         [string[]]$Boundary = @()
     )
     $i = $Start
@@ -243,8 +243,8 @@ function Add-RestoreRoleList {
 function Add-RestoreStatementRoles {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Tokens,
-        [Parameter(Mandatory)][System.Collections.ArrayList]$Roles
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Tokens,
+        [Parameter(Mandatory)][AllowEmptyCollection()][System.Collections.ArrayList]$Roles
     )
     if ($Tokens.Count -eq 0) { return }
     $first = $Tokens[0].Upper

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Regression tests for archive-driven restore preparation.
 
@@ -80,6 +80,15 @@ Assert-True ($roles -cnotcontains 'ignored_body') 'a role in a dollar-quoted bod
 Assert-True ($roles -cnotcontains 'PUBLIC') 'unquoted PUBLIC is not a role to create'
 Assert-True ($roles -cnotcontains 'CURRENT_USER') 'session role keywords are not roles to create'
 Assert-True ($roles -cnotcontains 'authorization') 'a principal-like word inside a policy expression is not a role clause'
+
+$emptyRoles = @(Get-RestoreRoleNames -SchemaSql 'SELECT 1;')
+Assert-True ($emptyRoles.Count -eq 0) 'SQL without role clauses returns an empty role collection'
+try {
+    $emptyDdl = Build-RestoreRolePreparationSql -ReferencedRoles $emptyRoles
+    Assert-True ($emptyDdl -match 'CREATE ROLE "anon" NOLOGIN;') 'an empty referenced-role collection can still prepare the disposable roles'
+} catch {
+    Assert-True $false ('an empty referenced-role collection must not be rejected by parameter binding: ' + $_.Exception.Message)
+}
 
 $ddl = Build-RestoreRolePreparationSql -ReferencedRoles $roles
 Assert-True ($ddl -match 'IF NOT EXISTS') 'role creation is guarded by an existence check'
