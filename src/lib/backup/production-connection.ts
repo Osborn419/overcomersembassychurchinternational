@@ -51,13 +51,14 @@ export function assertProductionUrl(rawUrl: string | undefined): ProductionUrlCh
 
 /** libpq variables for a production connection. Never used for a local restore. */
 export function productionEnvironment(caPath: string): Record<string, string> {
+  // Do not set PGSERVICE or PGSERVICEFILE to empty strings. libpq treats an empty
+  // PGSERVICEFILE as a literal path and aborts with: service file "" not found.
+  // Leaving both unset makes the explicit connection URL authoritative.
   return {
     PGSSLMODE: "verify-full",
     PGSSLROOTCERT: caPath,
     PGCONNECT_TIMEOUT: "20",
     PGOPTIONS: "",
-    PGSERVICEFILE: "",
-    PGSERVICE: "",
   };
 }
 
@@ -68,7 +69,6 @@ export function localEnvironment(): Record<string, string> {
     PGSSLROOTCERT: "",
     PGPASSWORD: "",
     PGOPTIONS: "",
-    PGSERVICEFILE: "",
     NODE_ENV: process.env.NODE_ENV ?? "production",
   };
 }
