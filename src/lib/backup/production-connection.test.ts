@@ -15,9 +15,10 @@ import {
 const GOOD =
   "postgresql://postgres.afgjvlxvcxezjbodyumo:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full";
 
-const TEST_PEM = `-----BEGIN CERTIFICATE-----
-QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
------END CERTIFICATE-----`;
+const TEST_PEM = readFileSync(
+  join(process.cwd(), "scripts", "backup", "certs", "prod-ca-2021.crt"),
+  "utf8",
+).trim();
 
 test("the Supabase CA helper preserves a complete PEM certificate", () => {
   const result = normalizeSupabaseRootCertificate(TEST_PEM);
@@ -40,7 +41,10 @@ test("the Supabase CA helper decodes base64-encoded PEM", () => {
 });
 
 test("the Supabase CA helper wraps a base64 certificate body as PEM", () => {
-  const body = "QUJD".repeat(32);
+  const body = TEST_PEM
+    .replace("-----BEGIN CERTIFICATE-----", "")
+    .replace("-----END CERTIFICATE-----", "")
+    .replace(/\s+/g, "");
   const result = normalizeSupabaseRootCertificate(body);
   assert.equal(result.ok, true);
   if (result.ok) {
