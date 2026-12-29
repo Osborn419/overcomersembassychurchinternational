@@ -94,7 +94,7 @@ SELECT json_build_object(
        WHERE n.nspname = 'public' AND c.relkind = 'r') s),
   'digests', (SELECT coalesce(json_object_agg(name, d), '{}'::json) FROM (
       SELECT c.relname AS name,
-             (xpath('/row/d/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(x::text, ''|'' ORDER BY x::text), '''')) AS d FROM public.%I x', c.relname), false, true, '')))[1]::text AS d
+             (xpath('/row/d/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(x::text, ''|'' ORDER BY x::text COLLATE "C"), '''')) AS d FROM public.%I x', c.relname), false, true, '')))[1]::text AS d
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'public' AND c.relkind = 'r') s)
 )::text AS catalog;
