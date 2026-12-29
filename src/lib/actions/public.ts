@@ -253,7 +253,11 @@ export async function submitContactMessage(
     if (kinds.length > 0) {
       console.error(
         `[contact] message ${saved.reference} was saved but ${kinds.join(", ")} could not be recorded; ` +
-          "the visitor was told it was sa    // In-app alerts are secondary to the saved message and never expose its contents.
+          "the visitor was told it was saved.",
+      );
+    }
+
+    // In-app alerts are secondary to the saved message and never expose its contents.
     const adminAlertRecorded = await bestEffort(() =>
       notifyMessageHandlers(appStore, { id: saved.id, reference: saved.reference }),
     );
@@ -263,7 +267,6 @@ export async function submitContactMessage(
           "the message remains available in the contact inbox.",
       );
     }
-
     return {
       ok: true,
       /*
