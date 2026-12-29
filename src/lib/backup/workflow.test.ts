@@ -5,8 +5,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, sep } from "node:path";
 
 const read = (name: string) => readFileSync(join(process.cwd(), ".github", "workflows", name), "utf8");
 const backup = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "production-backup.yml"), "utf8");
@@ -89,10 +89,12 @@ test("write permission is scoped to the backup job, and the token cannot reach t
 
 test("the script requires a private destination and refuses without one", () => {
   const script = backupScript();
-  assert.match(script, /isPrivateRepository/);
+  const publication = readFileSync(join(process.cwd(), "src", "lib", "backup", "publication.ts"), "utf8");
+  assert.match(publication, /isPrivateRepository/, "privacy is established before anything is created");
   assert.match(script, /resolveReleaseRepo/);
   assert.doesNotMatch(script, /GITHUB_REPOSITORY/, "the destination is never inferred from the running repository");
-  assert.match(script, /"api",\s*`repos\/\$\{repo\}`/, "privacy is read from the API, not assumed");
+  assert.match(publication, /"api",\s*`repos\/\$\{options\.repo\}`/, "privacy is read from the API, not assumed");
+  assert.match(script, /await publishArchive\(\{[\s\S]*?repo: repo\.repo/, "the script hands the checked destination to the publication");
 });
 
 test("the script authenticates before restoring and publishes after verifying", () => {
@@ -217,4 +219,61 @@ test("the operations copy also provides the disposable PostgreSQL 17 the script 
   const yaml = backup();
   assert.match(yaml, /image: postgres:17/, "the script restores into 127.0.0.1:5432, so a copy without a server cannot verify anything");
   assert.match(yaml, /\/usr\/lib\/postgresql\/17\/bin/, "and its client has to be the 17 one");
+});
+
+/* ------------------------------------------------------------------ *
+ * Run #16. The archive was written as `backup.dump.enc` by the engine, uploaded as
+ * `oeci-production.dump.enc` by the script and described as
+ * `oeci-production-<date>.dump.enc` by the manifest. Three names, one archive, and the
+ * release was created before anybody noticed. `src/lib/backup/publication.ts` now derives
+ * every later name from the file's own path, and these guards keep the split from
+ * coming back through a stray constant.
+ * ------------------------------------------------------------------ */
+
+test("the production run publishes the archive the engine wrote, under one name", () => {
+  const script = backupScript();
+  assert.doesNotMatch(script, /const ARCHIVE\b/, "the script must not keep an archive path of its own");
+  assert.doesNotMatch(script, /"oeci-production\.dump\.enc"/, "the abandoned name must not be constructed anywhere");
+  assert.match(script, /archiveFileName: archiveName/, "the run's one name is passed into the engine");
+  assert.match(script, /archivePath = archive\.path/, "the path is read back from the engine, not rebuilt");
+  assert.match(script, /await publishArchive\(\{/, "publication goes through the plan-and-verify module");
+  assert.match(
+    script,
+    /archivePath = archive\.path[\s\S]*?publishArchive\(\{[\s\S]*?archivePath,[\s\S]*?archiveName,/,
+    "the engine's own path and name are what gets published",
+  );
+  assert.match(script, /removeRunArtifacts\(/, "cleanup is driven by the same recorded paths");
+
+  /* A restore that fails throws after the archive has been written, so the path has to be
+     reserved before the dump or the cleanup has nothing to remove. */
+  const reserved = script.indexOf("archivePath = archivePathFor(WORK, archiveName)");
+  const dump = script.indexOf("await runRoundTrip(");
+  assert.ok(reserved > 0 && reserved < dump, "the archive path is resolved before the engine runs");
+  assert.match(script, /archive\.path !== archivePath/, "a path the run did not reserve is refused rather than published");
+});
+
+test("the archive's name is constructed in exactly one module", () => {
+  const root = process.cwd();
+  const offenders: string[] = [];
+  const walk = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (["node_modules", ".next", ".git"].includes(entry.name)) continue;
+        walk(path);
+        continue;
+      }
+      if (!/\.(ts|mjs)$/.test(entry.name) || /\.test\.(ts|mjs)$/.test(entry.name)) continue;
+      if (readFileSync(path, "utf8").includes("oeci-production-")) {
+        offenders.push(path.slice(root.length + 1).split(sep).join("/"));
+      }
+    }
+  };
+  walk(join(root, "src"));
+  walk(join(root, "scripts"));
+  assert.deepEqual(
+    offenders,
+    ["src/lib/backup/publication.ts"],
+    "only the publication decides what a production archive is called",
+  );
 });

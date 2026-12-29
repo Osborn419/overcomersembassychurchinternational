@@ -8,6 +8,7 @@
  */
 
 /** The catalog we compare. Names, counts, digests, grants — never row contents. */
+import { basename } from "node:path";
 import { CATALOG_SQL } from "./catalog-sql";
 
 export { CATALOG_SQL };
@@ -148,6 +149,57 @@ export type Manifest = {
   differences: Difference[];
   verdict: "verified" | "failed";
 };
+
+/** The one description of the archive's cipher, used by the verdict and the manifest. */
+export const ARCHIVE_CIPHER = "AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC, separate keys)";
+
+/**
+ * Builds the manifest from the archive that was actually produced.
+ *
+ * `archive.name` is `basename(archivePath)`, not a name assembled here. A manifest that
+ * describes a file by a rule of its own is how the failed run came to advertise one dated
+ * filename while the release held a different one, and how the cleanup removed neither.
+ */
+export function buildManifest(input: {
+  startedAtUtc: string;
+  finishedAtUtc: string;
+  mode: string;
+  serverVersion: string;
+  pgDumpVersion: string;
+  host: string;
+  database: string;
+  connections: number;
+  archivePath: string;
+  archiveBytes: number;
+  archiveSha256: string;
+  restoreDatabase: string;
+  timings: { dumpSeconds: number; encryptSeconds: number; restoreSeconds: number; compareSeconds: number };
+  cpuSeconds: number;
+  peakMemoryMb: number | null;
+  differences: Difference[];
+  verdict: "verified" | "failed";
+}): Manifest {
+  return {
+    schema: "oeci.remote-backup/1",
+    startedAtUtc: input.startedAtUtc,
+    finishedAtUtc: input.finishedAtUtc,
+    mode: input.mode,
+    serverVersion: input.serverVersion,
+    pgDumpVersion: input.pgDumpVersion,
+    source: { host: input.host, database: input.database, ssl: "verify-full", connections: input.connections },
+    archive: {
+      name: basename(input.archivePath),
+      bytes: input.archiveBytes,
+      sha256: input.archiveSha256,
+      cipher: ARCHIVE_CIPHER,
+    },
+    restore: { database: input.restoreDatabase, seconds: input.timings.restoreSeconds },
+    timings: input.timings,
+    resources: { cpuSeconds: input.cpuSeconds, peakMemoryMb: input.peakMemoryMb },
+    differences: input.differences,
+    verdict: input.verdict,
+  };
+}
 
 /**
  * The verdict is only "verified" when nothing differs and the archive is ciphered.

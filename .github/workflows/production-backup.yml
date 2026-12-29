@@ -280,8 +280,10 @@ jobs:
           set -euo pipefail
           # Only the names this backup creates. A general search would one day match an
           # application file (a PWA manifest is called manifest.json) and fail a run that
-          # left nothing behind.
-          scan() { find "$1" \( -name 'oeci-backup-*' -o -name '*.dump.enc' -o -name 'oeci-production.dump*' \
+          # left nothing behind. The archive is matched by its suffix rather than by a
+          # filename, because the run owns the name (see src/lib/backup/publication.ts)
+          # and a scan that hard-coded one would miss exactly the archive it must catch.
+          scan() { find "$1" \( -name 'oeci-backup-*' -o -name '*dump.enc' -o -name '*dump.enc.sha256' \
             -o -name 'restore-dump*' -o -name 'backup-report.md' -o -name 'ca.pem' \) -print 2>/dev/null || true; }
           leftovers="$(scan "$RUNNER_TEMP")
           $(scan "$GITHUB_WORKSPACE")"

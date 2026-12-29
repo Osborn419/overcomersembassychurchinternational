@@ -285,6 +285,26 @@ END $$;`;
   }
 }
 
+/** The name a caller gets when it does not care what the archive is called. */
+export const DEFAULT_ARCHIVE_FILENAME = "backup.dump.enc";
+
+/**
+ * Where a round trip's archive will be written. The name comes from the caller, because
+ * the caller is the only component that knows what the archive is for: production
+ * publishes its own dated name, a rehearsal takes the default. The engine never asserts a
+ * second name of its own — that is what made Run #16 upload a file it had not written.
+ */
+export function archivePathFor(workDir: string, fileName: string = DEFAULT_ARCHIVE_FILENAME): string {
+  if (!fileName) throw new Error("the archive file name is empty");
+  if (fileName !== fileName.split(/[\\/]/).at(-1)) {
+    throw new Error(`the archive file name "${fileName}" contains a path separator; the working directory is the caller's choice, not part of the name`);
+  }
+  if (fileName === "." || fileName === ".." || fileName.startsWith(".")) {
+    throw new Error(`the archive file name "${fileName}" is not a plain file name`);
+  }
+  return `${workDir}/${fileName}`;
+}
+
 export type RoundTripOptions = {
   sourceUrl: string;
   sourceEnv: Env;
@@ -293,6 +313,12 @@ export type RoundTripOptions = {
   database: string;
   workDir: string;
   passphrase: string;
+  /**
+   * The published archive's file name, when the caller has one. Whatever is used here is
+   * what `RoundTripResult.archive.path` returns, and the caller is expected to publish
+   * exactly that path rather than reconstructing a name of its own.
+   */
+  archiveFileName?: string;
 };
 
 export type RoundTripResult = {
@@ -310,7 +336,7 @@ export type RoundTripResult = {
  */
 export async function runRoundTrip(options: RoundTripOptions): Promise<RoundTripResult> {
   mkdirSync(options.workDir, { recursive: true });
-  const archivePath = `${options.workDir}/backup.dump.enc`;
+  const archivePath = archivePathFor(options.workDir, options.archiveFileName);
 
   const dump = await dumpAndEncrypt({ sourceUrl: options.sourceUrl, env: options.sourceEnv, archivePath, passphrase: options.passphrase });
   const restore = await authenticateAndRestore({
