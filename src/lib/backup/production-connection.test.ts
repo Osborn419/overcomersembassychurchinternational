@@ -1,4 +1,7 @@
 import { test } from "node:test";
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   assertProductionUrl,
@@ -134,4 +137,13 @@ test("a destination is only usable when it reports itself private", () => {
   assert.equal(isPrivateRepository({ private: "true" }), false, "a string is not a yes");
   assert.equal(isPrivateRepository({}), false);
   assert.equal(isPrivateRepository(null as unknown as { private?: unknown }), false);
+});
+
+test("the checked-in Supabase root CA matches the reviewed certificate fingerprint", () => {
+  const caPath = join(process.cwd(), "scripts", "backup", "certs", "prod-ca-2021.crt");
+  const certificate = new X509Certificate(readFileSync(caPath));
+  assert.equal(
+    certificate.fingerprint256,
+    "80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA",
+  );
 });
