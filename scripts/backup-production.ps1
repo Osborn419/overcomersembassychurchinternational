@@ -1081,7 +1081,7 @@ DROP SCHEMA IF EXISTS public CASCADE;
             if (Test-Path -LiteralPath $plainDump) { Remove-Item -LiteralPath $plainDump -Force -ErrorAction SilentlyContinue }
             Stop-Run -Code 5 -Message ('The archive principals could not be prepared safely: ' + $_.Exception.Message + ' It is not a proven backup.')
         }
-        Add-Check -Name 'archive principals prepared only in disposable cluster' -Ok $true -Detail ($referencedRoles.Count + ' referenced role(s) inspected')
+        Add-Check -Name 'archive principals prepared only in disposable cluster' -Ok $true -Detail ($referencedRoles.Count.ToString() + ' referenced role(s) inspected')
 
         Write-Step ('restoring: pg_restore reads the dump file into 127.0.0.1:' + $RestorePort + ' (up to 2 hours)')
         $restoreLine = (ConvertTo-ToolArgument -Value $PgRestorePath) + ' -h 127.0.0.1 -p ' + [string]$RestorePort + ' -U postgres -d ' + (ConvertTo-ToolArgument -Value $RestoreDatabase) + ' --no-owner --exit-on-error ' + (ConvertTo-ToolArgument -Value $plainDump) + ' >' + (ConvertTo-ToolArgument -Value $pgRestoreLog) + ' 2>&1'
