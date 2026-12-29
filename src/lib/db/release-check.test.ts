@@ -404,7 +404,9 @@ test("a NOINHERIT postgres membership is not sufficient to change application de
   await pg.exec(
     "CREATE ROLE supabase_admin NOLOGIN;" +
       " CREATE ROLE migration_runner INHERIT NOLOGIN NOSUPERUSER;" +
-      " GRANT postgres TO migration_runner WITH INHERIT FALSE;",
+      " GRANT postgres TO migration_runner WITH INHERIT FALSE;" +
+      " GRANT USAGE ON SCHEMA public TO migration_runner;" +
+      " GRANT SELECT ON schema_migrations TO migration_runner;",
   );
   await pg.exec("SET ROLE migration_runner");
   const identity = await pg.query<{ member: boolean; usage: boolean }>(
