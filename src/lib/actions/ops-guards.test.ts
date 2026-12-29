@@ -30,6 +30,8 @@ const EXPECTED_PERMISSIONS: Record<string, string> = {
   setStreamState: "live.manage",
   saveFaq: "faq.manage",
   setFaqStatus: "faq.manage",
+  saveMinistry: "ministries.manage",
+  setMinistryStatus: "ministries.manage",
   reviewTestimony: "testimonies.review",
   recordGiving: "finance.manage",
   verifyGiving: "finance.manage",
