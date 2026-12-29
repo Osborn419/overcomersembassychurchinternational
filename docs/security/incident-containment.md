@@ -196,10 +196,12 @@ regenerates both keys).
 
 ### Option D — apply `014_client_role_lockdown` (the permanent fix)
 
-The branch's migration revokes every table, sequence and function from `anon` and
-`authenticated`, withdraws the default privileges so new tables are born closed, and
-enables RLS on every `public` table. Rehearsed against a PostgreSQL 19 server and proved
-to leave the application working.
+The corrected migration revokes application-owned tables, sequences and functions from
+`anon`, `authenticated` and `PUBLIC`, withdraws the application `postgres` defaults so
+new objects are born closed, and enables RLS on every `public` table. Hosted Supabase
+reserves `supabase_admin`: the release gate blocks if that role owns any object in
+`public`, rather than pretending its protected defaults can be changed. A fresh
+rehearsal of the corrected branch is required before production release.
 
 - **Impact on the app:** none. It connects as the owner.
 - **Risk:** it is a schema change in production; it requires a verified backup first, and
