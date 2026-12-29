@@ -21,6 +21,15 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     CREATE ROLE service_role NOLOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin') THEN
+    CREATE ROLE supabase_admin NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_auth_admin') THEN
+    CREATE ROLE supabase_auth_admin NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dashboard_user') THEN
+    CREATE ROLE dashboard_user NOLOGIN;
+  END IF;
 END
 $$;
 
@@ -63,6 +72,16 @@ ALTER TABLE contact_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE prayer_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON contact_messages FROM anon, authenticated;
 REVOKE ALL ON prayer_requests FROM anon, authenticated;
+
+-- These synthetic ACLs make the restore discover principals beyond the original
+-- three-role preparation. In particular, pg_restore emits a DEFAULT ACL statement
+-- for supabase_admin, which is the production failure shape under repair.
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
+  GRANT SELECT ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_auth_admin IN SCHEMA public
+  GRANT SELECT ON TABLES TO dashboard_user;
+CREATE POLICY synthetic_dashboard_read ON contact_messages
+  FOR SELECT TO dashboard_user USING (true);
 
 INSERT INTO contact_messages (full_name, email, subject, message, reference) VALUES
   ('Ama Mensah',    'ama@example.test',   'General', 'Please pray for my family — ünïcode ✓ 🙂', 'AAAAAAAAAAAAAAAAAAAA'),

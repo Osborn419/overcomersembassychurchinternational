@@ -304,7 +304,6 @@ function Assert-SupabaseTarget {
 SELECT current_user,
        current_database(),
        coalesce((SELECT ssl::text    FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'false'),
-       coalesce((SELECT version     FROM pg_stat_ssl WHERE pid = pg_backend_pid()), 'none'),
        (to_regclass('public.schema_migrations') IS NOT NULL)::text
 '@
   if ($LASTEXITCODE -ne 0) {
@@ -312,11 +311,18 @@ SELECT current_user,
   }
 
   $f = ($probe | Select-Object -First 1) -split '\|'
-  if ($f.Count -lt 5) { throw "Preflight returned an unexpected row: $probe" }
+  if ($f.Count -ne 4) { throw "Preflight returned an unexpected row: $probe" }
   if ($f[2] -ne 'true') { throw "The connection is not encrypted (pg_stat_ssl.ssl = $($f[2])). Refusing to continue." }
   if ($f[0] -ne $TargetUser) { throw "Connected as '$($f[0])', expected '$TargetUser'." }
   if ($f[1] -ne $TargetDatabase) { throw "Connected to database '$($f[1])', expected '$TargetDatabase'." }
-  if ($f[4] -ne 'true') { throw "The target has no public.schema_migrations. This is not the church database." }
+  if ($f[3] -ne 'true') { throw "The target has no public.schema_migrations. This is not the church database." }
+
+  # pg_stat_ssl.version is TLS, not PostgreSQL. Query the server version separately
+  # and accept only numeric major.minor[.patch], never a full version() string.
+  $serverVersionRows = @(& $Psql -h $TargetHost -p $TargetPort -U $TargetUser -d $TargetDatabase -At -c "SELECT current_setting('server_version')")
+  if ($LASTEXITCODE -ne 0 -or $serverVersionRows.Count -ne 1) { throw 'The PostgreSQL server_version probe failed or returned an ambiguous row. Refusing to continue.' }
+  $serverVersion = ([string]$serverVersionRows[0]).Trim()
+  if ($serverVersion -notmatch '^\d+\.\d+(\.\d+)?\z') { throw "Unexpected PostgreSQL server_version: $serverVersion" }
 
   if ($TargetUser -like 'postgres.*') {
     if ($TargetUser -ne "postgres.$ProjectRef") {
@@ -326,14 +332,14 @@ SELECT current_user,
     throw "The host '$TargetHost' does not name project '$ProjectRef'."
   }
 
-  Write-Host "Preflight OK — TLS $($f[3]), user $($f[0]), database $($f[1]), schema present."
+  Write-Host "Preflight OK — TLS $($f[2]), PostgreSQL $serverVersion, user $($f[0]), database $($f[1]), schema present."
 }
 ```
 
 Expected output looks like:
 
 ```
-Preflight OK — TLS TLSv1.3, user postgres.abcdefghijklmnopqrst, database postgres, schema present.
+Preflight OK — TLS 1.3, PostgreSQL 17.12, user postgres.abcdefghijklmnopqrst, database postgres, schema present.
 ```
 
 The project check is two independent facts: the host (or the pooler user) names the project, **and**
@@ -643,9 +649,10 @@ try {
   & "$PgBin\createdb.exe" -h 127.0.0.1 -p 55432 -U postgres -T template0 drill
   if ($LASTEXITCODE -ne 0) { throw 'createdb failed.' }
 
-  # The dump carries GRANT/REVOKE statements for the Supabase roles and its own
-  # CREATE SCHEMA public. Create the roles if missing, and drop the template's
-  # public schema so the restore starts from an empty one.
+  # Legacy three-role fixture only. The current scripted drill instead decrypts and
+  # inspects the archive with pg_restore --schema-only in memory, discovers every
+  # referenced principal, and creates only missing roles in the disposable cluster.
+  # Do not use this fixed list for the current ACL fixture or a production archive.
   Invoke-PsqlChecked -Database drill -Query @'
 DO $$
 BEGIN
@@ -932,8 +939,8 @@ in place of 7-Zip:
   executed against a real server and created the three roles, then `DROP SCHEMA public CASCADE`
   succeeded (a unit test now extracts that block from this file and runs it, so the quoting cannot
   regress silently);
-* the preflight probe's SQL (identity, `pg_stat_ssl`, `to_regclass('public.schema_migrations')`) was
-  executed and returns one row of five fields;
+* the preflight TLS/identity probe (identity, `pg_stat_ssl`, `to_regclass('public.schema_migrations')`)
+  returns one row of four fields; PostgreSQL's `server_version` is queried separately and parsed strictly;
 * the per-table count generator (`string_agg(format('…%I…'))`) produced and ran the exact-count
   query on both databases;
 * the **whole Stage 0 sequence**, in the order the script runs it, against two separate clusters:

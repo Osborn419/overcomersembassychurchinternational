@@ -433,3 +433,23 @@ jobs:
           name: stage0-suite-log
           path: ${{ runner.temp }}/stage0-suite.log
           if-no-files-found: warn
+
+  # Archive-driven role discovery and the separate PostgreSQL version probe are
+  # pure PowerShell logic, so they can be tested without a database or credentials.
+  backup-restore-prep-tests:
+    name: backup restore preparation regression tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the restore preparation suite under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'This job must run Windows PowerShell 5.1.' }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\backup-restore-prep.tests.ps1
+          $code = $LASTEXITCODE
+          Write-Host "Restore preparation suite exit code: $code"
+          if ($code -ne 0) { throw "backup restore preparation suite failed with exit $code" }
+          exit 0
