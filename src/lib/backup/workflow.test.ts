@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
+import { spawnSync } from "node:child_process";
 
 const read = (name: string) => readFileSync(join(process.cwd(), ".github", "workflows", name), "utf8");
 const backup = () => readFileSync(join(process.cwd(), "ops", "backup-repo", ".github", "workflows", "production-backup.yml"), "utf8");
@@ -276,4 +277,35 @@ test("the archive's name is constructed in exactly one module", () => {
     ["src/lib/backup/publication.ts"],
     "only the publication decides what a production archive is called",
   );
+});
+
+test("the production backup entrypoint loads under Node's strip-only runtime before preflight", () => {
+  /* Run the exact Node loader used by production with a deliberately invalid,
+     non-production URL. The entrypoint must parse and reach its safe identity refusal;
+     it must not open a network connection or need any production credentials. */
+  const env = {
+    ...process.env,
+    BACKUP_DATABASE_URL: "postgresql://postgres.fake:synthetic@invalid.example:5432/postgres?sslmode=verify-full",
+    BACKUP_PASSPHRASE: "synthetic-preflight-only-passphrase",
+    BACKUP_TARGET: "Osborn419/oeci-backups",
+    BACKUP_STORAGE: "github-release",
+    BACKUP_MODE: "full",
+    GH_TOKEN: "",
+  };
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      "--no-warnings",
+      "--import",
+      "./scripts/register.mjs",
+      "scripts/backup/remote-backup.ts",
+    ],
+    { cwd: process.cwd(), env, encoding: "utf8" },
+  );
+  assert.equal(result.error, undefined, result.error?.message);
+  const output = `${result.stdout ?? ""}\\n${result.stderr ?? ""}`;
+  assert.equal(result.status, 2, `the intentionally invalid URL must be refused at preflight, not later: ${output}`);
+  assert.match(output, /the host must be the Supabase pooler/);
+  assert.doesNotMatch(output, /ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX/);
 });
