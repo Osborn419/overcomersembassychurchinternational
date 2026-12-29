@@ -9,6 +9,11 @@ import { q } from "@/lib/db";
 export const metadata = { title: "Notifications" };
 export const dynamic = "force-dynamic";
 
+function notificationKindLabel(kind: string): string {
+  if (kind === "contact_message") return "Contact message";
+  return kind.replaceAll("_", " ");
+}
+
 export default async function NotificationsPage() {
   const actor = await requireActor("/portal/notifications");
   const notifications = await getNotifications(actor.id, 50);
@@ -18,7 +23,7 @@ export default async function NotificationsPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl text-fg">Notifications</h1>
-          <p className="mt-1 text-[13px] text-muted">Results, announcements and recognition updates.</p>
+          <p className="mt-1 text-[13px] text-muted">Church, account and learning updates that need your attention.</p>
         </div>
         {notifications.some((item) => !item.readAt) && <MarkAllRead />}
       </header>
@@ -26,7 +31,7 @@ export default async function NotificationsPage() {
       {notifications.length === 0 ? (
         <EmptyState
           title="Nothing yet"
-          body="When you complete an assessment, register for an event or receive recognition, it will appear here."
+          body="When something needs your attention — such as results, announcements, recognition or an office message for authorised staff — it will appear here."
           action={<ButtonLink href="/portal/academy" size="sm">Start learning</ButtonLink>}
         />
       ) : (
@@ -36,7 +41,7 @@ export default async function NotificationsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 {!notification.readAt && <span className="h-1.5 w-1.5 rounded-full bg-gold" aria-label="Unread" />}
                 <p className="text-[13px] font-semibold text-fg">{notification.title}</p>
-                <Badge tone="neutral">{notification.kind}</Badge>
+                <Badge tone="neutral">{notificationKindLabel(notification.kind)}</Badge>
               </div>
               {notification.body && (
                 <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{notification.body}</p>
