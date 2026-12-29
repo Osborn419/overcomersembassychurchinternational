@@ -370,7 +370,7 @@ shows the new and existing public tables locked down; see §0.
 | Item | Why it is open |
 |---|---|
 | Notifications centre (in-app, preferences, delivery queues) | The in-app centre is present at `/portal/notifications`. PR #49 adds new-contact alerts for active authorised message handlers; it is open and not yet merged. Delivery preferences and outbound email/SMS still need separate implementation/configuration. |
-| Media & Promotions Manager (campaigns, placement slots, approval) | **Closed locally in PR #40.** Campaign scheduling, placements, approval/rejection/archive and private artwork are implemented; production release remains gated. |
+| Media & Promotions Manager (campaigns, placement slots, approval) | **Admin workflow present in production** (`/admin/promotions`); production schema is applied. Campaign and placement tables currently have 0 rows, so actual campaign content still needs approved church material. |
 | Member profile administration | Attendance self-view is read-only; profile administration remains a separate staff workflow. |
 | AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
 | Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
@@ -428,7 +428,7 @@ provider-dependent features must also remain disabled until their owner requirem
 | 6 | Safe offline attendance synchronisation | **Built and tested locally** | Durable per-member queue, bounded retry/attention states and idempotent own-attendance sync; not enabled as a production claim |
 | 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
 | 8 | Online giving architecture | **Built locally; provider-gated** | Paystack/Flutterwave/mock adapters, signed verification, receipts and reconciliation tests; no merchant account, so checkout remains disabled and `liveCheckoutEnabled:false` by default |
-| 9 | Media and Promotions Manager with scheduling and approval | **Verified locally** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; disposable browser/database checks passed. Not deployed |
+| 9 | Media and Promotions Manager with scheduling and approval | **Live admin workflow; no campaigns entered yet** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; production route and schema are present, with 0 campaign/placement rows |
 | 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
 | 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
 | 12 | Public Church Assistant | **Blocked (provider key)** | Endpoint returns `configured:false`; enable flag from PR #27 merged |
