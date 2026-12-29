@@ -12,8 +12,9 @@ import {
 const GOOD =
   "postgresql://postgres.afgjvlxvcxezjbodyumo:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full";
 
-const TEST_PEM =
-  "-----BEGIN CERTIFICATE-----\\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\\n-----END CERTIFICATE-----";
+const TEST_PEM = `-----BEGIN CERTIFICATE-----
+QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
+-----END CERTIFICATE-----`;
 
 test("the Supabase CA helper preserves a complete PEM certificate", () => {
   const result = normalizeSupabaseRootCertificate(TEST_PEM);
@@ -22,10 +23,17 @@ test("the Supabase CA helper preserves a complete PEM certificate", () => {
 });
 
 test("the Supabase CA helper expands literal escaped newlines", () => {
-  const escaped = TEST_PEM.replace(/\\n/g, "\\\\n");
+  const escaped = TEST_PEM.replace(/\n/g, "\\n");
   const result = normalizeSupabaseRootCertificate(escaped);
   assert.equal(result.ok, true);
   if (result.ok) assert.ok(result.pem.includes("\n"));
+});
+
+test("the Supabase CA helper decodes base64-encoded PEM", () => {
+  const encoded = Buffer.from(TEST_PEM).toString("base64");
+  const result = normalizeSupabaseRootCertificate(encoded);
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.pem, `${TEST_PEM}\n`);
 });
 
 test("the Supabase CA helper wraps a base64 certificate body as PEM", () => {
