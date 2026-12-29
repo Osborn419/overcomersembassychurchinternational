@@ -36,7 +36,7 @@ this runbook did not contact or change production.
 | `010_message_delivery` | `contact_message_notes`, `contact_message_events`, `message_outbox`, `contact_message_write_failures`; columns on `contact_messages`; RLS on its own tables | The contact inbox, notes and delivery queue are built on these tables |
 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records`; testimony moderation columns and CHECK; backfill of `testimonies` | Attendance, visitors, giving, live streaming and FAQ/testimony pages read them |
 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | `/about/pastor` and the biography approval workflow |
-| `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon`, `authenticated` and `PUBLIC` on existing tables, sequences and functions; fail-closed default-privilege withdrawal for `postgres` and `supabase_admin` in global and `public` scopes; RLS on every `public` table | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
+| `014_client_role_lockdown` | Schema-wide `REVOKE ALL` from `anon`, `authenticated` and `PUBLIC` on existing tables, sequences and functions; fail-closed default-privilege withdrawal for `postgres` and the connected migration role in global and `public` scopes; RLS on every `public` table; blocks if reserved `supabase_admin` owns any object in `public` | Production currently lets the client roles read every table, including `profiles`, `sessions` and `owner_recovery_codes` (`docs/reviews/production/database-audit.md`) |
 | `015_programme_promotion_audio` | Programme promotion columns on `events`; `audio_recordings`; the 31st Night Service event (`ON CONFLICT (slug) DO NOTHING`) | Audio publishing and promoted programmes read these |
 | `016_academy_ai_and_best_scores` | Question review columns; `quiz_best_scores`; idempotent backfill of best scores from finalised attempts (no attempt is deleted) | The academy leaderboard and official best-score rules read it |
 | `017_announcement_revision` | One column, `announcements.revision` (`integer NOT NULL DEFAULT 0`), plus its `>= 0` CHECK. Additive and read-only in effect: no row is rewritten, no table is created, no announcement's content changes | The public announcement pop-up keys each dismissal on `id@revision`, so an edited announcement is shown again as an updated one while an unchanged one stays dismissed |
@@ -60,14 +60,27 @@ The coordinated chain remains `015` → `018` → `019` → `020`, with `016` an
 
 ## 0. Preflight (read-only)
 
-`014` changes default privileges for both `postgres` and `supabase_admin`. A
-non-superuser can change another role's defaults only when it has `USAGE`
-(an inheriting membership) on that role; `MEMBER` alone is not enough for a
-`NOINHERIT` membership. The connection used for this check must therefore be
-the exact owner-approved migration connection: a superuser, or a role with
-`USAGE` on every creator role that exists. Do not silently skip
-`supabase_admin`, and do not grant broad membership to the application role as
-an undocumented workaround.
+Hosted Supabase reserves `supabase_admin`. The project `postgres` role cannot
+join it or alter its default privileges, and changing the password does not change that
+boundary. Do not attempt `GRANT supabase_admin TO postgres` or create a migration role
+with that membership.
+
+Migration 014 closes existing `public` objects and future defaults for the application
+creator `postgres` and the exact connected migration role. It fails before changing
+anything if the reserved `supabase_admin` role owns an object in `public`, because
+those objects inherit defaults the project owner cannot change. Supabase-managed
+extensions should be installed in the `extensions` schema or another required
+dedicated schema. A fresh read-only query must confirm the protected role owns zero
+objects in `public`; do not treat a count that could not be read as zero.
+
+The production audit for this release recorded all 37 application tables as owned by
+`postgres` and zero `supabase_admin`-owned objects in `public`. Recheck those facts
+immediately before the production migration. The production `postgres` connection
+is non-superuser, but it can change its own defaults and is the intended owner-level
+migration connection for this project.
+
+Run the read-only gate with the exact connection that will run the migration:
+
 
 ```bash
 DATABASE_URL='<production URL>' npm run db:release-check
@@ -79,13 +92,11 @@ informational note that tables are still readable through `anon` and
 `authenticated`. A `lockdown-defaults-pending` informational finding is expected
 before `014`; it describes defaults that this release will repair.
 
-If the connection is a non-superuser without `USAGE` on `supabase_admin`—whether
-it has no membership or only a `NOINHERIT` membership—the required result is
-**`NO-GO`** with `lockdown-connection-insufficient`. The audited production
-`postgres` identity has no `supabase_admin` membership and is such a case. Stop
-and have the owner provide an appropriately privileged migration connection; do
-not apply the release on the old connection and do not treat the exposure note as
-a security pass.
+A non-superuser connection must have `USAGE` on `postgres` (normally true when it
+is connected as the database owner). Missing that access produces
+`lockdown-connection-insufficient` and is a no-go. A protected-role inventory query
+that finds any `supabase_admin`-owned public object also produces a no-go; do not
+silently skip those objects or attempt to grant membership in the reserved role.
 
 `NO-GO` prints the blocker and the release stops. Each blocker is handled as follows:
 
@@ -100,10 +111,12 @@ a security pass.
   Stop and investigate.
 - `missing-role`: `anon`, `authenticated` or `service_role` does not exist. Stop.
 - `lockdown-connection-insufficient`: the connected non-superuser lacks `USAGE`
-  (including a `NOINHERIT` membership) on a relevant creator, so it cannot alter
-  every relevant creator's defaults, including `supabase_admin`. Stop; use the
-  owner-approved capable connection and run a fresh check. Do not continue with
-  a different, less privileged connection.
+  on the application creator `postgres`. Stop; use the owner-approved database
+  owner connection and run a fresh check. There is no need or supported path to
+  become a member of the reserved `supabase_admin` role.
+- `lockdown-supabase-admin-public-objects`: the reserved Supabase role owns objects
+  in `public`; move extension-owned objects to their required dedicated schema or
+  ask Supabase Support to review non-extension objects.
 - `lockdown-connection-client-role` or `lockdown-client-roles-incomplete`: the
   connection is a Data API client role, or only one of `anon`/`authenticated`
   exists. Stop and reconcile the roles; never skip the lockdown.
@@ -162,7 +175,7 @@ exactly the pending set. There is no manual SQL and no partial file.
 Before applying any pending step, the runner repeats the lockdown connection preflight
 when `010` or `014` is pending. Thus a direct `npm run db:migrate` cannot bypass the
 release gate or commit `010`/`012`/`013` and then discover at `014` that it cannot
-protect `supabase_admin`. Use the same capable connection that produced the fresh
+protect the application defaults and public objects. Use the same owner connection that produced the fresh
 `GO`; if you change `DATABASE_URL`, run `db:release-check` again with that exact URL.
 If `014` is already recorded, the runner also refuses later pending steps when
 its stored defaults have been reopened. A refused preflight stops before the
@@ -214,7 +227,7 @@ SELECT c.relname, c.relrowsecurity,
    'oauth_transactions', 'password_reset_tokens', 'mfa_pending_logins'
  );
 
--- default privileges for both object creators, in global and public scopes
+-- inspect the application creator defaults and the reserved Supabase creator defaults (read-only; never attempt to change supabase_admin)
 SELECT r.rolname AS creator,
        COALESCE(n.nspname, '<global>') AS scope,
        d.defaclobjtype::text AS object_type,
