@@ -1418,27 +1418,23 @@ $$;
  * subject to RLS, so nothing in the product changes — what changes is that the
  * publishable-key path can no longer reach the church's data at all.
  *
- * The default-privilege half is fail-closed. `postgres` and `supabase_admin` both
- * create objects in production, and each has global and `public`-specific defaults.
- * A non-superuser can alter another role's defaults only with USAGE (INHERIT) on
- * that role; a NOINHERIT membership is not sufficient.
- * If the connected role cannot alter every relevant creator, this migration raises
- * before revoking anything; it never silently skips a creator and reports success.
- * The migration runner performs the same check before applying earlier pending
- * steps, so an unsafe connection cannot commit 010/012/013 and then fail at 014.
+ * Hosted Supabase reserves `supabase_admin`; the project postgres role cannot
+ * join it or change its default privileges. Do not try to grant membership or
+ * claim those defaults are secured. Instead, the release preflight and this
+ * migration fail closed if that protected role owns any object in `public`.
+ * Supabase-managed extensions should live in the `extensions` (or another
+ * required dedicated) schema, not `public`.
  *
- * Existing tables, sequences and functions are revoked from both client roles and
- * PUBLIC. Defaults are changed for `postgres`, `supabase_admin`, and the connected
- * creator role in both scopes. Function defaults additionally get an explicit
- * owner-only EXECUTE grant: revoking the last function grant can remove the catalog
- * row and restore PostgreSQL's implicit PUBLIC EXECUTE default. The final catalog
- * query verifies both scopes, all three object types, direct grants, PUBLIC, and
- * grants inherited through role membership before the migration can commit.
+ * Existing application tables, sequences and functions are revoked from both
+ * client roles and PUBLIC. Defaults are changed for `postgres` and the connected
+ * migration role in global and `public` scopes. Function defaults additionally
+ * get an explicit owner-only EXECUTE grant: revoking the last function grant can
+ * remove the catalog row and restore PostgreSQL's implicit PUBLIC EXECUTE default.
+ * The final catalog query verifies direct grants, PUBLIC and grants inherited
+ * through role membership before the migration can commit.
  *
- * `service_role`'s explicit grants are deliberately retained; PUBLIC is revoked so
- * it cannot leak through the client roles. The owner's own privileges are retained;
- * the explicit function grant merely makes the safe default visible in the catalog.
- * On a plain PostgreSQL/PGlite instance with neither client role, the Supabase
+ * `service_role`'s explicit grants are deliberately retained. On a plain
+ * PostgreSQL/PGlite instance with neither client role, the Supabase
  * revoke/default section is skipped, while RLS is still enabled.
  */
 const CLIENT_ROLE_LOCKDOWN = `
@@ -1458,12 +1454,37 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('anon', 'authenticated')) THEN
-    /* Check every creator before making any change in this migration. */
-    FOREACH creator IN ARRAY ARRAY['postgres', 'supabase_admin', current_user] LOOP
+    /*
+     * Supabase's reserved supabase_admin role cannot be joined by postgres and
+     * its default ACLs cannot be changed by a project owner. Those defaults
+     * only affect objects owned by that role, so block before any revoke if one
+     * exists in public rather than claiming that object has been secured.
+     */
+    IF EXISTS (
+      SELECT 1
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_roles owner_role ON owner_role.oid = c.relowner
+       WHERE n.nspname = 'public'
+         AND owner_role.rolname = 'supabase_admin'
+         AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+      UNION ALL
+      SELECT 1
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        JOIN pg_roles owner_role ON owner_role.oid = p.proowner
+       WHERE n.nspname = 'public'
+         AND owner_role.rolname = 'supabase_admin'
+    ) THEN
+      RAISE EXCEPTION '014_client_role_lockdown: supabase_admin owns objects in public; move extension-owned objects to their required dedicated schema or contact Supabase Support before release';
+    END IF;
+
+    /* The migration identity must be able to change the postgres defaults. */
+    FOREACH creator IN ARRAY ARRAY['postgres', current_user] LOOP
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = creator)
          AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
          AND NOT pg_has_role(current_user, creator, 'USAGE') THEN
-        RAISE EXCEPTION '014_client_role_lockdown: % cannot change default privileges for %; use a superuser or a role with USAGE/inheritance on the relevant creator roles', current_user, creator;
+        RAISE EXCEPTION '014_client_role_lockdown: % cannot change default privileges for %; use the owner connection or a migration role with USAGE/inheritance on postgres', current_user, creator;
       END IF;
     END LOOP;
 
@@ -1472,12 +1493,11 @@ BEGIN
     REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated, PUBLIC;
 
     /*
-     * FOR ROLE changes the defaults used by objects that role creates.  The
-     * global form covers every schema; IN SCHEMA public covers the application
-     * schema.  Include current_user as well as the two production creators so a
-     * different migration identity cannot leave its own future objects open.
+     * Supabase-managed objects are not app-owned. Close the defaults that
+     * govern new application objects created by postgres and the exact
+     * migration identity, in both global and public-specific scopes.
      */
-    FOREACH creator IN ARRAY ARRAY['postgres', 'supabase_admin', current_user] LOOP
+    FOREACH creator IN ARRAY ARRAY['postgres', current_user] LOOP
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = creator) THEN
         FOREACH scope IN ARRAY ARRAY['global', 'public'] LOOP
           schema_clause := CASE WHEN scope = 'public' THEN ' IN SCHEMA public' ELSE '' END;
