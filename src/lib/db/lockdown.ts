@@ -39,6 +39,7 @@ SELECT r.rolname,
        pg_has_role(current_user, r.oid, 'USAGE') AS can_change
   FROM pg_roles r
  WHERE r.rolname IN ('postgres', 'anon', 'authenticated')
+`;
 
 /*
  * A hosted Supabase project cannot revoke or change the default ACLs owned by
@@ -65,7 +66,6 @@ WITH owned AS (
 )
 SELECT count(*)::int AS object_count
   FROM owned
-`;
 `;
 
 /*
