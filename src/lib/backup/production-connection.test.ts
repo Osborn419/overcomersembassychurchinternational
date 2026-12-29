@@ -4,12 +4,44 @@ import {
   assertProductionUrl,
   isPrivateRepository,
   localEnvironment,
+  normalizeSupabaseRootCertificate,
   productionEnvironment,
   resolveReleaseRepo,
 } from "@/lib/backup/production-connection";
 
 const GOOD =
   "postgresql://postgres.afgjvlxvcxezjbodyumo:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full";
+
+const TEST_PEM =
+  "-----BEGIN CERTIFICATE-----\\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\\n-----END CERTIFICATE-----";
+
+test("the Supabase CA helper preserves a complete PEM certificate", () => {
+  const result = normalizeSupabaseRootCertificate(TEST_PEM);
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.pem, `${TEST_PEM}\n`);
+});
+
+test("the Supabase CA helper expands literal escaped newlines", () => {
+  const escaped = TEST_PEM.replace(/\\n/g, "\\\\n");
+  const result = normalizeSupabaseRootCertificate(escaped);
+  assert.equal(result.ok, true);
+  if (result.ok) assert.ok(result.pem.includes("\n"));
+});
+
+test("the Supabase CA helper wraps a base64 certificate body as PEM", () => {
+  const body = "QUJD".repeat(32);
+  const result = normalizeSupabaseRootCertificate(body);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.ok(result.pem.startsWith("-----BEGIN CERTIFICATE-----\n"));
+    assert.ok(result.pem.endsWith("-----END CERTIFICATE-----\n"));
+  }
+});
+
+test("the Supabase CA helper rejects empty or unrelated text", () => {
+  assert.equal(normalizeSupabaseRootCertificate(undefined).ok, false);
+  assert.equal(normalizeSupabaseRootCertificate("not a certificate").ok, false);
+});
 
 test("the session pooler URL with verify-full is accepted", () => {
   const result = assertProductionUrl(GOOD);
