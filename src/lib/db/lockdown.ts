@@ -1,15 +1,14 @@
 /**
  * Fail-closed checks for the Supabase client-role lockdown.
  *
- * Default privileges belong to the role that creates an object.  In particular,
- * changing the defaults of the current role does not change those of
- * `supabase_admin`.  A non-superuser may alter another role's defaults only when
- * it has USAGE (an inheriting membership) on that role; MEMBER alone is not
- * enough for a NOINHERIT membership. These helpers make that requirement explicit
- * for both the read-only release gate and the migration runner.
+ * Supabase reserves the `supabase_admin` role, so hosted projects cannot change
+ * its default privileges or become a member of it. The supported boundary is to
+ * close defaults for the application creator (`postgres`) and block the release
+ * while any `supabase_admin`-owned object exists in `public`. Extensions belong
+ * in Supabase's `extensions` schema (or their required dedicated schema).
  *
- * Nothing in this module writes to a database.  The SQL in migration 014 performs
- * the changes and then runs the same catalog verification query below.
+ * Nothing in this module writes to a database. Migration 014 performs the changes
+ * and then runs the same catalog verification query below.
  */
 
 export type LockdownQuery = <T extends Record<string, unknown>>(
@@ -28,7 +27,7 @@ export type LockdownDefaultIssue = {
   reason: string;
 };
 
-export const LOCKDOWN_CREATOR_ROLES = ["postgres", "supabase_admin"] as const;
+export const LOCKDOWN_CREATOR_ROLES = ["postgres"] as const;
 
 const IDENTITY_QUERY = `
 SELECT current_user::text AS connection_role,
@@ -39,7 +38,34 @@ const ROLE_QUERY = `
 SELECT r.rolname,
        pg_has_role(current_user, r.oid, 'USAGE') AS can_change
   FROM pg_roles r
- WHERE r.rolname IN ('postgres', 'supabase_admin', 'anon', 'authenticated')
+ WHERE r.rolname IN ('postgres', 'anon', 'authenticated')
+
+/*
+ * A hosted Supabase project cannot revoke or change the default ACLs owned by
+ * supabase_admin. Those defaults matter only when that internal role owns an
+ * object in public. Treat any such object as a hard blocker rather than pretend
+ * the object has been secured by the postgres-owned-object lockdown.
+ */
+export const LOCKDOWN_SUPABASE_ADMIN_PUBLIC_OBJECTS_QUERY = `
+WITH owned AS (
+  SELECT c.oid
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_roles owner_role ON owner_role.oid = c.relowner
+   WHERE n.nspname = 'public'
+     AND owner_role.rolname = 'supabase_admin'
+     AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+  UNION ALL
+  SELECT p.oid
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    JOIN pg_roles owner_role ON owner_role.oid = p.proowner
+   WHERE n.nspname = 'public'
+     AND owner_role.rolname = 'supabase_admin'
+)
+SELECT count(*)::int AS object_count
+  FROM owned
+`;
 `;
 
 /*
@@ -61,7 +87,7 @@ function defaultVerificationQuery(includeCurrentUser: boolean): string {
 WITH creators AS (
   SELECT r.oid, r.rolname
     FROM pg_roles r
-   WHERE r.rolname IN ('postgres', 'supabase_admin')
+   WHERE r.rolname = 'postgres'
       ${includeCurrentUser ? "OR r.rolname = current_user" : ""}
 ), scopes AS (
   SELECT 0::oid AS namespace_oid, 'global'::text AS scope
@@ -106,17 +132,18 @@ SELECT c.rolname AS creator,
 `;
 }
 
-/** Release checks inspect the known production creators, not the operator login. */
-export const LOCKDOWN_DEFAULT_VERIFICATION_QUERY = defaultVerificationQuery(false);
+/** Check the application creator and the exact operator's own defaults. */
+export const LOCKDOWN_DEFAULT_VERIFICATION_QUERY = defaultVerificationQuery(true);
 
 /** Migration 014 also protects objects created by its own connected role. */
 export const LOCKDOWN_MIGRATION_DEFAULT_VERIFICATION_QUERY = defaultVerificationQuery(true);
 
 /**
- * Inspect the connected identity and the roles 014 must be able to speak for.
- * A missing Supabase creator role is not invented here: on plain PostgreSQL the
- * lockdown can still protect the roles that do exist.  Missing one of the two
- * client roles, on the other hand, is an incomplete Supabase shape and stops.
+ * Inspect the connected identity and the application object creator (postgres).
+ * The internal supabase_admin role is deliberately not treated as a migration
+ * creator: hosted Supabase does not permit postgres to alter its defaults. Instead
+ * the release gate verifies that it owns no objects in the exposed public schema.
+ * Missing one of the two client roles is an incomplete Supabase shape and stops.
  */
 export async function lockdownConnectionIssues(
   query: LockdownQuery,
@@ -149,13 +176,29 @@ export async function lockdownConnectionIssues(
     });
   }
 
+  const adminOwnedRows = await query<{ object_count: number | string }>(
+    LOCKDOWN_SUPABASE_ADMIN_PUBLIC_OBJECTS_QUERY,
+  );
+  const adminOwnedCount = Number(adminOwnedRows[0]?.object_count ?? 0);
+  if (!Number.isFinite(adminOwnedCount)) {
+    issues.push({
+      code: "lockdown-supabase-admin-inventory-unreadable",
+      message: "The release gate could not verify whether supabase_admin owns objects in public; refusing to assume those objects are closed.",
+    });
+  } else if (adminOwnedCount > 0) {
+    issues.push({
+      code: "lockdown-supabase-admin-public-objects",
+      message: `Supabase's protected supabase_admin defaults cannot be changed, and ${adminOwnedCount} object(s) in public are owned by that role. Move the responsible extension to the extensions schema (or its required schema), or ask Supabase Support to review non-extension objects before releasing.`,
+    });
+  }
+
   for (const creator of LOCKDOWN_CREATOR_ROLES) {
     const role = roles.get(creator);
     if (!role) continue;
     if (!isSuperuser && !role.can_change) {
       issues.push({
         code: "lockdown-connection-insufficient",
-        message: `The migration connection is ${connectionRole}${isSuperuser ? " (superuser)" : " (non-superuser)"}, but it lacks USAGE (INHERIT) on ${creator}; a MEMBER-only or NOINHERIT membership is not sufficient. 014 cannot change ${creator}'s default privileges. Use a superuser or an owner-approved migration role with USAGE on the relevant creator roles; do not skip this protection.`,
+        message: `The migration connection is ${connectionRole}${isSuperuser ? " (superuser)" : " (non-superuser)"}, but it lacks USAGE (INHERIT) on ${creator}. 014 must be able to revoke the existing application's grants and secure that creator's future objects; do not skip this protection.`,
       });
     }
   }
@@ -212,10 +255,30 @@ export async function lockdownDefaultIssues(
     object_type: string;
     reason: string;
   }>(LOCKDOWN_DEFAULT_VERIFICATION_QUERY);
-  return rows.map((row) => ({
+  const issues = rows.map((row) => ({
     creator: row.creator,
     scope: row.scope,
     objectType: row.object_type,
     reason: row.reason,
   }));
+  const adminOwnedRows = await query<{ object_count: number | string }>(
+    LOCKDOWN_SUPABASE_ADMIN_PUBLIC_OBJECTS_QUERY,
+  );
+  const adminOwnedCount = Number(adminOwnedRows[0]?.object_count ?? 0);
+  if (!Number.isFinite(adminOwnedCount)) {
+    issues.push({
+      creator: "supabase_admin",
+      scope: "public",
+      objectType: "object inventory",
+      reason: "could not verify protected-role ownership",
+    });
+  } else if (adminOwnedCount > 0) {
+    issues.push({
+      creator: "supabase_admin",
+      scope: "public",
+      objectType: "object inventory",
+      reason: `${adminOwnedCount} object(s) are owned by a role whose default privileges cannot be changed on hosted Supabase`,
+    });
+  }
+  return issues;
 }
