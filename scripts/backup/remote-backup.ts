@@ -13,7 +13,7 @@
  * Environment (secrets come from the protected environment, never from the repo):
  *   BACKUP_DATABASE_URL   session pooler URL with ?sslmode=verify-full
  *   BACKUP_PASSPHRASE     at least 20 characters, held separately from the archive
- *   BACKUP_SSL_CA         the Supabase Root 2021 certificate body
+ *   BACKUP_SSL_CA         Supabase prod-ca-2021.crt PEM text (or its base64 body)
  *   BACKUP_TARGET         the dedicated PRIVATE backup repository, owner/repo
  *   BACKUP_STORAGE        github-release (the only adapter implemented end to end)
  *   GH_TOKEN              a fine-grained token with Contents:write on BACKUP_TARGET only
@@ -31,6 +31,7 @@ import {
   assertProductionUrl,
   isPrivateRepository,
   localEnvironment,
+  normalizeSupabaseRootCertificate,
   productionEnvironment,
   resolveReleaseRepo,
 } from "../../src/lib/backup/production-connection";
@@ -92,7 +93,8 @@ async function main() {
   const url = assertProductionUrl(sourceUrl);
   if (!url.ok) refuse(url.reason);
   if (passphrase.length < 20) refuse("BACKUP_PASSPHRASE must be at least 20 characters.");
-  if (!process.env.BACKUP_SSL_CA) refuse("BACKUP_SSL_CA is required: verify-full needs the certificate to verify against.");
+  const caInput = normalizeSupabaseRootCertificate(process.env.BACKUP_SSL_CA);
+  if (!caInput.ok) refuse(caInput.reason);
   if (storage !== "github-release") {
     refuse(`the ${storage} adapter is not implemented end to end; only github-release is offered. Refusing rather than half-working.`);
   }
@@ -100,7 +102,11 @@ async function main() {
   if (!repo.ok) refuse(repo.reason);
 
   mkdirSync(WORK, { recursive: true });
-  writeFileSync(CA_PATH, process.env.BACKUP_SSL_CA, { mode: 0o600 });
+  writeFileSync(CA_PATH, caInput.pem, { mode: 0o600 });
+  const caCheck = await run("openssl", ["x509", "-in", CA_PATH, "-noout"]);
+  if (caCheck.code !== 0) {
+    refuse("BACKUP_SSL_CA could not be parsed as an X.509 certificate. Replace it with the full Supabase root certificate from Database Settings > SSL Configuration; do not paste a filename, quote marks or a GitHub expression.");
+  }
 
   const prodEnv = productionEnvironment(CA_PATH);
   const version = await run("pg_dump", ["--version"]);
