@@ -7,12 +7,40 @@ document is listed in §7 with the reason.
 
 | Field | Value |
 |---|---|
-| Baseline commit | `arena/db6a8615-overcomersembassychurchinterna`, merge of `origin/main` `0f398a9` and the assistant-flag release (`4701ec4`), plus the church-operations delivery in §10 |
-| Audit date | 2026-12-25 |
-| Application | Next.js 15 App Router, TypeScript, PostgreSQL/Supabase, **474 automated tests** (`npm test -- --test-concurrency=1`) |
-| Production | `c3660de` (last merge to `main`). **Not** re-deployed in this pass |
-| Production database | Supabase project serves 37 public tables; backup/RLS remediation tracked separately in §3.19 |
+| Baseline commit | `main` at `901c5cb73e849ec4dacac1b3bd619108c5b0a36a` (PR #48 merged) |
+| Audit date | 2026-12-29 (rechecked against GitHub, Vercel and production Supabase) |
+| Application | Next.js 15 App Router, TypeScript, PostgreSQL/Supabase; current quality-gate evidence is linked to PR #49 rather than relying on the historical 474-test count |
+| Production | Latest READY production-target deployment: `fdaecabf05ec7a522068685fdbd93cd52f23b34e` (`dpl_3SfftLyeWf5HtfX9A8UPUf3cmwXb`); a newer deployment attempt for `901c5cb` is CANCELED |
+| Production database | 63 public base tables; RLS enabled on 63/63; no direct table grants to `anon`, `authenticated` or `PUBLIC`; 19 application migration-ledger entries, including `010` and `012`–`020` |
 | Evidence rule | A row is never marked complete because a plan, a task description or a PR says so. Each row cites code, a route, a test or a workflow run |
+## 0. Current verified snapshot — 2026-12-29
+
+**This section supersedes older release baselines and status statements below wherever they conflict.**
+The detailed historical sections are retained as delivery records, not as fresher production evidence.
+
+| Area | Current verified position |
+|---|---|
+| GitHub main | `901c5cb73e849ec4dacac1b3bd619108c5b0a36a`; PR #48 (ministries, FAQ and biography draft management) is merged. |
+| Production release | Latest READY production-target deployment is `fdaecabf05ec7a522068685fdbd93cd52f23b34e`. The production-target attempt for `901c5cb` is CANCELED; its available build events stop during type-checking and expose no cancellation reason or code error. A separate no-cache **preview-only** build of the exact merged `901c5cb` commit completed READY (`dpl_9T1sfreVUHAtzGbdvZa8otnQGytK`) and its Vercel commit check is green. The visitor-facing production smoke test remains outstanding; no production promotion has been made. |
+| PR #49 | Contact-message administrator alerts: open, ready for review, mergeable; head `60ea469d21d0213d776da67405a3c6ae3cfa49f8`. Quality gate, screenshot proof and mobile layout workflows passed; not merged or deployed. |
+| Database security | Read-only production checks on 2026-12-29 found 63/63 public base tables with RLS enabled, zero table grants to `anon`, `authenticated` or `PUBLIC`, and 19 rows in `public.schema_migrations`. The ledger includes `010_message_delivery` and every migration from `012_church_operations` through `020_media_promotions`. |
+| Attendance / visitor / giving / live / ministries | Production currently has zero attendance sessions and records, zero visitor records/visits/follow-ups, zero giving records, zero live-stream records and zero ministry records. The database is ready; the church has not populated these operational registers with real records yet. |
+| FAQ | Six FAQ rows are published in production. |
+| Pastor biography | Production has 31 facts in `verified` state and nine biography sections in `supplied` state. No biography section is approved/published. PR #48 adds administration on `main`; its latest code is not yet in the latest READY production deployment. |
+| Contact-message notifications | The in-app notification centre exists. PR #49 adds privacy-limited alerts to active authorised message handlers; outbound email is still unconfigured and is not claimed as sent. |
+
+### Priorities from this audit
+
+1. **Controlled production release:** the exact `901c5cb` merge commit now has a READY clean-cache preview; the earlier production-target cancellation remains unexplained. Complete the external visitor-facing smoke test, then obtain the owner's explicit go-ahead before promoting the current `main` build. Do not treat a successful build or merge as a production deployment.
+2. **Finish message-handler awareness:** review PR #49 separately; merge and deploy it only after owner approval. Its in-app alert is a no-cost interim path, not a replacement for a configured email service.
+3. **Activate the church operations already built:** use the existing attendance, visitor, giving and live-stream administration workflows with real church records. Do not seed demo people, visits, attendance, donations or stream links into production.
+4. **Complete ministry data and public leadership content:** use the new ministry editor after its release, but only enter church-confirmed ministry names, leaders and descriptions. The biography must remain unpublished until the Head Pastor approves the exact wording.
+5. **Keep external integrations disabled until approved:** email/domain, AI provider key, Google OAuth client, payment merchant account and live-payment approval, SMS gateway, and official streaming-channel link. No paid provider or store account is assumed.
+
+### Interpretation of empty operational tables
+
+Zero rows in an operational table do not by themselves prove a broken feature: these are business records that must originate from real church activity and authorised staff. The acceptance test is a supervised real workflow (for example, open a service attendance session and record a genuine attendance entry), not inserting invented fixtures into production.
+
 
 ---
 
@@ -20,7 +48,7 @@ document is listed in §7 with the reason.
 
 | State | Meaning |
 |---|---|
-| **Live** | Working in the current production deployment (`c3660de`) and visible on the public or signed-in site |
+| **Live** | Working in the latest READY production deployment identified in the 2026-12-29 snapshot (`fdaecab`) and visible on the public or signed-in site |
 | **Verified locally** | Implemented, tested (`npm test`), passing CI, and deployable; not yet exercised in production |
 | **Partial** | Some of the requirement works; the rest is named in "Remaining work" |
 | **Not implemented** | Nothing in the tree |
@@ -53,19 +81,19 @@ the live site until the next merge and deployment.
 | ID | Requirement | Status | Evidence | Remaining work / acceptance | Approvals | On production |
 |---|---|---|---|---|---|---|
 | PROG-1 | Administrators create, edit, publish and unpublish programmes | **Live** | `/admin/events` → `saveEvent` in `src/lib/actions/admin-extras.ts` (`is_published`, `content_status`), audit entries `event.create`/`event.update` | — | — | Yes |
-| PROG-2 | Published programmes appear on the public programme section | **Proven end to end** (throwaway database + browser) — CI run `51316061449`, `scripts/prove-programme-publishing.ts` 17/17, `scripts/shoot-programmes.mjs` 18/18 | `/events` reads `mergeProgrammes()` (`src/lib/programmes.ts`) over `getEvents()` (published only); the proof publishes through the admin path and finds the record once in the list | — | — | No — the focused programme release is not deployed |
-| PROG-3 | A calendar view of the same programmes | **Proven end to end** | `src/components/site/programme-calendar.tsx`, `/events#calendar`; browser proof asserts the published day is marked exactly once and links to the programme page | Grid months come from `monthsWithProgrammes`, days from `programmesOnDate` — the same helpers the proof asserts with; no separate calendar store | — | No — ships with the focused release |
-| PROG-4 | The homepage shows the next programme | **Proven end to end** | `src/components/site/programme-strip.tsx` spotlight + countdown, fed by the same merged list; browser proof reads the title, date, time and venue out of the spotlight | — | — | No — focused release |
-| PROG-5 | One programme is listed once (no duplicate cards) | **Proven end to end** | `mergeProgrammes` dedupes by slug and by date+title; `src/lib/programmes.test.ts`; proof check 11 publishes a duplicate of a confirmed programme and the list still holds one entry | — | — | No — focused release |
-| PROG-6 | Unpublished or draft programmes disappear everywhere | **Proven end to end** | `programmeFromEvent` requires `content_status = 'verified'` and a start time; proof checks 2, 2b, 10 and 13 cover draft, unverified and unpublished records across list, calendar, detail, sitemap and briefing | An explicit `cancelled` state is **not** modelled; cancellation is currently expressed by unpublishing | Church must confirm whether cancelled-but-visible programmes are wanted (additive migration, needs backup + approval) | No |
+| PROG-2 | Published programmes appear on the public programme section | **Proven end to end** (throwaway database + browser) — CI run `51316061449`, `scripts/prove-programme-publishing.ts` 17/17, `scripts/shoot-programmes.mjs` 18/18 | `/events` reads `mergeProgrammes()` (`src/lib/programmes.ts`) over `getEvents()` (published only); the proof publishes through the admin path and finds the record once in the list | — | — | Yes |
+| PROG-3 | A calendar view of the same programmes | **Proven end to end** | `src/components/site/programme-calendar.tsx`, `/events#calendar`; browser proof asserts the published day is marked exactly once and links to the programme page | Grid months come from `monthsWithProgrammes`, days from `programmesOnDate` — the same helpers the proof asserts with; no separate calendar store | — | Yes |
+| PROG-4 | The homepage shows the next programme | **Proven end to end** | `src/components/site/programme-strip.tsx` spotlight + countdown, fed by the same merged list; browser proof reads the title, date, time and venue out of the spotlight | — | — | Yes |
+| PROG-5 | One programme is listed once (no duplicate cards) | **Proven end to end** | `mergeProgrammes` dedupes by slug and by date+title; `src/lib/programmes.test.ts`; proof check 11 publishes a duplicate of a confirmed programme and the list still holds one entry | — | — | Yes |
+| PROG-6 | Unpublished or draft programmes disappear everywhere | **Proven end to end** | `programmeFromEvent` requires `content_status = 'verified'` and a start time; proof checks 2, 2b, 10 and 13 cover draft, unverified and unpublished records across list, calendar, detail, sitemap and briefing | An explicit `cancelled` state is **not** modelled; cancellation is currently expressed by unpublishing | Church must confirm whether cancelled-but-visible programmes are wanted (additive migration, needs backup + approval) | Yes |
 | PROG-7 | The AI assistant ("Arena") answers from the same approved programmes | **Briefing proven**; answers **blocked** | `programmeBriefing()` in `src/app/api/assistant/route.ts` → `buildSystemPrompt(list)`; proof check 9 asserts the generated prompt carries the published title, date, time and venue; `src/lib/assistant/programmes-briefing.test.ts` | The provider key is still not configured, so the assistant returns an honest 503 and must not be described as answering programme questions (see AI-2) | AI provider account + key | No |
 | PROG-8 | Existing programme records and the church's confirmed overlay are preserved | **Proven end to end** | Overlay `src/lib/confirmed-programmes.ts` is untouched and wins on slug collision (proof checks 11, 12, 15); no schema change; no seed rewrite; the proof deletes only what it created | — | — | Yes (overlay already live) |
-| PROG-9 | Only the Super Admin publishes; every other administrator submits for confirmation | **Proven end to end** (database + browser, CI) | `saveProgrammeRecord` refuses `publish` without `events.approve`; `approveProgramme`/`rejectProgramme` in `src/lib/admin/approvals.ts`; queue at `/admin/approvals`. Proof checks 6–13 and the browser journey as two roles | The rule lives in the write path and the queue, not in the form: a direct request gets 403, never a published programme | — | No — part of the confirmation release |
-| PROG-10 | Who created, submitted, approved and published a programme is recorded, and the decisions are audited | **Proven end to end** | Columns `created_by`, `submitted_by/at`, `reviewed_by/at`, `review_note`, `published_by/at` (migration 011); audit `event.submit`, `event.approve`, `event.reject` in `activity_log`, visible at `/admin/activity`; proof check 13 | — | — | No |
-| PROG-11 | A programme waiting for confirmation is invisible on every public surface | **Proven end to end** | `programmeFromEvent` requires `approval_status = 'approved'` (legacy rows without a value still show); proof checks 7 and 14 and browser checks on `/events`, `/`, the sitemap and the detail page | — | — | No |
-| PROG-12 | A change to a published programme is reviewed, not applied silently | **Proven end to end** | An administrator's save of an approved programme sets `approval_status = 'pending'` and `is_published = false` in one step (`saveProgrammeRecord`); the Super Admin's approval republishes the same record — same slug, no duplicate | The trade-off (the old wording comes down while the change waits) is documented in `docs/PROGRAMMES-PIPELINE.md`; keeping the old version live would need a revision copy | — | No |
-| PROG-13 | Programme media: one banner, several photographs, a video, prepared before submission and shown for approval | **Proven end to end** | Existing media pipeline (`media_assets` + `event_media`), `src/components/admin/event-media.tsx` in the editor with previews, `src/components/admin/approval-forms.tsx` shows the same media to the approver, the public page renders it; browser proof uploads real PNGs and sees them on the public page | Media survives edits to other fields: a save carries no media state unless the editor changed it | — | No |
-| PROG-14 | Programme media has its own permission, enforced on the server | **Proven end to end** | `event.media.manage` (`src/lib/rbac.ts`) held by Events, Media and Super Admin; `authoriseMediaActor()` in `src/lib/media/guard.ts` gates upload, chunk, complete, abort and delete, and `saveEvent` gates the form; proof checks 401 for no session, 403 for a pastor, 200 for both permitted roles | Reverses the earlier "Super Admin only" media rule — a hidden button is never the control | — | No |
+| PROG-9 | Only the Super Admin publishes; every other administrator submits for confirmation | **Proven end to end** (database + browser, CI) | `saveProgrammeRecord` refuses `publish` without `events.approve`; `approveProgramme`/`rejectProgramme` in `src/lib/admin/approvals.ts`; queue at `/admin/approvals`. Proof checks 6–13 and the browser journey as two roles | The rule lives in the write path and the queue, not in the form: a direct request gets 403, never a published programme | — | Yes |
+| PROG-10 | Who created, submitted, approved and published a programme is recorded, and the decisions are audited | **Proven end to end** | Columns `created_by`, `submitted_by/at`, `reviewed_by/at`, `review_note`, `published_by/at` (migration 011); audit `event.submit`, `event.approve`, `event.reject` in `activity_log`, visible at `/admin/activity`; proof check 13 | — | — | Yes |
+| PROG-11 | A programme waiting for confirmation is invisible on every public surface | **Proven end to end** | `programmeFromEvent` requires `approval_status = 'approved'` (legacy rows without a value still show); proof checks 7 and 14 and browser checks on `/events`, `/`, the sitemap and the detail page | — | — | Yes |
+| PROG-12 | A change to a published programme is reviewed, not applied silently | **Proven end to end** | An administrator's save of an approved programme sets `approval_status = 'pending'` and `is_published = false` in one step (`saveProgrammeRecord`); the Super Admin's approval republishes the same record — same slug, no duplicate | The trade-off (the old wording comes down while the change waits) is documented in `docs/PROGRAMMES-PIPELINE.md`; keeping the old version live would need a revision copy | — | Yes |
+| PROG-13 | Programme media: one banner, several photographs, a video, prepared before submission and shown for approval | **Proven end to end** | Existing media pipeline (`media_assets` + `event_media`), `src/components/admin/event-media.tsx` in the editor with previews, `src/components/admin/approval-forms.tsx` shows the same media to the approver, the public page renders it; browser proof uploads real PNGs and sees them on the public page | Media survives edits to other fields: a save carries no media state unless the editor changed it | — | Yes |
+| PROG-14 | Programme media has its own permission, enforced on the server | **Proven end to end** | `event.media.manage` (`src/lib/rbac.ts`) held by Events, Media and Super Admin; `authoriseMediaActor()` in `src/lib/media/guard.ts` gates upload, chunk, complete, abort and delete, and `saveEvent` gates the form; proof checks 401 for no session, 403 for a pastor, 200 for both permitted roles | Reverses the earlier "Super Admin only" media rule — a hidden button is never the control | — | Yes |
 | ANN-1 | Announcements with importance, category, audience, publication window | **Live** | `/admin/announcements`, `announcements` table, ticker on the homepage | — | — | Yes |
 | ANN-2 | Member-only announcements in the portal | **Live** | `/portal/announcements` | — | — | Yes |
 
@@ -79,10 +107,10 @@ The full flow, including who reads what and the exact tests, is documented in
 | WEB-1 | Navy-and-gold premium visual system, typography (Playfair Display + Inter), tokens | **Live** | `src/app/globals.css`, `src/components/theme/**`, `docs/DESIGN-REQUIREMENT.md` | — | Yes |
 | WEB-2 | Multi-theme support with a default | **Live** | `src/lib/theme-bootstrap.ts`, tests | — | Yes |
 | WEB-3 | Mobile-first homepage, 390 px verified | **Live** | `ui-layout.yml` run `49315437084` (48×48 launcher, 26 footer links ≥ 44 px, no overflow) | Re-run the layout job after this delivery | Yes |
-| WEB-4 | Homepage improvement: next-programme spotlight | **Verified locally** (new) | `programme-strip.tsx` | Owner review of the copy | No |
+| WEB-4 | Homepage improvement: next-programme spotlight | **Live** | `programme-strip.tsx` | Owner review of the copy remains welcome | Yes |
 | WEB-5 | Photographs published with church permission | **Live** | `src/lib/gallery.ts`, `docs/premium-visual-review/PHOTOGRAPHS.md` | — | Yes |
 | WEB-6 | Sermons page and recordings | **Partial** | `/sermons` exists and states honestly that no recording has been uploaded | Church must supply recordings or a livestream channel | Yes (page) |
-| WEB-7 | Livestreaming | **Not implemented** | — | Needs a channel (YouTube/Facebook) and church approval | No |
+| WEB-7 | Livestreaming | **Admin workflow implemented and present in the production schema** | `/admin/live`, `/live`, `live_streams`; current production row count is 0 | Needs the church's official YouTube/Facebook/Vimeo channel URL and an actual scheduled stream before the public page can show one | Partial (no stream configured) |
 | WEB-8 | Help Centre and tutorial video | **Live** | `/help`, 39 979 349-byte MP4, 77 WebVTT cues, smoke run `49314986988` | — | Yes |
 | WEB-9 | SEO: sitemap, robots, JSON-LD, per-page metadata, noindex on private areas | **Live** | `src/app/sitemap.ts`, `robots.ts`, `layout.tsx`, `middleware.ts` | Add the new `/events#calendar` anchor to any campaign links | Yes |
 | WEB-10 | Search visibility beyond technical SEO (Search Console, analytics) | **Blocked** | — | Needs church Google account access and DNS/TXT authorisation | No |
@@ -93,7 +121,7 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Approvals |
 |---|---|---|---|---|---|
 | PASTOR-1 | Head Pastor's name, title and approved portraits on `/about` and the homepage | **Live** | `src/lib/church.ts`, `src/lib/portraits.ts`, `PastorVisual` | — | Done |
-| PASTOR-2 | Written biography, calling, ministry history, personal quotes | **Blocked** | `/about` carries an honest "awaiting confirmation" panel; the assistant is told to say it was not supplied | **No biography has been fabricated.** The church must supply and approve wording | Head Pastor sign-off |
+| PASTOR-2 | Written biography, calling, ministry history, personal quotes | **Drafted; publication gated** | Production has 31 verified source facts and nine supplied biography sections; PR #48 adds the editing/approval workflow on `main` | Exact section wording must be reviewed and approved by the Head Pastor; do not publish unapproved or blocked facts | Head Pastor sign-off |
 | PASTOR-3 | Head Pastor oversight of recognition/leaderboard publication | **Live** | `recognition.ts`, `governance.ts`, tests | — | Done |
 
 ### 3.4 Services, directions and visits
@@ -177,11 +205,11 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Approvals |
 |---|---|---|---|---|---|
 | SEC-1 | Nonce CSP, frame-ancestors allow-list, HSTS, security headers | **Live** | `src/middleware.ts` | — | — |
-| SEC-2 | Row Level Security on production tables | **Blocked / in progress** | Recorded read-only baseline on 2026-12-03 found 36 public tables; disposable rehearsal proves the lockdown migrations, not a fresh production state (`docs/reviews/staging/`) | Migrations `010`, `012`–`020` are written and **not applied**; re-read the live ledger | Verified backup + security review + explicit owner authorisation for the complete pending set |
-| SEC-3 | Verified TLS on the backup path (`verify-full`, CA, no 6543) | **Verified locally** | `docs/OPERATIONS.md`, `src/lib/db/tls.test.ts`, `connection-identity.ts` | First live production backup still gated on Stage 0 | Owner runs Stage 0 |
-| SEC-4 | Backup and restore rehearsal (Stage 0 → Stage 3) | **Verified locally; Stage 0 fix awaiting an owner re-run** | `scripts/backup-stage0-rehearsal.ps1`, `backup-verify.ps1`, `backup-cluster-cleanup.ps1`, 3 PowerShell CI suites | Owner must re-run Stage 0 on Windows 11; 7-Zip and Windows PowerShell 5.1 remain unproven on the real machine | — |
+| SEC-2 | Row Level Security on production tables | **Verified in production** | Read-only production SQL on 2026-12-29: 63/63 public base tables have RLS enabled; 0 direct table grants to `anon`, `authenticated` or `PUBLIC`; 19 migration-ledger entries include `010` and `012`–`020` | Recheck after future schema changes; the application uses its trusted server-side database connection | — |
+| SEC-3 | Verified TLS on the backup path (`verify-full`, CA, no 6543) | **Verified in production backup run** | Encrypted production backup workflow `52533440761` used the pinned Supabase CA and `verify-full` pooler connection | Retain the CA/connection checks for future backups | — |
+| SEC-4 | Backup and restore rehearsal | **Verified by production backup restore** | Encrypted backup workflow `52533440761` restored to disposable PostgreSQL 17 and verified; release tag `backup-2026-12-29T13-44-48-782Z` | A local Windows Stage 0 operator rehearsal remains a separate optional check; it is not a prerequisite to the completed remote backup | — |
 | SEC-5 | Production smoke and monitoring | **Live** | `production-smoke.yml` (read-only weekly + manual), run `49314986988` | Extend smoke to assert `/events#calendar` and the next-programme spotlight | — |
-| SEC-6 | Production acceptance sign-off | **Blocked** | — | Church sign-off after SEC-2, SEC-4 and GIVE-2 decisions | Head Pastor / leadership |
+| SEC-6 | Production acceptance sign-off | **Blocked** | — | Church sign-off after current release review, operational workflow acceptance and GIVE-2 provider/finance decision | Head Pastor / leadership |
 
 ---
 
@@ -218,24 +246,26 @@ The full flow, including who reads what and the exact tests, is documented in
 | Google Play developer account | MOB-1 | Church |
 | Apple Developer Program | MOB-2 | Church |
 | Head Pastor's biography, in writing | PASTOR-2 | Head Pastor |
-| Written authorisation to apply the complete pending migration set after backup evidence | SEC-2, SEC-6 | Head Pastor / leadership |
-| Successful Stage 0 run on Windows 11 | SEC-4, first production backup | Owner |
+| Production acceptance sign-off after the current app release and operational workflow review | SEC-6 | Head Pastor / leadership |
+| Successful Stage 0 run on Windows 11 (local operator rehearsal, separate from the verified remote backup) | SEC-4 | Owner |
 
 ---
 
-## 6. What is genuinely working on production today (`c3660de`)
+## 6. What is genuinely working on production today (`fdaecab`)
 
-Public site (21 routes), member portal (14), administration (20), authentication and MFA,
-announcements, events with media, Teaching Academy, leaderboard, privacy/terms, Help Centre and
-tutorial video, contact and prayer intake, assistant shell returning an honest "not configured",
-sitemap/robots/JSON-LD, PWA installability, security headers.
+The latest READY production-target deployment is based on `fdaecabf05ec7a522068685fdbd93cd52f23b34e`.
+It follows the earlier programme and whole-platform deliveries and the Supabase lockdown release.
+The live database confirms the church-operations schema, 63 RLS-enabled public tables, 19 migration
+entries, and no direct table grants to `anon`, `authenticated` or `PUBLIC`.
 
-**Not on production yet:** everything delivered on this branch since `c3660de` — including the
-contact-message reliability work, the backup runbooks and scripts, the unified programme read model,
-the programme calendar and the homepage spotlight. Merging PR #22 and deploying are separate,
-gated decisions.
+Operational pages and data structures are not the same as operational activity: attendance,
+visitor follow-ups, giving records, live streams and ministries currently have no production rows.
+The church must start these workflows with genuine records; no test or demo rows were inserted.
 
----
+**Not in the latest READY production deployment:** PR #48's ministry administration and its
+biography/FAQ workflow changes (merged to `main` at `901c5cb`, but the matching production-target
+deployment was canceled); and PR #49's contact-message administrator alerts (still open and
+unmerged). A merge is not evidence of a deploy.
 
 ## 7. Document map and consolidation
 
@@ -287,25 +317,23 @@ on a provider key.
 
 ---
 
-## 9. Next phases
+## 9. Next phases — revised 2026-12-29
 
-1. **Deploy the programme delivery on its own** — open and merge the focused release described in
-   [`PROGRAMME-PUBLISHING-RELEASE.md`](PROGRAMME-PUBLISHING-RELEASE.md) (verified building and passing on
-   `c3660de`), then deploy and extend the production smoke to `/events#calendar`. It does not need the
-   contact-inbox migration or the backup rehearsal, and PR #22 stays review-only.
-2. **Content:** biography, branch details, sermon recordings, real teaching content — all church-supplied.
-3. **Accounts:** configure transactional email for delivery and Google OAuth to activate the locally implemented flows.
-4. **Giving:** provider selection, merchant/KYC setup and finance workflow approval before enabling checkout.
-5. **Security:** backup evidence → migration `010` → RLS verification → production acceptance.
-6. **Mobile:** store packaging once developer accounts exist.
+1. **Production release readiness:** investigate why the deployment for `901c5cb` was canceled, run the current preflight and production smoke checks, then obtain explicit owner approval before promoting it. PR #49 remains a separate review/merge/deploy decision.
+2. **Contact-message handling:** review PR #49's in-app notifications. Email remains blocked on an owner-approved provider and sending-domain configuration.
+3. **Operational adoption:** train authorised staff on attendance, visitors, finance reconciliation, reports and live-stream administration; enter only genuine church activity.
+4. **Content:** enter confirmed ministry information, supply official streaming links and sermon recordings, and obtain Head Pastor approval for biography wording.
+5. **External integrations:** configure AI, email, Google OAuth, payment processing and SMS only after the church selects/approves providers and supplies credentials. Keep all live payment paths disabled until merchant and finance approval.
+6. **Help Centre:** update the staff-facing guide and tutorial for the current operations, finance, programme-approval and content-review workflows.
+7. **Mobile stores:** remain on the installable PWA until the church approves developer accounts and their costs.
 
 ---
 
 ## 10. This delivery — church operations, live section, giving ledger (migration 012)
 
-**Scope:** the eleven areas of the whole-platform handoff, implemented as one integrated change on
-`arena/db6a8615-overcomersembassychurchinterna`. This section records what is now *in the tree and
-verified locally*; nothing here is deployed to production, and no production migration has been run.
+**Scope:** the whole-platform church-operations handoff, now present in the production code lineage.
+The 2026-12-29 production ledger confirms migration 012 was applied; the latest READY deployment
+contains the earlier integrated delivery. Current per-feature production data counts are recorded in §0.
 
 ### 10.1 What was built
 
@@ -334,15 +362,15 @@ existing testimony is orphaned. RLS is enabled on every new table and the Supaba
 inside a `pg_roles` guard so the step also runs on PGlite.
 
 Verified by applying `ensureMigrated()` against a fresh PGlite database: **exit 0**. Production
-status: **not applied**. Gates unchanged — encrypted backup, restore rehearsal, owner approval,
-verification.
+ledger confirms `012_church_operations` was applied on 2026-12-29. The production RLS inventory
+shows the new and existing public tables locked down; see §0.
 
 ### 10.3 Still open after this delivery
 
 | Item | Why it is open |
 |---|---|
-| Notifications centre (in-app, preferences, delivery queues) | Not started in this pass. The inbox already has a durable outbox with retries and visible failures; the member-facing centre does not exist. |
-| Media & Promotions Manager (campaigns, placement slots, approval) | **Closed locally in PR #40.** Campaign scheduling, placements, approval/rejection/archive and private artwork are implemented; production release remains gated. |
+| Notifications centre (in-app, preferences, delivery queues) | The in-app centre is present at `/portal/notifications`. PR #49 adds new-contact alerts for active authorised message handlers; it is open and not yet merged. Delivery preferences and outbound email/SMS still need separate implementation/configuration. |
+| Media & Promotions Manager (campaigns, placement slots, approval) | **Admin workflow present in production** (`/admin/promotions`); production schema is applied. Campaign and placement tables currently have 0 rows, so actual campaign content still needs approved church material. |
 | Member profile administration | Attendance self-view is read-only; profile administration remains a separate staff workflow. |
 | AI sermon quiz generator review UI | The generator (PR #26) is merged on `main`; the review-before-publish screen needs a pass against the new admin nav. |
 | Assistant answers in production | Provider key not supplied. The assistant reports `configured:false`. |
@@ -352,10 +380,10 @@ verification.
 
 ### 10.4 Boundaries honoured
 
-No production migration, no production deploy, no merge to `main`, no new spending, no provider
-sign-up, no real payment or message sent, no production secret used in tests. The two genuine contact
-messages and every other production row were left untouched. No demo, smoke or fixture data was added
-to any production-facing view.
+At the time of the original delivery, no production migration/deploy/merge, new spending, provider
+sign-up, real payment or message send was performed by that pass. The current production migration
+and deployment state is recorded in §0. This audit used aggregate, read-only database queries only;
+no message contents were read and no production rows were inserted, updated or deleted.
 
 ---
 
@@ -367,7 +395,7 @@ now a database-backed register with a real workflow, a public page and an editor
 
 | Requirement | Status | Where | Notes |
 |---|---|---|---|
-| Complete structured biography from the supplied material | **Drafted** (10 sections) | `src/lib/pastor/source.ts`, seeded by `npm run seed:biography` | Written only from supplied facts. No date of birth, no exam grades, no unnamed institution, no third-party name in the prose. His testimony is reported in the third person — no quotation has been written for him. |
+| Complete structured biography from the supplied material | **Drafted but unpublished** (nine production sections) | `src/lib/pastor/source.ts`, biography facts and sections in production | Written only from supplied facts. No date of birth, no exam grades, no unnamed institution, no third-party name in the prose. His testimony is reported in the third person — no quotation has been written for him. |
 | Dedicated public page | **Built** | `/about/pastor` | Renders published sections only; `noindex` until something is published; Person JSON-LD; linked from `/about` and listed in the sitemap. |
 | Biography editing and section ordering | **Built** | `/admin/pastor`, `/admin/pastor/[key]` | Heading, kind, wording, facts each section relies on; move up/down swaps with the neighbour rather than trusting a typed order. |
 | Draft → verified → approved → published workflow | **Built** | `src/lib/pastor/state.ts`, `src/lib/actions/pastor.ts` | One step at a time, enforced on the server. Verification needs `biography.manage`; approval and publication need `biography.approve`, which only the Super Admin holds. |
@@ -395,29 +423,29 @@ provider-dependent features must also remain disabled until their owner requirem
 | 1 | Membership workspace, profiles, status, search, filters | **Done** | `/admin/members`, existing since earlier releases |
 | 2 | Visitor register and follow-up | **Done** | `/admin/visitors`, migration 012 |
 | 3 | Attendance, admin entry, guests, corrections with audit | **Done** | `/admin/attendance`, print view, migration 012 |
-| 4 | Ministry and department management | **Partial** | Public ministries exist; there is no admin CRUD for departments or leaders |
+| 4 | Ministry and department management | **Partial** | PR #48 adds `/admin/ministries` CRUD on `main`; it is not in the latest READY production deployment and the production ministries table currently has 0 rows. Department/leader data still needs church confirmation. |
 | 5 | Member self-service attendance | **Done (read-only)** | `/portal/attendance` shows a member's own record; editing stays with the office, audited |
 | 6 | Safe offline attendance synchronisation | **Built and tested locally** | Durable per-member queue, bounded retry/attention states and idempotent own-attendance sync; not enabled as a production claim |
 | 7 | Finance administration, MoMo reconciliation, receipts | **Done** | `/admin/giving`, receipts, verification, CSV |
 | 8 | Online giving architecture | **Built locally; provider-gated** | Paystack/Flutterwave/mock adapters, signed verification, receipts and reconciliation tests; no merchant account, so checkout remains disabled and `liveCheckoutEnabled:false` by default |
-| 9 | Media and Promotions Manager with scheduling and approval | **Verified locally** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; disposable browser/database checks passed. Not deployed |
+| 9 | Media and Promotions Manager with scheduling and approval | **Live admin workflow; no campaigns entered yet** | `/admin/promotions`, campaign/placement store and actions, migration 020, approval controls and scheduled public placements; production route and schema are present, with 0 campaign/placement rows |
 | 10 | Sermon library, recording archive | **Partial** | `/sermons` + stream recordings on `/live`; no upload of a recording file, no captions pipeline beyond the Help video |
 | 11 | Live streaming | **Done (admin-managed)** | `/admin/live` + `/live`, derived states; waits on an official channel link |
 | 12 | Public Church Assistant | **Blocked (provider key)** | Endpoint returns `configured:false`; enable flag from PR #27 merged |
 | 13 | AI sermon quiz generator with admin review | **Partial** | Generator merged on `main` (#26); the review screen has not been re-checked against the new admin nav |
-| 14 | Notifications centre | **Done (in-app)** | `/portal/notifications`, unread state, mark-all-read; no delivery queues or preferences |
+| 14 | Notifications centre | **Done (in-app); staff alert enhancement pending** | `/portal/notifications`; PR #49 adds safe contact-message alerts for authorised active handlers, but remains open/unmerged. Delivery preferences and external channels remain open. |
 | 15 | Email adapter | **Built, unconfigured** | `src/lib/messages/email.ts`; no provider credential, so nothing is sent |
 | 16 | SMS adapter | **Not built** | No Ghanaian gateway or credits; nothing invented |
-| 17 | FAQ | **Done** | `/admin/faq`, `/faq` |
+| 17 | FAQ | **Live** | `/admin/faq`, `/faq`; production read-only count confirms six published FAQ rows. PR #48 also improves draft-reset/review handling on `main`, not yet deployed. |
 | 18 | Consent-based testimony moderation | **Done** | `/admin/testimonies`, `/testimonies`, consent + pastoral approval enforced |
 | 19 | Reports with date filters and CSV | **Done** | `/admin/reports` (range filter) + `/admin/reports/export` (CSV), per-block permissions |
 | 20 | Google sign-in | **Built locally; OAuth-gated** | Google authorization-code flow, no-takeover linking, MFA handling and tests; needs an OAuth client and consent-screen verification from the church's Google account |
 | 21 | Self-service password reset | **Token flow built; email delivery blocked** | Hashed single-use reset tokens, recovery forms and tests; requires working outbound email before links can be delivered |
 | 22 | PWA improvements and store preparation | **Partial** | Installable PWA, offline fallback, no private caching; no store packages (no developer accounts) |
-| 23 | Security, RLS, permissions, backups | **Built and rehearsed locally; production gated** | 37 permissions, RLS tests tightened and 64/64 disposable rehearsal checks passed; production backup evidence and the complete pending migration release still outstanding |
+| 23 | Security, RLS, permissions, backups | **Verified in production** | 63/63 public tables have RLS enabled; 0 direct table grants to `anon`, `authenticated` or `PUBLIC`; production migration ledger has 19 entries including `010` and `012`–`020`; encrypted production backup/restore evidence is held in the private `oeci-backups` repository. |
 | 24 | SEO and final quality audit | **Done / ongoing** | Canonicals, sitemap (incl. `/live`, `/faq`, `/testimonies`, `/about/pastor`), noindex on private routes; final audit repeats after any further work |
 | 25 | Tutorial and Help Centre updated after completion | **Partial** | `/help` exists with the 5:18 video; it has not been extended for the new operations screens |
-| 26 | Head Pastor biography | **Built, publication gated** | See §11 |
+| 26 | Head Pastor biography | **Drafted, publication gated** | Production holds 31 verified facts and nine supplied biography sections; no section is published. PR #48 adds the administration workflow on `main`, pending production release and Head Pastor approval. |
 
 ### Genuine external blockers (nothing else is blocked)
 
@@ -514,8 +542,10 @@ the comparison and the report; `scripts/backup/remote-backup.ts` is the runner C
 content and a restore that widens grants are all caught, that a small or unencrypted
 archive fails, and that no connection string reaches the report. Setup for three storage
 adapters — private GitHub release (default, no new account), S3-compatible bucket, SFTP
-— is in `docs/runbooks/remote-backup.md`. **Blocked on the owner choosing one and adding
-the environment secrets.**
+— is in `docs/runbooks/remote-backup.md`. **Completed 2026-12-29:** the private GitHub release
+path was selected and used; workflow `52533440761` completed an encrypted backup, restored it
+to disposable PostgreSQL 17, verified the restored database, and published release tag
+`backup-2026-12-29T13-44-48-782Z`. The private `oeci-backups` repository holds the evidence.
 
 > Corrected here, 2026-12-27. This section previously said the dump is encrypted with
 > `openssl enc -pbkdf2 -iter 600000`. It is not, and it must not be: `openssl enc` provides
@@ -542,9 +572,12 @@ are not a usable evidence source.
 
 ## 12b. The Data API exposure: containment and the admin check
 
-The production audit found all 37 public relations readable and writable by the
+**Historical exposure baseline (2026-12-03; remediated on 2026-12-29 — see §0).** At the time,
+the production audit found all 37 public relations readable and writable by the
 Supabase `anon` and `authenticated` roles, with row level security off. Migration
-`014_client_role_lockdown` is the fix; it is prepared and unapplied.
+`014_client_role_lockdown` was then prepared but unapplied; it is now recorded in the
+production ledger, and the current read-only inventory confirms 63/63 tables have RLS enabled
+and no direct table grants to those client roles.
 
 **Does the site need the Data API?** No, and that is now a test rather than a claim
 (`src/lib/security/data-api-free.test.ts`): no `@supabase/*` package, no `/rest/v1/`
@@ -568,9 +601,12 @@ Delivered this branch:
   assumed: it reads "not contained" today and "contained" once 014 lands, and a
   database whose roles cannot be measured says so.
 
-Nothing was disabled, revoked or changed in production.
+At the time of the original exposure investigation, nothing was disabled, revoked or changed in production. The later production lockdown is recorded in §0.
 
 ## 12a. Offline attendance and the release gate (this branch)
+
+**Historical release-gate design.** The pending-migration checks below describe the pre-release baseline. The complete migration set was subsequently applied to production on 2026-12-29; use §0 for the current ledger and security status.
+
 
 **Offline self check-in — built.** `src/lib/attendance/offline-queue.ts` queues a
 member's own check-in on the device (localStorage, with an in-memory fallback), sends it
@@ -596,9 +632,9 @@ by Windows PowerShell 5.1 failure-path tests.
 
 ---
 
-## 13. Staging database and migration readiness
+## 13. Historical staging rehearsal and migration readiness
 
-**Status: rehearsed on a disposable cluster; nothing applied to production.**
+**Historical status:** this rehearsal preceded the production migration release. The live production ledger and RLS state as of 2026-12-29 supersede the pre-release baseline below; see §0.
 
 - Evidence pack: `docs/reviews/staging/STAGING-REHEARSAL.md` (**64/64 checks** from the final single run).
 - Consolidated code validation: **1038/1038 regression tests**, typecheck and production build passed locally
@@ -624,8 +660,7 @@ by Windows PowerShell 5.1 failure-path tests.
   `020_media_promotions`. The consolidated array retains 016 and 017 before 018, places 018 immediately
   before 019, and keeps 020 after 019. No number is reused or renumbered; the coordinated chain is
   **015 → 018 → 019 → 020**, and the consolidated disposable rehearsal passed 64/64 checks.
-- Not done, deliberately: no production migration, no production backup claim, no new paid service.
-  The recommended sequence and rollback procedure are in §8 of the evidence pack.
+- At the time of this rehearsal: no production migration or backup claim was made and no new paid service was introduced. The production backup and migrations were subsequently completed on 2026-12-29; see §0.
 
 ## 14. Current operations, publication and report remediation
 
@@ -641,5 +676,5 @@ by Windows PowerShell 5.1 failure-path tests.
   its visibility rules, and giving is aggregate-only under `finance.view`.
 - The final consolidated disposable PostgreSQL run passed **64/64**, including migration upgrade/re-run,
   legacy-row safeguards, consent constraints, RLS denial and identical backup/restore fingerprints. It
-  covered **19 migrations and 62 application tables** on this branch. Migrations 018, 019, 020 and the
-  other pending migrations remain **unapplied to production**.
+  covered **19 migrations and 62 application tables** on that branch. At the time of that rehearsal the
+  migrations were pending; production application was completed on 2026-12-29 and is confirmed by §0.
