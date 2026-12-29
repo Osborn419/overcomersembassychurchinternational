@@ -7,14 +7,17 @@ certificate verified). No write, no migration, no schema change, no data change,
 deployment. Nothing in this document was inferred: every figure comes from a query
 whose result is quoted below.
 
-> **Current procedure note:** this is historical read-only evidence, not release
-> authorization. The pending release is the ten migrations in
-> `docs/runbooks/migration-release-010-014.md`. The audit also established that the
-> production `postgres` identity is non-superuser and is not a member of
-> `supabase_admin`; the old guarded `014` could therefore skip that creator's
-> defaults. The repository now fails closed instead and requires `USAGE`
-> (inheriting membership), not merely `MEMBER`. No production migration, write,
-> deployment, or merge into `main` is authorized by this audit.
+> **Current procedure note — updated 2026-12-29:** the original figures below are
+> historical snapshots, not the latest production counts. A separate read-only
+> check on 2026-12-29 confirmed 37 public application tables, all owned by
+> `postgres`, with RLS disabled and client SELECT grants still present on all 37.
+> It also confirmed zero `supabase_admin`-owned objects in `public`. Hosted
+> Supabase reserves that role; project owners cannot join it or change its default
+> privileges. The corrected release code now protects `postgres` defaults and
+> refuses release if the reserved role owns anything in `public`. PR #22 is
+> already merged into `main`, but production traffic remains on the previous
+> deployment until the ten migrations are safely released. No production write
+> or migration was made by these checks.
 
 ## 1. Migration ledger
 
@@ -107,12 +110,10 @@ project's REST endpoint by anyone holding the project's anon key, not by ordinar
 visitors of the website. That difference changes the likelihood, not the severity: the
 keys exist, are long-lived, and the grant is unconditional.
 
-**The fix is already written and rehearsed** — `014_client_role_lockdown`, which revokes
+**The main branch contains the original `014_client_role_lockdown`; a follow-up hosted-Supabase correction is under review** — it will revoke
 tables, sequences and functions from `anon` and `authenticated`, withdraws the matching
 default privileges so new tables are born closed, and enables row level security on every
-`public` table. It leaves `service_role` and the owner untouched, which the rehearsal
-verified. It is **not applied**: that requires the owner's approval, a verified backup,
-and the release runbook.
+`public` table. The corrected version will revoke grants from client roles and PUBLIC, close future application defaults, enable RLS on each public table, and block if any object in `public` belongs to the reserved `supabase_admin` role. It is **not applied**. A fresh verified backup and a passing read-only preflight are still required before the owner approves any write.
 
 ## 5. What this audit did not do
 
@@ -124,10 +125,10 @@ and the release runbook.
 ## 6. What the owner has to decide
 
 Use the current ten-migration runbook, not the earlier four-migration sequence:
-a fresh release check must pass with a capable connection, the backup must be
-verified and stored off-machine, and the owner must approve any subsequent merge
-or deployment. Until then the exposure stands and PR #22 must not be merged into
-`main` or deployed.
+a fresh release check must pass with the database-owner connection, the backup must
+be restored/compared and stored independently, and the owner must approve the
+migration and deployment. PR #22 is already in `main`; do not promote its failing
+production deployment until the schema and smoke tests are verified.
 
 No production migration has been run, and none will be until the runbook's gates
 and owner approval are complete.

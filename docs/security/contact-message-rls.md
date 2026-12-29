@@ -1,15 +1,16 @@
 # Contact data — client-role exposure and RLS plan
 
-Status: **design + tests complete in PR #22. Not applied to production.**
-Migration 010 has **not** run against production, PR #22 is **unmerged**, and no
-production data was changed by this work.
+Status: **code merged; migrations not applied to production.** PR #22 is already
+merged into `main`, but production still runs the previous deployment. The ten
+pending migrations have not been executed against production.
 
-> **Current release instruction:** the old sequence in §8 is superseded. Do not
-> merge PR #22 into `main` or deploy it. Use
-> `docs/runbooks/migration-release-010-014.md`: it requires a capable migration
-> connection, a fresh release check, a verified off-machine backup, and owner
-> approval. The repository's 010/014 guards now fail closed instead of skipping
-> default-privilege protection.
+> **Current release instruction:** PR #22 is already merged. Do not promote the
+> failing deployment until the pending migrations are safely applied. Use
+> `docs/runbooks/migration-release-010-014.md`: it requires a verified independent
+> backup and a fresh release check with the database-owner connection. Hosted
+> Supabase reserves `supabase_admin`; do not attempt to join it or change its
+> default privileges. The corrected 014 locks down application-owned objects and
+> fails closed if the protected role owns an object in `public`.
 
 ## 1. What production actually looks like (read-only evidence)
 
@@ -30,9 +31,10 @@ browser as the publishable key — holds full table rights on every public table
 and nothing is filtered by RLS.
 
 This is the original 010-era snapshot, not a current safety certification. A
-later read-only audit confirmed that `supabase_admin` also exists and retains
-broad default ACLs; the hardened runbook therefore treats both `postgres` and
-`supabase_admin` as required creators.
+later read-only audit confirmed that hosted Supabase's reserved `supabase_admin`
+role has broad protected default ACLs. The corrected runbook does not try to join
+that role: it closes application-owned `postgres` defaults and blocks if the
+reserved role owns any object in `public`.
 
 That is the real exposure, and it exists **before** migration 010. Without the
 change in this PR, 010's four new tables would inherit exactly the same default
@@ -86,10 +88,11 @@ Appended to `010_message_delivery` (idempotent, additive, no data change):
    exception instead of skipping the statement. With neither client role (plain
    PostgreSQL/PGlite), the Supabase-specific section is skipped intentionally.
 
-   **Creator roles are not silently skipped.** Migration 014 extends the lockdown
-   to `postgres` and `supabase_admin`, in both global and `public` scopes, for
-   tables, sequences and functions. It also checks the connected creator role and
-   verifies the stored ACLs before committing. The migration runner performs the
+   **Hosted Supabase creator boundary.** Migration 014 closes the `postgres`
+   defaults and the connected migration role in global and `public` scopes for
+   tables, sequences and functions. Supabase reserves `supabase_admin`; it cannot
+   be a project migration member. The release gate and migration fail before
+   changing anything if that role owns a public object. The runner performs the
    same connection preflight before any pending migration, so an insufficient
    non-superuser connection stops the release. Any additional object-creating role
    outside the audited production shape must be reviewed by the owner rather than
@@ -201,8 +204,9 @@ the tables exist, then every migration — and proves:
   production. This remains the largest outstanding exposure.
 - **Data API exposure is unverified** (see §4). Confirm the exposed-schema list.
 - **Future defaults require the full lockdown.** 010 corrects `postgres` in
-  `public`; 014 is required to close `postgres` and `supabase_admin` in both global
-  and `public` scopes. A release check with `014` still pending reports the remaining
+  `public`; 014 closes `postgres` and the connected migration role in global and
+  `public` scopes, and blocks if the reserved `supabase_admin` role owns a public
+  object. A release check with `014` still pending reports the remaining
   defaults as informational only when the connection preflight passes.
 - **An insufficient connection is a stop, not a skip.** If a non-superuser cannot
   alter a relevant creator's defaults, 010/014 raise and the runner/release check
@@ -219,8 +223,8 @@ the tables exist, then every migration — and proves:
 
 ## 8. Current production sequence
 
-The former PR #22 merge/deploy sequence is superseded and must not be used.
-Follow `docs/runbooks/migration-release-010-014.md` instead:
+The old manual sequence is superseded. PR #22 has already been merged. Follow
+`docs/runbooks/migration-release-010-014.md` for the production release instead:
 
 1. Run a fresh `db:release-check` with the exact capable migration connection;
    any `NO-GO` stops the release.
@@ -229,5 +233,5 @@ Follow `docs/runbooks/migration-release-010-014.md` instead:
 3. Apply the ten pending migrations with `npm run db:migrate`; do not use manual
    SQL or the old migration script.
 4. Repeat the read-only release, RLS, grant, and default-ACL checks.
-5. Obtain the owner's explicit approval before any merge or deployment. PR #22
-   must not be merged into `main` or deployed by this document or by the old plan.
+5. Obtain the owner's explicit approval before any production migration or deployment.
+   PR #22 is already merged; this document does not authorize promotion.

@@ -164,8 +164,6 @@ async function shapeLikeSupabase(port, database) {
     port,
     database,
     `GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-     GRANT postgres TO supabase_admin;
-     GRANT CREATE ON SCHEMA public TO supabase_admin;
      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
@@ -697,8 +695,8 @@ try {
   /*
    * The function half of the final security pass, on the real PostgreSQL server:
    * a function born after the lockdown must carry no client-role or PUBLIC execute
-   * grant, and a table born by supabase_admin must be closed too — the default
-   * privileges of both object-creating roles, exercised against a real engine.
+   * grant. Hosted Supabase reserves supabase_admin, so the rehearsal separately
+   * confirms it owns no application object in public.
    */
   await query(
     PORT,
@@ -749,22 +747,31 @@ try {
     String(futureFnOwner[0]?.n),
   );
 
-  await query(
+  const protectedOwnerObjects = await rows(
     PORT,
     upgrade,
-    "SET ROLE supabase_admin; CREATE TABLE public.admin_born_probe (id integer PRIMARY KEY); RESET ROLE;",
-  );
-  const adminBorn = await rows(
-    PORT,
-    upgrade,
-    `SELECT array_to_string(c.relacl, ',') AS acl
-       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND c.relname = 'admin_born_probe'`,
+    `SELECT count(*)::int AS n
+       FROM (
+         SELECT c.oid
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_roles owner_role ON owner_role.oid = c.relowner
+          WHERE n.nspname = 'public'
+            AND owner_role.rolname = 'supabase_admin'
+            AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+         UNION ALL
+         SELECT p.oid
+           FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           JOIN pg_roles owner_role ON owner_role.oid = p.proowner
+          WHERE n.nspname = 'public'
+            AND owner_role.rolname = 'supabase_admin'
+       ) AS protected_objects`,
   );
   check(
-    "a table created by supabase_admin after the lockdown is born closed",
-    !/(^|,)\s*(anon|authenticated)=/.test(adminBorn[0]?.acl ?? ""),
-    adminBorn[0]?.acl ?? "no ACL",
+    "no protected supabase_admin-owned object exists in public",
+    Number(protectedOwnerObjects[0]?.n ?? -1) === 0,
+    String(protectedOwnerObjects[0]?.n ?? "unreadable"),
   );
 
   /* ------------------------------------- P6b the finding 014 closes, measured */

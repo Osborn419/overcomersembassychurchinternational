@@ -58,8 +58,9 @@ test("the whole-schema lockdown is present and later table migrations close them
    * path. PostgreSQL grants EXECUTE on functions to PUBLIC by default, so the
    * revoke has to name PUBLIC alongside the client roles, on existing functions
    * and in the default privileges, and the defaults of both object-creating
-   * roles — postgres and supabase_admin — have to be corrected in the
-   * schema-specific and the global form.
+   * app object creator — postgres — and the connected migration role have to
+   * be corrected in the schema-specific and the global form. Hosted Supabase
+   * reserves supabase_admin, so 014 blocks if it owns any object in public.
    */
   assert.match(
     lockdown?.sql ?? "",
@@ -73,8 +74,13 @@ test("the whole-schema lockdown is present and later table migrations close them
   );
   assert.match(
     lockdown?.sql ?? "",
-    /ARRAY\['postgres', 'supabase_admin', current_user\]/,
-    "014 must correct postgres, supabase_admin, and the connected creator's defaults",
+    /ARRAY\['postgres', current_user\]/,
+    "014 must correct postgres and the connected migration creator's defaults",
+  );
+  assert.match(
+    lockdown?.sql ?? "",
+    /owner_role\.rolname = 'supabase_admin'/,
+    "014 must refuse protected Supabase-owned objects in public rather than pretend it can revoke their defaults",
   );
   assert.match(
     lockdown?.sql ?? "",

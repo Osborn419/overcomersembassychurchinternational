@@ -197,10 +197,9 @@ export async function releaseCheck(query: ReleaseQuery): Promise<ReleaseReport> 
   }
 
   /*
-   * 010 and 014 both alter default privileges.  Check the connected identity
-   * before any of the pending steps can run.  In particular, production's
-   * non-superuser postgres identity lacks USAGE on supabase_admin: that is a
-   * NO-GO, not a reason for 014 to skip supabase_admin's defaults.
+   * 010 and 014 alter application default privileges. Hosted Supabase reserves
+   * supabase_admin; the gate instead blocks if that role owns any public object,
+   * because those protected defaults cannot be changed by the project owner.
    */
   if (
     pending.includes("010_message_delivery") ||

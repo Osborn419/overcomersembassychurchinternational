@@ -5,6 +5,8 @@ applied list and table list are a recorded baseline **observed read-only on
 2026-12-03**; this rehearsal did not re-read or contact production. Nothing
 was written, migrated or changed there. Re-read the baseline before any real release.
 
+> **Hosted Supabase note (2026-12-29):** migration 014 closes `postgres` and the connected migration identity; it does not alter the reserved `supabase_admin` defaults. The release gate blocks if that role owns an object in `public`. The historical applied/table baseline below still needs fresh verification at release time.
+
 Migrations are applied **in array order** and tracked by **name** in `schema_migrations`.
 The numbers are labels, not a sort key: they must never be renumbered, because the ledger
 records names. `001` does not exist — the ledger starts at `002_core`.
@@ -23,7 +25,7 @@ records names. `001` does not exist — the ledger starts at `002_core`.
 | 10 | `011_programme_confirmation` | — | no | no | in baseline |
 | 11 | `012_church_operations` | `attendance_sessions`, `attendance_records`, `visitor_records`, `visitor_visits`, `visitor_follow_ups`, `live_streams`, `faqs`, `giving_records` | yes | yes | **pending in baseline** |
 | 12 | `013_pastor_biography` | `pastor_biography_facts`, `pastor_biography_sections`, `pastor_biography_revisions` | yes | yes | **pending in baseline** |
-| 13 | `014_client_role_lockdown` | — | yes | yes | **pending in baseline** |
+| 13 | `014_client_role_lockdown` | — | yes | yes; closes `postgres` defaults; blocks if reserved `supabase_admin` owns a public object | **pending in baseline** |
 | 14 | `015_programme_promotion_audio` | `audio_recordings` | yes | yes | **pending in baseline** |
 | 15 | `016_academy_ai_and_best_scores` | `quiz_best_scores` | yes | yes | **pending in baseline** |
 | 16 | `017_announcement_revision` | — | no | no | **pending in baseline** |

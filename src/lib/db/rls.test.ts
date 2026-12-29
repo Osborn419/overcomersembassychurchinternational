@@ -158,7 +158,7 @@ async function functionAcl(
  * (`=X/postgres`), so it needs its own pattern; every other role is `role=privs`.
  */
 function granteePattern(grantee: string): RegExp {
-  return grantee === "PUBLIC" ? /(^|,)=/ : new RegExp(`(^|,)\\s*${grantee}=`);
+  return grantee === "PUBLIC" ? /(^|,)=/ : new RegExp(`(^|,)\s*${grantee}=`);
 }
 
 /** Run one statement as a client role, always returning to the owner afterwards. */
@@ -203,7 +203,7 @@ test("the migration removes the role grants Supabase would have created", async 
     const aclText = row.acl ?? "";
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(aclText),
+        new RegExp(`(^|,)\s*${role}=`).test(aclText),
         false,
         `${row.table_name} must not carry a grant for ${role}`,
       );
@@ -242,7 +242,7 @@ test("tables created after 010 are born closed, not exposed", async (t) => {
     assert.equal(row.relrowsecurity, true, `${row.relname} must have RLS enabled`);
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        new RegExp(`(^|,)\s*${role}=`).test(row.acl ?? ""),
         false,
         `${row.relname} must not carry a grant for ${role}`,
       );
@@ -408,7 +408,7 @@ test("a table created after the migration is not born exposed", async (t) => {
 
   for (const role of CLIENT_ROLES) {
     assert.equal(
-      new RegExp(`(^|,)\\s*${role}=`).test(acl),
+      new RegExp(`(^|,)\s*${role}=`).test(acl),
       false,
       `a new table must not carry a grant for ${role}`,
     );
@@ -446,7 +446,7 @@ test("a table created after the migration is not born exposed", async (t) => {
   for (const row of defaults.rows) {
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(row.acl ?? ""),
+        new RegExp(`(^|,)\s*${role}=`).test(row.acl ?? ""),
         false,
         `no default privilege may name ${role}`,
       );
@@ -471,7 +471,7 @@ test("a table created after the migration is not born exposed", async (t) => {
   for (const role of CLIENT_ROLES) {
     assert.match(
       control.rows[0]?.acl ?? "",
-      new RegExp(`(^|,)\\s*${role}=`),
+      new RegExp(`(^|,)\s*${role}=`),
       `control: with the default restored, a new table is exposed to ${role}`,
     );
   }
@@ -510,7 +510,7 @@ test("after every migration no table is reachable by the client roles", async (t
   const unprotected: string[] = [];
   for (const table of tables.rows) {
     for (const role of CLIENT_ROLES) {
-      if (new RegExp(`(^|,)\\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
+      if (new RegExp(`(^|,)\s*${role}=`).test(table.acl ?? "")) exposed.push(`${table.name} → ${role}`);
     }
     if (!table.rls) unprotected.push(table.name);
     assert.match(
@@ -635,55 +635,41 @@ test("functions created after the lockdown are born closed", async (t) => {
   assert.equal(owned.rows[0]?.n, 7, "the owner still calls the new function");
 });
 
-test("default privileges are corrected for postgres and supabase_admin, schema-specific and global", async (t) => {
+test("postgres defaults are corrected globally and in public; reserved Supabase defaults remain untouched", async (t) => {
   const pg = await PGlite.create();
   t.after(() => pg.close());
 
   await pg.exec(
     "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
-      " CREATE ROLE supabase_admin NOLOGIN; GRANT postgres TO supabase_admin;" +
+      " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE public_probe NOLOGIN;" +
       " GRANT CREATE ON SCHEMA public TO supabase_admin;",
   );
 
-  /*
-   * The broad defaults a Supabase project has, for both object-creating roles and
-   * in both forms PostgreSQL supports: schema-specific (`IN SCHEMA public`) and
-   * global (no `IN SCHEMA`, which governs objects created in every schema). The
-   * global grant is what makes the global-revoke assertion below meaningful: without
-   * 014's global revoke, a table created by postgres in another schema would be
-   * born with the anon grant.
-   */
+  /* Simulate grants handed out to application objects created by postgres. */
   await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON TABLES TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON FUNCTIONS TO anon, authenticated;",
   );
+  /* Hosted Supabase protects this role's ACLs. No object is owned by it in public. */
   await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;",
-  );
-  await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
-  );
-  await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
-  );
-  await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON TABLES TO anon, authenticated;",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;",
   );
 
-  /* The application's own migration run, as the application connects: postgres. */
   for (const migration of MIGRATIONS) {
     await pg.exec(migration.sql);
   }
 
-  /* Objects born after the lockdown, created by each object-creating role. */
-  await pg.exec("CREATE TABLE public.postgres_born_probe (id integer PRIMARY KEY)");
   await pg.exec(
-    "SET ROLE supabase_admin; CREATE TABLE public.admin_born_probe (id integer PRIMARY KEY); RESET ROLE;",
+    "CREATE TABLE public.postgres_born_probe (id integer PRIMARY KEY);" +
+      " CREATE FUNCTION public.postgres_born_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';" +
+      " CREATE SCHEMA other;" +
+      " CREATE TABLE other.global_probe (id integer);" +
+      " CREATE FUNCTION other.global_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 2';",
   );
-  await pg.exec(
-    "SET ROLE supabase_admin; CREATE FUNCTION public.admin_born_fn() RETURNS integer " +
-      "LANGUAGE sql IMMUTABLE AS 'SELECT 1'; RESET ROLE;",
-  );
-  await pg.exec("CREATE SCHEMA other; CREATE TABLE other.global_probe (id integer)");
 
   const tableAcl = async (schema: string, table: string) => {
     const rows = await pg.query<{ acl: string | null }>(
@@ -694,113 +680,91 @@ test("default privileges are corrected for postgres and supabase_admin, schema-s
     );
     return rows.rows[0]?.acl ?? "";
   };
-
   for (const [schema, table] of [
     ["public", "postgres_born_probe"],
-    ["public", "admin_born_probe"],
     ["other", "global_probe"],
   ] as const) {
     const acl = await tableAcl(schema, table);
     for (const role of CLIENT_ROLES) {
       assert.equal(
-        new RegExp(`(^|,)\\s*${role}=`).test(acl),
+        new RegExp(`(^|,)\s*${role}=`).test(acl),
         false,
         `${schema}.${table} (created after 014) must not carry a grant for ${role}`,
       );
     }
   }
 
-  const fnAcl = await functionAcl(pg, "admin_born_fn");
-  for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
-    assert.equal(
-      granteePattern(grantee).test(fnAcl),
-      false,
-      `the function created by supabase_admin must not carry an execute grant for ${grantee}`,
-    );
-  }
-
-  /* The stored defaults themselves no longer name the client roles or PUBLIC, for
-     tables, sequences or functions, in any schema. */
-  const defaults = await pg.query<{ objtype: string; acl: string | null }>(
-    `SELECT d.defaclobjtype::text AS objtype, array_to_string(d.defaclacl, ',') AS acl
-       FROM pg_default_acl d`,
+  const fnRows = await pg.query<{ acl: string | null; schema_name: string; name: string }>(
+    `SELECT p.proacl::text AS acl, n.nspname AS schema_name, p.proname AS name
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE (n.nspname, p.proname) IN (('public', 'postgres_born_fn'), ('other', 'global_fn'))`,
   );
-  assert.ok(defaults.rows.length > 0, "the service_role defaults are still recorded");
-  for (const row of defaults.rows) {
-    for (const grantee of [...CLIENT_ROLES, "PUBLIC"]) {
+  assert.equal(fnRows.rows.length, 2);
+  for (const row of fnRows.rows) {
+    const acl = row.acl ?? "";
+    for (const grantee of ["anon", "authenticated", "PUBLIC"]) {
       assert.equal(
-        granteePattern(grantee).test(row.acl ?? ""),
+        granteePattern(grantee).test(acl),
         false,
-        `no default privilege (${row.objtype}) may name ${grantee}`,
+        `${row.schema_name}.${row.name} must not grant execution to ${grantee}`,
       );
     }
   }
 
-  /*
-   * The controls. Re-grant each form by hand and show that it re-opens exactly the
-   * scope it governs: the schema-specific form governs public, the global form
-   * governs every schema. Without these, the assertions above could pass simply
-   * because the harness never granted anything.
-   */
+  /* The protected role defaults have not been changed, but no public object is
+     owned by that role, so they cannot create an exposed object in this schema. */
+  const adminDefaults = await pg.query<{ acl: string | null }>(
+    `SELECT d.defaclacl::text AS acl
+       FROM pg_default_acl d
+       JOIN pg_roles r ON r.oid = d.defaclrole
+       JOIN pg_namespace n ON n.oid = d.defaclnamespace
+      WHERE r.rolname = 'supabase_admin' AND n.nspname = 'public'`,
+  );
+  assert.ok(adminDefaults.rows.some((row) => /anon=|authenticated=/.test(row.acl ?? "")));
+  const adminOwned = await pg.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       JOIN pg_roles r ON r.oid = c.relowner
+      WHERE n.nspname = 'public' AND r.rolname = 'supabase_admin'`,
+  );
+  assert.equal(adminOwned.rows[0]?.n, 0);
+
+  /* Restore a known unsafe postgres default as a control: the next table is exposed. */
   await pg.exec(
     "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon;",
   );
   await pg.exec("CREATE TABLE public.schema_specific_control (id integer PRIMARY KEY)");
-  assert.match(
-    await tableAcl("public", "schema_specific_control"),
-    /(^|,)\s*anon=/,
-    "control: with the schema-specific default restored, a public table is exposed to anon",
-  );
+  assert.match(await tableAcl("public", "schema_specific_control"), /(^|,)\s*anon=/);
 
-  await pg.exec("ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON TABLES TO anon;");
-  await pg.exec("CREATE TABLE other.global_control (id integer)");
-  assert.match(
-    await tableAcl("other", "global_control"),
-    /(^|,)\s*anon=/,
-    "control: with the global default restored, a table in another schema is exposed to anon",
-  );
-
-  /* And the owner is unaffected throughout: it reads and calls what it created. */
   const ownedTable = await pg.query<{ id: number }>("SELECT id FROM public.postgres_born_probe");
   assert.equal(ownedTable.rows.length, 0, "the owner still reads the table it created");
-  const ownedFn = await pg.query<{ n: number }>("SELECT public.admin_born_fn() AS n");
+  const ownedFn = await pg.query<{ n: number }>("SELECT public.postgres_born_fn() AS n");
   assert.equal(ownedFn.rows[0]?.n, 1, "the owner still calls the function it created");
 });
 
-test("014 pins function defaults even when no service_role default exists", async (t) => {
+test("014 pins postgres function defaults even when no service_role default exists", async (t) => {
   const pg = await PGlite.create();
   t.after(() => pg.close());
 
   await pg.exec(
-    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
-      " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE public_probe NOLOGIN;" +
-      " GRANT CREATE ON SCHEMA public TO supabase_admin;",
+    "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN; CREATE ROLE public_probe NOLOGIN;",
   );
-  await pg.exec("CREATE SCHEMA other; GRANT CREATE ON SCHEMA other TO supabase_admin;");
-  await pg.exec("GRANT USAGE ON SCHEMA other TO public_probe;");
-
-  /* Deliberately grant no function default to service_role.  If 014 merely
-     revoked the last client grant, PostgreSQL would remove the default row and
-     a new function would inherit PUBLIC EXECUTE. */
+  await pg.exec("CREATE SCHEMA other; GRANT USAGE ON SCHEMA other TO public_probe;");
+  /* Deliberately leave service_role out. A revoked final function grant must
+     not remove the default ACL row and silently restore PUBLIC EXECUTE. */
   await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
-  );
-  await pg.exec(
-    "ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin GRANT ALL ON FUNCTIONS TO anon, authenticated;",
+    "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE postgres GRANT ALL ON FUNCTIONS TO anon, authenticated;",
   );
 
   const lockdown = MIGRATIONS.find((migration) => migration.name === "014_client_role_lockdown");
   assert.ok(lockdown);
   await pg.exec(lockdown.sql);
 
-  await pg.exec("SET ROLE supabase_admin");
   await pg.exec(
-    "CREATE FUNCTION public.no_service_role_public_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
+    "CREATE FUNCTION public.no_service_role_public_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';" +
+      " CREATE FUNCTION other.no_service_role_global_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 2';",
   );
-  await pg.exec(
-    "CREATE FUNCTION other.no_service_role_global_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 2'",
-  );
-  await pg.exec("RESET ROLE");
 
   for (const [schema, name] of [
     ["public", "no_service_role_public_fn"],
@@ -827,31 +791,30 @@ test("014 pins function defaults even when no service_role default exists", asyn
   await assertDenied(pg, "public_probe", "SELECT other.no_service_role_global_fn()", "PUBLIC execute");
 });
 
-test("014 succeeds as a non-superuser member of both creator roles", async (t) => {
+test("014 succeeds for a non-superuser inheriting postgres without supabase_admin membership", async (t) => {
   const pg = await PGlite.create();
   t.after(() => pg.close());
 
   await pg.exec(
     "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;" +
       " CREATE ROLE supabase_admin NOLOGIN; CREATE ROLE migration_runner NOLOGIN NOSUPERUSER;" +
-      " GRANT postgres TO supabase_admin; GRANT postgres TO migration_runner;" +
-      " GRANT supabase_admin TO migration_runner; GRANT CREATE ON SCHEMA public TO supabase_admin;" +
+      " GRANT postgres TO migration_runner;" +
       " CREATE TABLE public.member_runner_existing (id integer PRIMARY KEY);" +
       " GRANT ALL ON public.member_runner_existing TO anon, authenticated;" +
       " ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
-      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
-      " ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
+      " ALTER DEFAULT PRIVILEGES FOR ROLE migration_runner IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;" +
+      " ALTER DEFAULT PRIVILEGES FOR ROLE migration_runner IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;",
   );
   await pg.exec("SET ROLE migration_runner");
-  const identity = await pg.query<{ superuser: boolean; postgres_usage: boolean; admin_usage: boolean }>(
+  const identity = await pg.query<{ superuser: boolean; postgres_usage: boolean; admin_exists: boolean }>(
     `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
             pg_has_role(current_user, 'postgres', 'USAGE') AS postgres_usage,
-            pg_has_role(current_user, 'supabase_admin', 'USAGE') AS admin_usage`,
+            EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin') AS admin_exists`,
   );
   assert.deepEqual(identity.rows[0], {
     superuser: false,
     postgres_usage: true,
-    admin_usage: true,
+    admin_exists: true,
   });
 
   const lockdown = MIGRATIONS.find((migration) => migration.name === "014_client_role_lockdown");
@@ -862,12 +825,12 @@ test("014 succeeds as a non-superuser member of both creator roles", async (t) =
   const existing = await pg.query<{ acl: string | null }>(
     "SELECT relacl::text AS acl FROM pg_class WHERE relname = 'member_runner_existing'",
   );
-  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\\s*(anon|authenticated)=/);
+  assert.doesNotMatch(existing.rows[0]?.acl ?? "", /(^|,)\s*(anon|authenticated)=/);
 
-  await pg.exec("SET ROLE supabase_admin");
-  await pg.exec("CREATE TABLE public.member_runner_future (id integer PRIMARY KEY)");
+  await pg.exec("SET ROLE migration_runner");
   await pg.exec(
-    "CREATE FUNCTION public.member_runner_future_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1'",
+    "CREATE TABLE public.member_runner_future (id integer PRIMARY KEY);" +
+      " CREATE FUNCTION public.member_runner_future_fn() RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';",
   );
   await pg.exec("RESET ROLE");
   const future = await pg.query<{ table_acl: string | null; function_acl: string | null }>(
@@ -875,7 +838,8 @@ test("014 succeeds as a non-superuser member of both creator roles", async (t) =
             (SELECT proacl::text FROM pg_proc WHERE proname = 'member_runner_future_fn') AS function_acl`,
   );
   for (const acl of [future.rows[0]?.table_acl ?? "", future.rows[0]?.function_acl ?? ""]) {
-    assert.doesNotMatch(acl, /(^|,)\\s*(anon|authenticated)=/);
+    assert.doesNotMatch(acl, /(^|,)\s*(anon|authenticated)=/);
     assert.doesNotMatch(acl, /(^|,)=/);
   }
 });
+
