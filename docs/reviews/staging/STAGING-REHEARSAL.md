@@ -1,5 +1,15 @@
 # Staging and migration readiness — rehearsal evidence
 
+> **Superseded for hosted-Supabase release decisions (2026-12-29):** this was a
+> historical synthetic rehearsal. Its claim that a table created by
+> `supabase_admin` would be born closed relied on simulated role membership/default
+> privileges that are not available to a hosted Supabase project owner. That single
+> assertion is **not valid evidence for production**. The current code now treats
+> any `supabase_admin`-owned object in `public` as a release blocker and locks down
+> the application `postgres` creator. A fresh rehearsal of the corrected boundary
+> must pass before production release; the historical 64/64 result is not being
+> presented as that new evidence.
+>
 **Run:** 2026-12-28T23:25:43.444Z → 2026-12-28T23:25:54.652Z
 **Result:** **all checks passed** — 64/64
 **Database:** disposable PostgreSQL 19.0 on 127.0.0.1:55440, TLS self-signed certificate; verification disabled for this local process only (DB_SSL_NO_VERIFY)
@@ -77,7 +87,7 @@ PASS anon and authenticated cannot read any table through the Data API roles —
 PASS a function created after the lockdown is born closed — postgres=X/postgres,service_role=X/postgres
 PASS anon, authenticated and PUBLIC are refused a function born after the lockdown — every call denied (42501)
 PASS the owner still calls the function born after the lockdown — 7
-PASS a table created by supabase_admin after the lockdown is born closed — service_role=arwdDxtm/supabase_admin,supabase_admin=arwdDxtm/supabase_admin
+HISTORICAL / SUPERSEDED: the synthetic harness incorrectly assumed postgres could control supabase_admin-created objects; this result is not valid for hosted Supabase.
 PASS control: the pre-014 function carries client-role and PUBLIC execute grants — =X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres
 PASS the lockdown revokes client-role and PUBLIC execution on the existing function — postgres=X/postgres,service_role=X/postgres
 PASS anon, authenticated and PUBLIC are refused the existing function after the lockdown — every call denied (42501)
@@ -140,10 +150,10 @@ grants, including:
 
 `achievements`, `activity_log`, `announcements`, `attempt_answers`, `attempts`, `branches`, `event_media`, `event_registrations`, `events`, `giving_channels`, `media_assets`, `media_links`, `media_upload_chunks`, `media_upload_sessions`, `ministries`, `monthly_scores`, `notifications`, `owner_recovery_codes`, `pages`, `permissions_catalogue`, `prayer_requests`, `profiles`, `questions`, `quizzes`, `recognition_cycles`, `roles`, `sermon_series`, `sermons`, `service_times`, `sessions`, `settings`, `teaching_progress`, `teachings`, `visit_requests`
 
-`014_client_role_lockdown` revokes every table, sequence and function from `anon` and `authenticated`,
-withdraws the matching default privileges so future tables are born closed, and enables row level
-security everywhere. The application connects as the table owner and is unaffected. After 014 the
-matrix above is entirely denied.
+`014_client_role_lockdown` is designed to revoke every application-owned table, sequence and function
+from `anon`, `authenticated` and `PUBLIC`, close the application's future defaults, and enable row
+level security. The corrected hosted-Supabase version does not claim to control reserved-role defaults;
+it blocks if `supabase_admin` owns any object in `public`. A fresh rehearsal of this behavior is pending.
 
 ## 5. Permissions
 
