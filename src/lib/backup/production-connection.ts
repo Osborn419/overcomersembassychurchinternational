@@ -9,6 +9,56 @@
 
 export const SESSION_POOLER_PORT = "5432";
 
+export type RootCertificateInput =
+  | { ok: true; pem: string }
+  | { ok: false; reason: string };
+
+/**
+ * Accept the Supabase Root CA as a complete PEM file, a PEM string with literal
+ * \\n line separators, or the base64 certificate body. The caller still validates
+ * the result with OpenSSL before allowing libpq to connect.
+ */
+export function normalizeSupabaseRootCertificate(raw: string | undefined): RootCertificateInput {
+  if (!raw || raw.trim() === "") {
+    return { ok: false, reason: "BACKUP_SSL_CA is empty. Add the Supabase Root CA certificate to the production-backup environment." };
+  }
+
+  const text = raw
+    .trim()
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\n")
+    .replace(/\\r\n/g, "\n")
+    .replace(/\\r/g, "\n")
+    .replace(/\r\n?/g, "\n")
+    .trim();
+
+  const begin = "-----BEGIN CERTIFICATE-----";
+  const end = "-----END CERTIFICATE-----";
+
+  if (text.startsWith(begin) && text.includes(end)) {
+    return { ok: true, pem: `${text}\n` };
+  }
+
+  const compact = text.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
+    return {
+      ok: false,
+      reason: "BACKUP_SSL_CA is not PEM or base64 certificate text. Use the complete Supabase prod-ca-2021.crt contents, including its BEGIN/END CERTIFICATE lines.",
+    };
+  }
+
+  const padded = compact + "=".repeat((4 - (compact.length % 4)) % 4);
+  const decoded = Buffer.from(padded, "base64").toString("utf8").trim();
+  if (decoded.startsWith(begin) && decoded.includes(end)) {
+    return { ok: true, pem: `${decoded}\n` };
+  }
+
+  const lines = compact.match(/.{1,64}/g) ?? [];
+  return { ok: true, pem: `${begin}\n${lines.join("\n")}\n${end}\n` };
+}
+
+
 export type ProductionUrlCheck =
   | { ok: true; host: string; user: string; database: string }
   | { ok: false; reason: string };
