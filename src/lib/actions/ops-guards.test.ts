@@ -65,6 +65,14 @@ test("every church-operations action checks a permission on the server", async (
   }
 });
 
+test("editing an FAQ sends it back to draft for a fresh review", async () => {
+  const source = await readFile(OPS, "utf8");
+  const body = actionBodies(source).get("saveFaq") ?? "";
+  assert.match(body, /status = 'draft'/, "edited answers must no longer remain published");
+  assert.match(body, /published_at = NULL/, "edited answers must clear their old publication timestamp");
+  assert.match(body, /reviewed_by = NULL/, "edited answers must clear the previous reviewer");
+});
+
 test("the operations actions are server actions and never trust a client id", async () => {
   const source = await readFile(OPS, "utf8");
   assert.match(source.trimStart(), /^"use server";/, "the module must be a server action module");
