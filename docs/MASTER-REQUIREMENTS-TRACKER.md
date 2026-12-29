@@ -21,7 +21,7 @@ The detailed historical sections are retained as delivery records, not as freshe
 | Area | Current verified position |
 |---|---|
 | GitHub main | `901c5cb73e849ec4dacac1b3bd619108c5b0a36a`; PR #48 (ministries, FAQ and biography draft management) is merged. |
-| Production release | Latest READY production-target deployment is `fdaecabf05ec7a522068685fdbd93cd52f23b34e`. Vercel also has a later production-target attempt for `901c5cb` that is CANCELED. Therefore PR #48's main-branch changes are not yet on the latest successful production deployment. |
+| Production release | Latest READY production-target deployment is `fdaecabf05ec7a522068685fdbd93cd52f23b34e`. The production-target attempt for `901c5cb` is CANCELED; its available build events stop during type-checking and expose no cancellation reason or code error. A separate no-cache **preview-only** build of the exact merged `901c5cb` commit completed READY (`dpl_9T1sfreVUHAtzGbdvZa8otnQGytK`) and its Vercel commit check is green. The visitor-facing production smoke test remains outstanding; no production promotion has been made. |
 | PR #49 | Contact-message administrator alerts: open, ready for review, mergeable; head `60ea469d21d0213d776da67405a3c6ae3cfa49f8`. Quality gate, screenshot proof and mobile layout workflows passed; not merged or deployed. |
 | Database security | Read-only production checks on 2026-12-29 found 63/63 public base tables with RLS enabled, zero table grants to `anon`, `authenticated` or `PUBLIC`, and 19 rows in `public.schema_migrations`. The ledger includes `010_message_delivery` and every migration from `012_church_operations` through `020_media_promotions`. |
 | Attendance / visitor / giving / live / ministries | Production currently has zero attendance sessions and records, zero visitor records/visits/follow-ups, zero giving records, zero live-stream records and zero ministry records. The database is ready; the church has not populated these operational registers with real records yet. |
@@ -31,7 +31,7 @@ The detailed historical sections are retained as delivery records, not as freshe
 
 ### Priorities from this audit
 
-1. **Controlled production release:** investigate the canceled deployment attempt for `901c5cb`, run the production preflight/smoke checks, and obtain the owner's explicit go-ahead before promoting the current `main` build. Do not treat a successful merge as a production deployment.
+1. **Controlled production release:** the exact `901c5cb` merge commit now has a READY clean-cache preview; the earlier production-target cancellation remains unexplained. Complete the external visitor-facing smoke test, then obtain the owner's explicit go-ahead before promoting the current `main` build. Do not treat a successful build or merge as a production deployment.
 2. **Finish message-handler awareness:** review PR #49 separately; merge and deploy it only after owner approval. Its in-app alert is a no-cost interim path, not a replacement for a configured email service.
 3. **Activate the church operations already built:** use the existing attendance, visitor, giving and live-stream administration workflows with real church records. Do not seed demo people, visits, attendance, donations or stream links into production.
 4. **Complete ministry data and public leadership content:** use the new ministry editor after its release, but only enter church-confirmed ministry names, leaders and descriptions. The biography must remain unpublished until the Head Pastor approves the exact wording.
