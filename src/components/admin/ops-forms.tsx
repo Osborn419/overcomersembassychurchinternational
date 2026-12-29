@@ -46,6 +46,7 @@ import {
 } from "@/lib/ops/visitors-shared";
 import { LIVE_STATES } from "@/lib/ops/catalogue";
 import type { Stream } from "@/lib/ops/live";
+import type { Faq } from "@/lib/ops/faq";
 
 function InlineForm({
   action,
@@ -510,16 +511,29 @@ export function StreamStateForm({ id, isPublished }: { id: string; isPublished: 
 
 /* --------------------------------------------------------------------- faq */
 
-export function FaqForm() {
+export function FaqForm({ faq }: { faq?: Faq }) {
   return (
-    <FormShell action={saveFaq} submitLabel="Save answer" pendingLabel="Saving…" resetOnSuccess>
+    <FormShell
+      action={saveFaq}
+      submitLabel={faq ? "Save changes" : "Save answer"}
+      pendingLabel="Saving…"
+      resetOnSuccess={!faq}
+      footnote={
+        faq?.status === "published"
+          ? "Saving changes returns this answer to draft. Publish it again after reviewing the updated wording."
+          : faq
+            ? "This answer stays in draft until an administrator publishes it."
+            : "The answer stays in draft until an administrator publishes it."
+      }
+    >
       {(state) => (
         <>
-          <Field label="Question" name="question" required error={state.fieldErrors?.question} />
-          <Field label="Answer" name="answer" type="textarea" rows={4} required error={state.fieldErrors?.answer} />
+          {faq && <input type="hidden" name="id" value={faq.id} />}
+          <Field label="Question" name="question" required defaultValue={faq?.question} error={state.fieldErrors?.question} />
+          <Field label="Answer" name="answer" type="textarea" rows={4} required defaultValue={faq?.answer} error={state.fieldErrors?.answer} />
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Category" name="category" type="select" options={FAQ_CATEGORIES} error={state.fieldErrors?.category} />
-            <Field label="Order" name="sortOrder" type="number" defaultValue={100} hint="Lower numbers appear first." />
+            <Field label="Category" name="category" type="select" options={FAQ_CATEGORIES} defaultValue={faq?.category ?? "general"} error={state.fieldErrors?.category} />
+            <Field label="Order" name="sortOrder" type="number" defaultValue={faq?.sortOrder ?? 100} hint="Lower numbers appear first." error={state.fieldErrors?.sortOrder} />
           </div>
         </>
       )}
