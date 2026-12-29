@@ -24,7 +24,8 @@ export default async function FaqAdminPage() {
 
       <Notice tone="info">
         Keep answers to facts the church has confirmed: service times, location, giving methods,
-        Academy access. Do not answer with details that have not been supplied.
+        Academy access. Do not answer with details that have not been supplied. Editing a published
+        answer returns it to draft until the updated wording is reviewed and published again.
       </Notice>
 
       <div className="grid gap-5 lg:grid-cols-[0.9fr_1.4fr]">
@@ -55,7 +56,17 @@ export default async function FaqAdminPage() {
                     <Badge tone="neutral">{categoryLabel(faq.category)}</Badge>
                   </div>
                   <p className="line-clamp-3 text-[11.5px] leading-relaxed text-muted">{faq.answer}</p>
-                  <FaqStatusForm id={faq.id} status={faq.status} />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <FaqStatusForm id={faq.id} status={faq.status} />
+                    <details className="min-w-0 flex-1">
+                      <summary className="w-fit cursor-pointer text-[11.5px] font-medium text-accent">
+                        Edit answer
+                      </summary>
+                      <div className="mt-3 rounded-xl border border-rule bg-surface p-4">
+                        <FaqForm faq={faq} />
+                      </div>
+                    </details>
+                  </div>
                 </li>
               ))}
             </ul>

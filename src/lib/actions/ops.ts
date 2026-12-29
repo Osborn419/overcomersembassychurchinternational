@@ -703,18 +703,31 @@ export async function saveFaq(_prev: OpsState | null, formData: FormData): Promi
     const sortOrder = Number(text(formData, "sortOrder") || "100");
 
     const fieldErrors = validateFaqInput({ question, answer, category });
+    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+      fieldErrors.sortOrder = "Use a whole number between 0 and 9999.";
+    }
     if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
 
     if (id) {
+      const existing = await queryOne<{ id: string }>(
+        `SELECT id FROM faqs WHERE id = $1`,
+        [id],
+      );
+      if (!existing) return { ok: false, message: "FAQ answer not found." };
+
+      // Editing any existing answer requires a fresh review before it can be public.
       await q(
-        `UPDATE faqs SET question = $2, answer = $3, category = $4, sort_order = $5, updated_at = now() WHERE id = $1`,
-        [id, question, answer, category, Number.isFinite(sortOrder) ? sortOrder : 100],
+        `UPDATE faqs
+            SET question = $2, answer = $3, category = $4, sort_order = $5,
+                status = 'draft', published_at = NULL, reviewed_by = NULL, updated_at = now()
+          WHERE id = $1`,
+        [id, question, answer, category, sortOrder],
       );
     } else {
       await q(
         `INSERT INTO faqs (question, answer, category, sort_order, created_by)
          VALUES ($1, $2, $3, $4, $5)`,
-        [question, answer, category, Number.isFinite(sortOrder) ? sortOrder : 100, actor.id],
+        [question, answer, category, sortOrder, actor.id],
       );
     }
     await recordActivity(actor, {
@@ -735,7 +748,13 @@ export async function setFaqStatus(_prev: OpsState | null, formData: FormData): 
   try {
     const actor = await guard("faq.manage");
     const id = text(formData, "id");
-    const publish = text(formData, "status") === "published";
+    const requestedStatus = text(formData, "status");
+    if (!id || !["draft", "published"].includes(requestedStatus)) {
+      return { ok: false, message: "Choose a valid FAQ answer and status." };
+    }
+    const existing = await queryOne<{ id: string }>(`SELECT id FROM faqs WHERE id = $1`, [id]);
+    if (!existing) return { ok: false, message: "FAQ answer not found." };
+    const publish = requestedStatus === "published";
     await q(
       `UPDATE faqs
           SET status = $2, published_at = CASE WHEN $2 = 'published' THEN COALESCE(published_at, now()) ELSE NULL END,
@@ -929,6 +948,138 @@ export async function verifyGiving(_prev: OpsState | null, formData: FormData): 
     });
     revalidatePath("/admin/giving");
     return { ok: true, message: reverse ? "Verification removed." : "Verified." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+
+/* ----------------------------------------------------------- ministries */
+
+/**
+ * Ministry records are public church information. They are editable by the
+ * ministry/content administrators, but a public listing must be explicitly
+ * marked verified before it can be published.
+ */
+export async function saveMinistry(_prev: OpsState | null, formData: FormData): Promise<OpsState> {
+  try {
+    const actor = await guard("ministries.manage");
+    const id = nullable(formData, "id");
+    const name = text(formData, "name");
+    const summary = text(formData, "summary");
+    const body = nullable(formData, "body");
+    const leaderName = nullable(formData, "leaderName");
+    const contactEmail = nullable(formData, "contactEmail");
+    const contentStatus = text(formData, "contentStatus") || "placeholder";
+    const publish = formData.get("publish") === "on";
+    const sortOrderRaw = text(formData, "sortOrder") || "100";
+    const sortOrder = Number(sortOrderRaw);
+
+    const fieldErrors: Record<string, string> = {};
+    if (name.length < 3 || name.length > 100) fieldErrors.name = "Use a ministry name between 3 and 100 characters.";
+    if (summary.length < 15 || summary.length > 280) fieldErrors.summary = "Write a short introduction between 15 and 280 characters.";
+    if (body && body.length > 4000) fieldErrors.body = "Keep the full description under 4000 characters.";
+    if (leaderName && leaderName.length > 120) fieldErrors.leaderName = "Keep the leader name under 120 characters.";
+    if (contactEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail) || contactEmail.length > 254)) {
+      fieldErrors.contactEmail = "Enter a valid public email address.";
+    }
+    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+      fieldErrors.sortOrder = "Use a whole number between 0 and 9999.";
+    }
+    if (!["placeholder", "verified"].includes(contentStatus)) {
+      return { ok: false, message: "Choose a valid content verification status." };
+    }
+    if (publish && contentStatus !== "verified") {
+      return { ok: false, message: "Verify the ministry details before publishing them." };
+    }
+    if (Object.keys(fieldErrors).length) return { ok: false, fieldErrors };
+
+    const slug = name
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 80);
+    if (!slug) return { ok: false, fieldErrors: { name: "Use a name that can form a public page address." } };
+
+    const duplicate = await queryOne<{ id: string }>(
+      `SELECT id FROM ministries WHERE slug = $1 AND ($2::text IS NULL OR id::text <> $2)`,
+      [slug, id],
+    );
+    if (duplicate) {
+      return { ok: false, fieldErrors: { name: "A ministry with this name already exists. Edit that listing instead." } };
+    }
+
+    let entityId = id;
+    if (id) {
+      const existing = await queryOne<{ id: string }>("SELECT id FROM ministries WHERE id = $1", [id]);
+      if (!existing) return { ok: false, message: "Ministry listing not found." };
+      await q(
+        `UPDATE ministries
+            SET slug = $2, name = $3, summary = $4, body = $5, leader_name = $6,
+                contact_email = $7, is_published = $8, content_status = $9,
+                sort_order = $10, updated_at = now()
+          WHERE id = $1`,
+        [id, slug, name, summary, body, leaderName, contactEmail, publish, contentStatus, sortOrder],
+      );
+    } else {
+      const rows = await q<{ id: string }>(
+        `INSERT INTO ministries
+          (slug, name, summary, body, leader_name, contact_email, is_published, content_status, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id`,
+        [slug, name, summary, body, leaderName, contactEmail, publish, contentStatus, sortOrder],
+      );
+      entityId = rows[0]?.id ?? null;
+    }
+
+    await recordActivity(actor, {
+      action: id ? "ministry.updated" : "ministry.created",
+      entityType: "ministry",
+      entityId: entityId ?? undefined,
+      summary: `${id ? "Updated" : "Created"} ministry “${name}” (${publish ? "published" : "draft"})`,
+    });
+    revalidatePath("/admin/ministries");
+    revalidatePath("/ministries");
+    return { ok: true, message: publish ? "Ministry saved and published." : "Ministry draft saved." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function setMinistryStatus(_prev: OpsState | null, formData: FormData): Promise<OpsState> {
+  try {
+    const actor = await guard("ministries.manage");
+    const id = text(formData, "id");
+    const status = text(formData, "status");
+    if (!id || !["draft", "published"].includes(status)) {
+      return { ok: false, message: "Choose a valid ministry and publication status." };
+    }
+
+    const ministry = await queryOne<{ name: string; content_status: string }>(
+      "SELECT name, content_status FROM ministries WHERE id = $1",
+      [id],
+    );
+    if (!ministry) return { ok: false, message: "Ministry listing not found." };
+    if (status === "published" && ministry.content_status !== "verified") {
+      return { ok: false, message: "Verify the ministry details before publishing them." };
+    }
+
+    const publish = status === "published";
+    await q(
+      "UPDATE ministries SET is_published = $2, updated_at = now() WHERE id = $1",
+      [id, publish],
+    );
+    await recordActivity(actor, {
+      action: publish ? "ministry.published" : "ministry.unpublished",
+      entityType: "ministry",
+      entityId: id,
+      summary: `${publish ? "Published" : "Unpublished"} ministry “${ministry.name}”`,
+    });
+    revalidatePath("/admin/ministries");
+    revalidatePath("/ministries");
+    return { ok: true, message: publish ? "Ministry published." : "Ministry unpublished." };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }

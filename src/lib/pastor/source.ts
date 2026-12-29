@@ -125,87 +125,78 @@ export const DRAFT_SECTIONS: SectionSeed[] = [
     sortOrder: 10,
     factRefs: ["BF-01"],
     body:
-      "Prophet Robert Darko Frimpong is the Founder and Head Pastor of Overcomers Embassy Church International, a church in Sakumono, in the Tema Metropolitan Assembly of the Greater Accra Region, Ghana.\n\nHe leads the church under a single conviction, the one the church repeats everywhere: we are on top. It is not a slogan about circumstance; it is what he preaches about the person who belongs to Christ.",
+      "The supplied church material identifies Prophet Robert Darko Frimpong as the Founder and Head Pastor of Overcomers Embassy Church International. This wording is a supplied draft and has not yet been verified or approved for publication.",
   },
   {
     key: "early-life",
     kind: "chapter",
     heading: "Early life",
     sortOrder: 20,
-    factRefs: ["BF-03", "BF-04"],
+    factRefs: ["BF-03"],
     body:
-      "He was born and raised in Ghana, in Dansoman in the Greater Accra Region, and was brought up by both of his parents.\n\nHe has described his earliest academic years frankly: he calls his early performance average, and credits what came later to discipline rather than to natural advantage.",
+      "The supplied account states that Robert Darko Frimpong was born in Dansoman, Ghana. The detail remains unverified and is included here for review, not as approved public wording.",
   },
   {
     key: "education",
     kind: "chapter",
     heading: "Education",
     sortOrder: 30,
-    factRefs: ["BF-05", "BF-07", "BF-08", "BF-10", "BF-11", "BF-12"],
+    factRefs: ["BF-08", "BF-10", "BF-11"],
     body:
-      "His schooling began in a public school. From Primary Four through Junior High School he placed first or second in his class, and received awards and prizes along the way.\n\nHe attended St. Augustine's College, where he did not speak Ga at home and learned it at school, and he passed the Senior Secondary School Certificate Examination in 1997. He went on to study information technology at tertiary level.\n\nThe institution at which he studied information technology has not been supplied for publication, so it is not named here.",
+      "The supplied account states that he attended St. Augustine's College, learned Ga at school rather than speaking it at home, and passed the SSSCE in 1997. These details require confirmation before they can be included in a public biography.",
   },
   {
-    key: "the-call",
+    key: "ministry-preparation",
     kind: "chapter",
-    heading: "The call to ministry",
+    heading: "Ministry preparation",
     sortOrder: 40,
-    factRefs: ["BF-15", "BF-16", "BF-14", "BF-19", "BF-20", "BF-18"],
+    factRefs: ["BF-15", "BF-16"],
     body:
-      "Before entering full-time ministry he worked in the banking sector. He left that employment to establish the church, after serving in assistant pastoral roles and attending Bible school.\n\nHe describes a period of intensive prayer and fasting as important to his spiritual development, and speaks of an experience involving a white dove and a prophetic encounter as the point at which he recognised the calling of God on his life. These are his own account, reported here as he tells them; they are not presented as verified events, and no date or witness is implied that he did not give.\n\nHe also speaks of receiving ministerial guidance and encouragement to establish the church.",
+      "The supplied account says he worked in the banking sector before leaving employment to establish OECI, and that he served in assistant pastoral roles before establishing the church. The employer, dates and names of the churches have not been supplied.",
   },
   {
-    key: "founding",
-    kind: "chapter",
-    heading: "Founding Overcomers Embassy",
-    sortOrder: 50,
-    factRefs: ["BF-21", "BF-22", "BF-23", "BF-24", "BF-25"],
-    body:
-      "Overcomers Embassy Church International did not begin in a building of its own. The church met first in a park, then in rented premises. An earlier building project was demolished, and the church later secured land and continued developing the place of worship it uses today.\n\nHe attributes the progress and the perseverance to God's help, and speaks of the church's story as one of continuing rather than of arriving.",
-  },
-  {
-    key: "emphasis",
+    key: "ministry-emphasis",
     kind: "emphasis",
-    heading: "What the ministry emphasises",
-    sortOrder: 60,
+    heading: "Ministry emphasis",
+    sortOrder: 50,
     factRefs: ["BF-26"],
     body:
-      "Teaching the Word. Equipping people for ministry. Raising global leaders. Empowering individuals. Restoring hope.\n\nThese five commitments shape what is taught from the pulpit, how people are prepared for service, and what the church believes it is for.",
+      "The supplied material describes the ministry's emphasis as teaching the Word, equipping people for ministry, raising global leaders, empowering individuals and restoring hope. This summary remains subject to confirmation and approval.",
+  },
+  {
+    key: "future-aspirations",
+    kind: "aspiration",
+    heading: "Looking ahead",
+    sortOrder: 60,
+    factRefs: ["BF-27", "BF-28"],
+    body:
+      "The supplied material describes long-term aspirations for OECI branches in different nations and community institutions such as schools and essential services. These are aspirations, not claims that those branches or institutions already exist.",
   },
   {
     key: "vision",
     kind: "vision",
-    heading: "Vision",
+    heading: "Proposed vision",
     sortOrder: 70,
     factRefs: ["BF-29", "BF-31"],
     body:
-      "To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations.\n\nThis wording has been proposed for the church's vision. The site already quotes three aims in the Head Pastor's recorded words; once he approves this statement, the two will be reconciled rather than published side by side as competing statements.",
+      "Proposed vision statement: To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations. This is a draft proposal only, not an approved OECI vision statement. The site already quotes three aims in the Head Pastor's recorded words; those aims must be reconciled by him before any formal vision statement is published.",
   },
   {
     key: "mission",
     kind: "mission",
-    heading: "Mission",
+    heading: "Proposed mission",
     sortOrder: 80,
     factRefs: ["BF-30"],
     body:
-      "To teach the Word of God, equip people for ministry, raise global leaders, and empower individuals and communities to overcome challenges and fulfil their God-given potential.",
-  },
-  {
-    key: "looking-ahead",
-    kind: "aspiration",
-    heading: "Looking ahead",
-    sortOrder: 90,
-    factRefs: ["BF-27", "BF-28"],
-    body:
-      "He speaks of the church's long-term aspiration to plant branches in different nations, and to serve communities through institutions such as schools and essential services.\n\nThese are aspirations, not achievements, and the church describes them as such.",
+      "Proposed mission statement: To teach the Word of God, equip people for ministry, raise global leaders, and empower individuals and communities to overcome challenges and fulfil their God-given potential. This wording is a draft proposal only and has not been approved as OECI's formal mission statement.",
   },
   {
     key: "his-account",
     kind: "testimony",
-    heading: "In his own account",
-    sortOrder: 100,
+    heading: "Personal testimony — draft summary",
+    sortOrder: 90,
     factRefs: ["BF-19", "BF-20"],
     body:
-      "Prophet Robert recalls a season of intensive prayer and fasting as formative for his walk with God, and describes an experience involving a white dove and a prophetic encounter as the moment he recognised the call on his life.\n\nThe church reports this as his account. It is not offered as evidence, and it is not used as a slogan.",
+      "Prophet Robert recalls a period of intensive prayer and fasting as important to his spiritual development. He also describes experiences involving a white dove and a prophetic encounter as part of his recognition of his calling. These are supplied recollections, not independently verified events. This is a draft summary of a personal testimony; the Head Pastor must confirm the exact wording and approve it before publication. It is not evidence or a slogan.",
   },
 ];

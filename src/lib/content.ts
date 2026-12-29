@@ -799,7 +799,7 @@ export async function getGivingChannels() {
   }));
 }
 
-export async function getMinistries() {
+export async function getMinistries(includeDrafts = false) {
   if (previewContentMode()) {
     // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
     return [];
@@ -815,10 +815,16 @@ export async function getMinistries() {
     leader_name: string | null;
     contact_email: string | null;
     content_status: string;
+    is_published: boolean;
+    sort_order: number;
   }>(
     await q(
-      `SELECT id, slug, name, summary, body, leader_name, contact_email, content_status
-         FROM ministries WHERE is_published = true AND content_status = 'verified' ORDER BY sort_order ASC`,
+      `SELECT id, slug, name, summary, body, leader_name, contact_email, content_status,
+              is_published, sort_order
+         FROM ministries
+        WHERE ($1::boolean = true OR (is_published = true AND content_status = 'verified'))
+        ORDER BY sort_order ASC, name ASC`,
+      [includeDrafts],
     ),
   ).map((row) => ({
     id: row.id,
@@ -829,6 +835,8 @@ export async function getMinistries() {
     leaderName: row.leader_name,
     contactEmail: row.contact_email,
     contentStatus: row.content_status,
+    isPublished: row.is_published,
+    sortOrder: row.sort_order,
   }));
 }
 
