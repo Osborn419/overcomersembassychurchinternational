@@ -1618,5 +1618,8 @@
     "dumpTools": "/tmp/pgenv/lib/python3.11/site-packages/pgserver/pginstall/bin"
   },
   "finishedAt": "2026-12-28T23:25:54.652Z",
-  "ok": true
+  "ok": true,
+  "supersededForHostedSupabaseRelease": true,
+  "supersededReason": "Historical synthetic rehearsal treated supabase_admin-owned public objects as controllable by a project owner. Hosted Supabase reserves that role. Do not use this report as release evidence; rerun the corrected rehearsal.",
+  "supersededAt": "2026-12-29"
 }
