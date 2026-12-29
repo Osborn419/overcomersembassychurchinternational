@@ -71,6 +71,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     ...(can(actor, "branches.manage")
       ? [{ href: "/admin/branches", label: "Branches", icon: "map" as const }]
       : []),
+    ...(can(actor, "ministries.manage")
+      ? [{ href: "/admin/ministries", label: "Ministries", icon: "users" as const }]
+      : []),
     ...(canMessages
       ? [
           {
