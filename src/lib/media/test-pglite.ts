@@ -2,13 +2,10 @@
  * Test-only: point the embedded database at a throwaway directory.
  *
  * Imported before anything that touches `@/lib/db` in a test that drives the real
- * store functions. Without this the tests would write into `data/pglite`, which is
- * a developer's working database — a test must never do that.
+ * store functions. Every test file gets its own fixture database: even an explicit
+ * PGLITE_DATA_DIR must not let two concurrently loaded test files insert the same
+ * fixture email or modify each other's data. Cleanup is handled in the test file.
  */
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isolateTestDatabase } from "../../../scripts/lib/test-database.mjs";
 
-if (!process.env.PGLITE_DATA_DIR) {
-  process.env.PGLITE_DATA_DIR = mkdtempSync(join(tmpdir(), "oeci-media-test-"));
-}
+export const testDatabases = isolateTestDatabase(import.meta.url);

@@ -61,6 +61,11 @@ export type Programme = {
   note: string;
   source: ProgrammeSource;
   href: string;
+  /** Administrator-controlled homepage featuring (published records only in practice). */
+  isFeatured: boolean;
+  promotionStartsAt: string | null;
+  promotionEndsAt: string | null;
+  promotionHeadline: string | null;
 };
 
 /** The church's civil date for an instant, as `YYYY-MM-DD`. */
@@ -127,6 +132,10 @@ export function programmeFromEvent(event: EventRecord): Programme | null {
     note: note && note.length > 0 ? note : "The church has published the date. Further details will appear here when they are supplied.",
     source: "published",
     href: `/events/${event.slug}`,
+    isFeatured: Boolean(event.isFeatured),
+    promotionStartsAt: event.promotionStartsAt ?? null,
+    promotionEndsAt: event.promotionEndsAt ?? null,
+    promotionHeadline: event.promotionHeadline?.trim() || null,
   };
 }
 
@@ -136,13 +145,17 @@ export function programmeFromConfirmed(programme: ConfirmedProgramme): Programme
     slug: programme.slug,
     title: programme.title,
     date: programme.date,
-    startsAt: null,
-    endsAt: null,
     timeNote: programme.timeNote,
     venue: programme.venue?.trim() || null,
     note: programme.note,
     source: "confirmed",
     href: `/events/${programme.slug}`,
+    startsAt: programme.startsAt ?? null,
+    endsAt: programme.endsAt ?? null,
+    isFeatured: Boolean(programme.isFeatured),
+    promotionStartsAt: null,
+    promotionEndsAt: null,
+    promotionHeadline: null,
   };
 }
 
@@ -162,9 +175,10 @@ export type MergeOptions = {
 /**
  * The one list every surface shows.
  *
- * Precedence: a confirmed overlay entry wins over an event with the same slug,
- * because the overlay is the church's own wording. A published event that is
- * already represented is not listed twice, and a past programme drops out.
+ * Precedence: a published event wins over a confirmed overlay entry with the
+ * same slug or the same date+title, because the published record is the
+ * editable source of truth (see the loop comment). Nothing is listed twice,
+ * and a past programme drops out.
  */
 export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
   const from = options.from ?? todayInChurchTime();
@@ -173,14 +187,14 @@ export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
   const seenSlugs = new Set<string>();
   const seenDated = new Set<string>();
 
-  for (const entry of confirmed) {
-    if (entry.date < from) continue;
-    if (seenSlugs.has(entry.slug)) continue;
-    seenSlugs.add(entry.slug);
-    seenDated.add(`${entry.date}|${titleKey(entry.title)}`);
-    list.push(programmeFromConfirmed(entry));
-  }
-
+  /*
+   * Published records first: a programme the church has published through
+   * /admin/events is the editable source of truth. The confirmed overlay is
+   * only the fallback for a programme not yet published (and for the
+   * no-database preview). This is what makes the 31st Night Service — seeded
+   * as a published record by migration 015 — changeable in the admin with no
+   * code change: the overlay entry for the same slug/date+title is skipped.
+   */
   for (const event of options.events ?? []) {
     const programme = programmeFromEvent(event);
     if (!programme) continue;
@@ -193,9 +207,57 @@ export function mergeProgrammes(options: MergeOptions = {}): Programme[] {
     list.push(programme);
   }
 
+  for (const entry of confirmed) {
+    if (entry.date < from) continue;
+    if (seenSlugs.has(entry.slug)) continue;
+    const key = `${entry.date}|${titleKey(entry.title)}`;
+    if (seenDated.has(key)) continue;
+    seenSlugs.add(entry.slug);
+    seenDated.add(key);
+    list.push(programmeFromConfirmed(entry));
+  }
+
   return list.sort(
     (a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.slug.localeCompare(b.slug),
   );
+}
+
+/**
+ * Whether a programme's promotion window currently covers `now`.
+ * No window means the administrator's featured flag alone decides.
+ * Invalid window bounds are treated as "no bound" rather than hiding a
+ * programme the church meant to feature — the bounds are validated on save.
+ */
+export function promotionActive(programme: Programme, now: Date = new Date()): boolean {
+  const t = now.getTime();
+  if (programme.promotionStartsAt) {
+    const start = Date.parse(programme.promotionStartsAt);
+    if (!Number.isNaN(start) && t < start) return false;
+  }
+  if (programme.promotionEndsAt) {
+    const end = Date.parse(programme.promotionEndsAt);
+    if (!Number.isNaN(end) && t >= end) return false;
+  }
+  return true;
+}
+
+/** Share only the approved programme's active promotion copy, on both surfaces. */
+export function activePromotionHeadline(programme: Programme, now: Date): string | null {
+  return programme.source === "published" && programme.isFeatured && promotionActive(programme, now)
+    ? programme.promotionHeadline
+    : null;
+}
+
+/**
+ * The programme to lead the homepage promotion area with: the soonest
+ * actively-featured programme, falling back to the next programme overall.
+ */
+export function featuredProgramme(
+  list: readonly Programme[],
+  now: Date = new Date(),
+): Programme | null {
+  const featured = list.filter((p) => p.isFeatured && promotionActive(p, now));
+  return featured[0] ?? list[0] ?? null;
 }
 
 /** The next programme, or `null`. */

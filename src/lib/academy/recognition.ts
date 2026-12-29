@@ -3,8 +3,8 @@
  *
  * collecting → pending_approval → approved → published
  *
- * Nothing is announced publicly until the Head Pastor (SUPER ADMIN) approves it.
- * Only then are winners made visible on the public site and certificates issued.
+ * After Head Pastor approval, the notice goes to the signed-in members' portal
+ * and certificates are issued. The ranking preference is not open-web consent.
  */
 import { q, queryOne } from "@/lib/db";
 import { recordActivity } from "@/lib/audit";
@@ -230,10 +230,11 @@ export async function publishCycle(
     );
   }
 
-  // Publish a matching church announcement.
+  // The open website must not render recognition notices, even legacy ones
+  // that used to be saved with audience='public'.
   await q(
     `INSERT INTO announcements (title, body, importance, category, audience, is_published, publish_at, created_by)
-     VALUES ($1, $2, 'high', 'recognition', 'public', true, now(), $3)`,
+     VALUES ($1, $2, 'high', 'recognition', 'members', true, now(), $3)`,
     [`Monthly Recognition — ${periodLabel(period)}`, announcement, actor.id],
   );
 

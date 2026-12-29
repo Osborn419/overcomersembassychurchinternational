@@ -5,6 +5,7 @@ import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Avatar } from "@/components/ui";
+import { badgeLabel, badgeText } from "@/lib/nav-badge";
 
 export interface NavItem {
   href: string;
@@ -103,18 +104,23 @@ export function AreaShell({
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
-                      active ? "bg-ink text-white" : "text-muted hover:bg-subtle hover:text-fg"
+                      active ? "bg-accent text-accent-fg" : "text-muted hover:bg-subtle hover:text-fg"
                     }`}
                   >
                     <NavIcon name={item.icon} />
                     <span className="flex-1">{item.label}</span>
-                    {item.badge ? (
+                    {badgeText(item.badge) ? (
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                          active ? "bg-white/20 text-white" : "bg-gold/20 text-gold-deep"
+                        /* Gold-on-gold: the active badge sits on the accent pill, so it
+                           tints with the accent foreground token in both themes. */
+                        className={`min-w-[1.25rem] rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold tabular-nums ${
+                          active
+                            ? "bg-[color-mix(in_oklab,var(--t-accent-fg)_25%,transparent)] text-accent-fg"
+                            : "bg-gold/20 text-gold-deep"
                         }`}
+                        aria-label={badgeLabel(item.badge) ?? undefined}
                       >
-                        {item.badge}
+                        {badgeText(item.badge)}
                       </span>
                     ) : null}
                   </Link>

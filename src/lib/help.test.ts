@@ -12,7 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { CHURCH, GIVING_ACCOUNTS } from "./church";
-import { HELP_AREAS, allTutorials, helpArea, tutorialHasVideo } from "./help";
+import { HELP_AREAS, allTutorials, helpArea } from "./help";
 import { resolveVideoEmbed, safeExternalUrl } from "./video";
 
 const AUDIENCES = ["visitors", "members", "administrators"] as const;
@@ -25,8 +25,6 @@ function readerText(): string {
     for (const tutorial of area.tutorials) {
       parts.push(tutorial.title, tutorial.summary, tutorial.ifStuck);
       for (const step of tutorial.steps) parts.push(step.text);
-      if (tutorial.screenshot) parts.push(tutorial.screenshot.subject);
-      if (tutorial.video.status === "not_recorded") parts.push(tutorial.video.plannedTitle);
     }
   }
   return parts.join("\n");
@@ -51,7 +49,7 @@ test("the centre has exactly the three audiences, in order", () => {
 test("every audience has tutorials, and no tutorial has fewer than three steps", () => {
   assert.equal(HELP_AREAS.length, 3);
   const tutorials = allTutorials();
-  assert.equal(tutorials.length, 21);
+  for (const area of HELP_AREAS) assert.ok(area.tutorials.length > 0, area.audience);
 
   for (const tutorial of tutorials) {
     assert.ok(tutorial.steps.length >= 3, `${tutorial.id} has too few steps`);
@@ -87,29 +85,16 @@ test("no tutorial publishes a URL as text", () => {
   assert.equal(/https?:\/\//i.test(readerText()), false);
 });
 
-test("no video is claimed before it exists, and any real one must pass the allow-list", () => {
+test("guides omit unfinished media and do not teach features that are not available", () => {
+  const text = readerText();
+  assert.doesNotMatch(text, /planned:|screenshot to follow|use the reset link|search the list by title|portal-only|open sermons in the administration area/i);
+  assert.equal(allTutorials().some(({ id }) => id === "use-the-assistant"), false);
   for (const tutorial of allTutorials()) {
-    assert.equal(tutorialHasVideo(tutorial), false, `${tutorial.id} claims a recording`);
-
-    if (tutorial.video.status === "recorded") {
-      const embed = resolveVideoEmbed(tutorial.video.url);
-      assert.ok(embed, `${tutorial.id} has an invalid recording URL`);
-      assert.equal(embed.provider, tutorial.video.provider);
-      continue;
-    }
-
-    assert.equal(tutorial.video.status, "not_recorded", tutorial.id);
-    assert.ok(tutorial.video.plannedTitle.length > 0);
-    assert.ok(tutorial.video.reason.includes("written steps"));
+    assert.equal("video" in tutorial, false);
+    assert.equal("screenshot" in tutorial, false);
   }
-});
-
-test("no screenshot is faked with stock imagery", () => {
-  for (const tutorial of allTutorials()) {
-    if (!tutorial.screenshot) continue;
-    assert.equal(tutorial.screenshot.status, "not_supplied");
-    assert.ok(tutorial.screenshot.subject.length > 5);
-  }
+  assert.match(text, /there is no self-service reset/i);
+  assert.match(text, /contact the church office for help/i);
 });
 
 test("the administrator area is a public-page boundary, not a security manual", () => {

@@ -74,7 +74,7 @@ export default async function ActivityAdminPage({
                     {entry.actor_name ?? "System"}
                     <span className="block text-[10.5px] text-muted">{entry.actor_role ?? "—"}</span>
                   </td>
-                  <td className="font-mono text-[11px] text-ink/80">{entry.action}</td>
+                  <td className="font-mono text-[11px] text-muted">{entry.action}</td>
                   <td className="text-[11.5px] text-muted">{entry.summary ?? "—"}</td>
                 </tr>
               ))}

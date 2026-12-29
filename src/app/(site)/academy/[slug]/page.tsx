@@ -2,14 +2,20 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { Blocks } from "@/components/content/blocks";
 import { AttemptStarter } from "@/components/academy/attempt-starter";
 import { ReadingProgress } from "@/components/academy/reading-progress";
-import { Badge, ButtonLink, Notice } from "@/components/ui";
+import { Badge, ButtonLink } from "@/components/ui";
+import { SampleTeachingNotice } from "@/components/academy/sample-teaching-notice";
+import { isSampleTeaching } from "@/lib/academy/provenance";
 import { getTeachingBySlug } from "@/lib/content";
 import { markdownToBlocks } from "@/lib/blocks";
 import { getActor } from "@/lib/auth/session";
 import { q, queryOne } from "@/lib/db";
+import { getAudioForTeachingSlug } from "@/lib/audio";
+import { AudioPlayerCard } from "@/components/audio/audio-player";
 
 export const dynamic = "force-dynamic";
 
@@ -21,30 +27,41 @@ export async function generateMetadata({
   const { slug } = await params;
   const teaching = await getTeachingBySlug(slug).catch(() => null);
   if (!teaching) return { title: "Teaching not found" };
-  return {
+  return publicPageMetadata({
     title: teaching.title,
     description: teaching.summary ?? undefined,
-  };
+    path: `/academy/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function TeachingPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const teaching = await getTeachingBySlug(slug);
+  const linkedAudio = teaching ? await getAudioForTeachingSlug(slug).catch(() => []) : [];
   if (!teaching) notFound();
 
   const actor = await getActor().catch(() => null);
 
   const myBest = actor && teaching.quiz
     ? await queryOne<{ best: number; attempts: number }>(
-        `SELECT MAX(score_percent)::int AS best, COUNT(*)::int AS attempts
-           FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status IN ('submitted','expired')`,
+        `SELECT best_score_percent AS best, attempt_count AS attempts
+           FROM quiz_best_scores WHERE profile_id = $1 AND quiz_id = $2`,
+        [actor.id, teaching.quiz.id],
+      )
+    : null;
+
+  const myAttemptsUsed = actor && teaching.quiz
+    ? await queryOne<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM attempts WHERE profile_id = $1 AND quiz_id = $2`,
         [actor.id, teaching.quiz.id],
       )
     : null;
 
   const lastResult = actor && teaching.quiz
     ? await queryOne<{ id: string }>(
-        `SELECT id FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status = 'submitted'
+        `SELECT id FROM attempts WHERE profile_id = $1 AND quiz_id = $2 AND status IN ('submitted','expired')
+          AND score_percent IS NOT NULL
           ORDER BY submitted_at DESC LIMIT 1`,
         [actor.id, teaching.quiz.id],
       )
@@ -61,6 +78,12 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Teaching Academy", path: "/academy" },
+          { name: teaching.title, path: `/academy/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={teaching.series ?? "Teaching"}
         title={teaching.title}
@@ -101,22 +124,24 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
 
       <div className="container-page grid gap-10 py-14 lg:grid-cols-[minmax(0,1fr)_320px]">
         <article className="min-w-0">
-          <Blocks blocks={blocks} />
-
-          {teaching.contentStatus === "placeholder" && (
-            <div className="mt-8">
-              <Notice tone="warning" title="Draft content">
-                This teaching has not yet been approved by the Quiz Administrator. It is visible
-                here for review only.
-              </Notice>
-            </div>
+          {isSampleTeaching(slug) && <div className="mb-8"><SampleTeachingNotice /></div>}
+          {linkedAudio.length > 0 && (
+            <section className="mb-8" data-testid="teaching-linked-audio">
+              <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this teaching</h2>
+              <div className="mt-4 space-y-4">
+                {linkedAudio.map((recording) => (
+                  <AudioPlayerCard key={recording.id} recording={recording} />
+                ))}
+              </div>
+            </section>
           )}
+          <Blocks blocks={blocks} />
 
           {teaching.quiz && (
             <section id="assessment" className="mt-12 scroll-mt-32">
               <div className="card overflow-hidden">
                 <div className="border-b border-rule bg-subtle px-6 py-5">
-                  <p className="eyebrow">Assessment</p>
+                  <p className="eyebrow">{isSampleTeaching(slug) ? "Sample assessment" : "Assessment"}</p>
                   <h2 className="mt-1.5 font-display text-xl text-fg">{teaching.quiz.title}</h2>
                   {teaching.quiz.instructions && (
                     <p className="mt-2 text-[13px] leading-relaxed text-muted">
@@ -172,7 +197,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
                         quizId={teaching.quiz.id}
                         slug={teaching.slug}
                         maxAttempts={teaching.quiz.max_attempts}
-                        usedAttempts={myBest?.attempts ?? 0}
+                        usedAttempts={myAttemptsUsed?.count ?? 0}
                       />
                     ) : (
                       <div className="flex flex-wrap items-center gap-3">
@@ -225,7 +250,7 @@ export default async function TeachingPage({ params }: { params: Promise<{ slug:
             {teaching.scriptureRefs.length > 0 && (
               <ul className="mt-3 space-y-1.5">
                 {teaching.scriptureRefs.map((reference) => (
-                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-ink/80">
+                  <li key={reference} className="flex items-center gap-2 text-[12.5px] text-muted">
                     <span className="h-1 w-1 rounded-full bg-gold" />
                     {reference}
                   </li>

@@ -19,8 +19,6 @@ export const CHURCH = {
   headPastor: {
     name: "Prophet Robert Darko Frimpong",
     title: "Head Pastor",
-    /** PLACEHOLDER — no biography has been supplied. Nothing is invented in its place. */
-    biographyStatus: "pending_verification" as const,
   },
   /**
    * The public site is deployed on Vercel and has no custom domain yet. Nothing
@@ -65,6 +63,19 @@ export const DAY_NAMES = [
   "Friday",
   "Saturday",
 ] as const;
+
+/**
+ * Day of week is stored **1-based everywhere** — `1` is Sunday, `7` is Saturday —
+ * matching `WeeklyService.dayOfWeek` and the `service_patterns.day_of_week` column.
+ *
+ * `DAY_NAMES` is zero-based, so indexing it directly with a stored value is how
+ * the Sunday service once rendered as "Monday". Use this helper instead of doing
+ * the arithmetic at the call site.
+ */
+export function dayName(dayOfWeek: number | null | undefined): string {
+  if (dayOfWeek == null || !Number.isInteger(dayOfWeek) || dayOfWeek < 1 || dayOfWeek > 7) return "";
+  return DAY_NAMES[dayOfWeek - 1];
+}
 
 export type WeeklyService = {
   /** Stable key, used for anchors and tests. */
@@ -165,63 +176,66 @@ export type PlaceholderNotice = {
 };
 
 /**
- * Information the church has not supplied yet.
+ * Information the church will announce in due course.
  *
- * This is an inventory of gaps, not a queue of approvals: the site shows an empty
- * state for each rather than inventing a value. Nothing here is waiting on the
- * church to approve something it already sent.
+ * Public wording only: these strings are shown to visitors, so each notice is
+ * written in the site's own voice — never as a project-management status. The
+ * church's confirmed content is already published; these are the fields that
+ * are still to be announced, and nothing is invented to fill them.
  */
 export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
   logo: {
-    subject: "High-resolution logo",
+    subject: "Source artwork for the mark",
     needs:
-      "The official mark is in use. A vector (SVG) or 1200px+ version is still needed for PWA icons, social previews and large display use.",
+      "The mark is vector and every icon, launcher image and social card is generated from it, so " +
+      "nothing is blocked. If the church holds the designer's original file — an SVG, EPS or AI " +
+      "document, or a 1200px+ raster — sending it would let the drawn vector be checked against the " +
+      "source it was rebuilt from.",
   },
   pastorProfile: {
     subject: "Head Pastor's biography",
     needs:
-      "Approved biography, calling, ministry history and any official quotes. Photography is supplied; the written biography is not.",
+      "The Head Pastor's profile is shared on the site. A fuller biography will be published here as it is confirmed by the church.",
   },
   branches: {
-    subject: "Branch locations & GPS",
+    subject: "Location details",
     needs:
-      "Verified street addresses and GPS coordinates for the headquarters and every branch.",
+      "The church's single current location is published here with its verified map location. Further locations will be announced as they are established.",
   },
   serviceTimes: {
-    subject: "Branch-level service schedules",
+    subject: "Service times for further locations",
     needs:
-      "The headquarters schedule on this site is confirmed. Times for each branch are still needed.",
+      "The current location's weekly schedule on this site is confirmed. Times for any further location will be published as soon as they are announced.",
   },
   beliefs: {
-    subject: "Approved vision, mission & beliefs statement",
+    subject: "Vision, mission & beliefs",
     needs:
-      "The three vision aims are quoted on this page exactly as the Head Pastor spoke them. " +
-      "A formal written statement of the vision and mission, the core values, and the church's " +
-      "own statement of faith have not been supplied, so none is published.",
+      "The church's approved public vision aims are published here. A fuller statement of the vision, mission and statement of faith will be shared as it is confirmed.",
   },
   ministries: {
     subject: "Ministries & departments",
-    needs: "The official list of ministries, their leaders and contact persons.",
+    needs:
+      "The church's ministries and their leaders are published as they are confirmed by the church.",
   },
   media: {
-    subject: "Official media & social accounts",
-    needs: "Verified YouTube, Facebook, Instagram, TikTok, X and podcast links.",
+    subject: "Official media channels",
+    needs:
+      "The church's official media and social channels are shared here as they are confirmed, so a visitor is always sent to the right place.",
   },
   giving: {
     subject: "Other giving methods",
     needs:
-      "The two approved MTN Mobile Money accounts are published. Bank transfer, card and " +
-      "international giving methods have not been supplied.",
+      "The two approved MTN Mobile Money accounts are published here. Any further giving methods will be added as they are confirmed by the church.",
   },
   contact: {
     subject: "Postal address",
     needs:
-      "The official email, telephone and WhatsApp number are published. A postal " +
-      "address has not been supplied.",
+      "The church's email, telephone and WhatsApp number are published here. A postal address will be added when it is confirmed.",
   },
   events: {
     subject: "Events & programmes",
-    needs: "Confirmed programme calendar, venues and registration requirements.",
+    needs:
+      "Confirmed programmes are published on this site as they are announced.",
   },
 };
 
@@ -248,7 +262,7 @@ export const NAVIGATION = {
     { href: "/sermons", label: "Sermons" },
     { href: "/events", label: "Events" },
     { href: "/academy", label: "Academy" },
-    { href: "/branches", label: "Branches" },
+    { href: "/branches", label: "Our Location" },
     { href: "/visit", label: "New Here" },
     { href: "/contact", label: "Contact" },
   ],
@@ -257,9 +271,8 @@ export const NAVIGATION = {
       heading: "Church",
       links: [
         { href: "/about", label: "About Us" },
-        { href: "/about#vision", label: "Vision & Mission" },
-        { href: "/about#beliefs", label: "What We Believe" },
-        { href: "/about#head-pastor", label: "Head Pastor" },
+        { href: "/about#vision", label: "Our Vision" },
+        { href: "/about/pastor", label: "Head Pastor" },
         { href: "/ministries", label: "Ministries" },
       ],
     },
@@ -267,6 +280,7 @@ export const NAVIGATION = {
       heading: "Grow",
       links: [
         { href: "/sermons", label: "Sermons" },
+        { href: "/audio", label: "Audio Library" },
         { href: "/academy", label: "Teaching Academy" },
         { href: "/leaderboard", label: "Monthly Recognition" },
         { href: "/events", label: "Events" },
@@ -276,7 +290,7 @@ export const NAVIGATION = {
       heading: "Connect",
       links: [
         { href: "/visit", label: "Plan a Visit" },
-        { href: "/branches", label: "Branches" },
+        { href: "/branches", label: "Our Location" },
         { href: "/contact", label: "Contact" },
         { href: "/help", label: "Help & Tutorials" },
         { href: "/help#video-tutorial", label: "Website Video Guide" },

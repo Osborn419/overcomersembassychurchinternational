@@ -57,7 +57,7 @@ export default async function RecognitionAdminPage({
           <h1 className="font-display text-2xl text-fg">Monthly recognition</h1>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted">
             Collect → prepare → approve → publish. Only the Head Pastor may approve and publish, and
-            nothing is public until the final step.
+            the announcement stays in the members&rsquo; portal.
           </p>
           <p className="mt-2 text-[12px] text-muted">
             Eligibility threshold: <strong>{threshold} points</strong> (set in Settings). Members who
@@ -107,7 +107,7 @@ export default async function RecognitionAdminPage({
                 <span
                   key={stage}
                   className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide ${
-                    done ? "bg-ink text-white" : "bg-subtle text-muted"
+                    done ? "bg-accent text-accent-fg" : "bg-subtle text-muted"
                   }`}
                 >
                   {stage.replace("_", " ")}
@@ -180,7 +180,7 @@ export default async function RecognitionAdminPage({
       </div>
 
       <section className="card p-5">
-        <h2 className="text-[13px] font-semibold text-fg">3 · Publish the official announcement</h2>
+        <h2 className="text-[13px] font-semibold text-fg">3 · Publish in the members’ portal</h2>
         {!isSuper ? (
           <div className="mt-4">
             <Notice tone="warning">Publishing requires the Head Pastor (Super Admin) account.</Notice>

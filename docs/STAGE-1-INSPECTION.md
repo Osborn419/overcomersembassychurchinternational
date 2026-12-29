@@ -119,6 +119,12 @@ attempts and scoring); WordPress/Wix (cannot meet the quiz-integrity or RBAC req
 | 9 | Payment gateway (Paystack/Flutterwave — Ghana-appropriate) | Card/mobile-money giving | **blocked; do not integrate yet** |
 | 10 | Daily backup + PITR on the database | Recovery | to be enabled with the database |
 
+> **Correction (2026-12-03).** The project runs on **Supabase Free**, which has no automated backups
+> and no PITR. Row 10 and the "daily backups + PITR" remarks elsewhere in this document describe the
+> intended target, not the current state. The procedure that actually exists is the manual encrypted
+> export and restore drill in `docs/OPERATIONS.md` § Backups, which exports schema `public` only and
+> must never be described as a full-project backup.
+
 ---
 
 ## 4. Database design

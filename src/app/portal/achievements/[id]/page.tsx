@@ -51,15 +51,15 @@ export default async function CertificatePage({ params }: { params: Promise<{ id
       </div>
 
       <div className="mx-auto max-w-3xl overflow-hidden rounded-2xl border border-[color-mix(in oklab,var(--color-gold) 45%,var(--t-surface))] bg-surface shadow-[0_20px_60px_-30px_rgba(7,11,22,0.35)] print:shadow-none">
-        <div className="relative bg-ink px-8 py-10 text-center text-white">
+        <div className="relative bg-band px-8 py-10 text-center text-band-fg">
           <div className="grain absolute inset-0" />
           <div className="absolute inset-x-8 bottom-0 h-px bg-gradient-to-r from-transparent via-gold to-transparent" />
           <div className="relative flex flex-col items-center">
-            <LogoMark size={54} className="text-white" />
-            <p className="mt-5 text-[9.5px] font-semibold uppercase tracking-[0.34em] text-gold-soft">
+            <LogoMark size={54} className="text-band-fg" />
+            <p className="mt-5 text-[9.5px] font-semibold uppercase tracking-[0.34em] text-band-accent">
               {CHURCH.name}
             </p>
-            <p className="mt-1 text-[8.5px] uppercase tracking-[0.3em] text-white/60">
+            <p className="mt-1 text-[8.5px] uppercase tracking-[0.3em] text-band-muted">
               {CHURCH.motto}
             </p>
           </div>

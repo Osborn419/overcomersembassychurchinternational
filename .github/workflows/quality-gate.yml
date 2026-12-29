@@ -1,0 +1,52 @@
+name: Quality gate
+
+# Always-on repository gate for pull requests and main pushes.
+# Deliberately has no path filters: a change that skips every specialised
+# workflow must still prove the lockfile, types, tests and production build.
+# Uses only GitHub-hosted runners and the repository's existing npm packages;
+# no paid service, secret or external account is required.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  PGLITE_DATA_DIR: /tmp/oeci-quality-pglite
+  OECI_ALLOW_PGLITE: "1"
+  NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+  OECI_PUBLIC_PHOTOGRAPHS: "0"
+
+jobs:
+  quality:
+    name: Quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies from the lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript
+        run: npm run typecheck
+
+      - name: Full automated tests
+        run: npm test
+
+      - name: Prepare an isolated local database for the build
+        run: npm run db:migrate
+
+      - name: Production-mode build
+        run: npm run build

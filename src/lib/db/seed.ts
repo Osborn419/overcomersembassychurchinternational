@@ -139,7 +139,6 @@ async function seedSettings(): Promise<boolean> {
   await setSetting("reporting.timezone", CHURCH.defaultTimezone);
   await setSetting("scoring.rules", DEFAULT_SCORING_RULES);
   await setSetting("recognition.minimumPoints", 10);
-  await setSetting("recognition.publicByDefault", false);
   await setSetting("privacy.leaderboardOptIn", true);
   await setSetting("registrations.open", true);
   await setSetting("branding.direction", {
@@ -261,8 +260,6 @@ async function seedPages(): Promise<boolean> {
           "A family where every person is known, cared for and prayed for.",
           "A mission that reaches Ghana and the nations.",
         ] },
-        { type: "h2", text: "History" },
-        { type: "note", text: "The church has not supplied its history yet. We have deliberately not published dates, founding details or milestones rather than invent them." },
       ],
     },
     {
@@ -347,13 +344,16 @@ async function seedBranches(): Promise<boolean> {
   );
   const branchId = rows[0]?.id;
 
-  // Confirmed service times. day_of_week uses 0 = Sunday (JavaScript convention).
-  // Wednesday is recorded as the "Midweek Service" the branch already listed.
+  // Confirmed service times. day_of_week is 1 = Sunday … 7 = Saturday, the
+  // convention `dayName()` in src/lib/church.ts reads (0/3 here once rendered
+  // the Sunday service with a blank day and the Wednesday midweek as "Tuesday",
+  // which published the wrong day on /services, /branches, /live and the
+  // programme pages). Wednesday is the "Midweek Service" the branch lists.
   await q(
     `INSERT INTO service_times (branch_id, label, day_of_week, start_time, end_time,
                                timezone, description, is_published, content_status, sort_order)
-     VALUES ($1, 'Sunday Service', 0, '08:20', '10:30', 'Africa/Accra', $2, true, 'verified', 10),
-            ($1, 'Midweek Service', 3, '19:20', '21:00', 'Africa/Accra', $3, true, 'verified', 20)`,
+     VALUES ($1, 'Sunday Service', 1, '08:20', '10:30', 'Africa/Accra', $2, true, 'verified', 10),
+            ($1, 'Midweek Service', 4, '19:20', '21:00', 'Africa/Accra', $3, true, 'verified', 20)`,
     [
       branchId,
       "Our main weekly gathering: worship, the Word and prayer.",

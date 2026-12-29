@@ -89,7 +89,7 @@ export default async function ContentAdminPage({
                 <a
                   href={`/admin/content?slug=${page.slug}`}
                   className={`block px-4 py-2.5 text-[12.5px] hover:bg-subtle ${
-                    selected?.slug === page.slug ? "bg-subtle font-semibold text-fg" : "text-ink/80"
+                    selected?.slug === page.slug ? "bg-subtle font-semibold text-fg" : "text-muted"
                   }`}
                 >
                   <span className="flex items-center justify-between gap-2">

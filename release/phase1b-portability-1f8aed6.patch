@@ -1,0 +1,105 @@
+diff --git a/src/lib/db/pglite-target.test.ts b/src/lib/db/pglite-target.test.ts
+index ae2f148..3651c84 100644
+--- a/src/lib/db/pglite-target.test.ts
++++ b/src/lib/db/pglite-target.test.ts
+@@ -12,6 +12,7 @@
+  */
+ import { test } from "node:test";
+ import assert from "node:assert/strict";
++import { isAbsolute, resolve } from "node:path";
+ import {
+   assertEmbeddedSession,
+   assertSafePgliteTarget,
+@@ -59,7 +60,10 @@ function fakeLiveCluster(pid = 4242) {
+ test("a plain directory is resolved to an absolute filesystem path", () => {
+   const t = classifyTarget("./data/pglite");
+   assert.equal(t.kind, "filesystem");
+-  assert.ok(t.path.startsWith("/"), t.path);
++  // `isAbsolute`, not `startsWith("/")`: on Windows the resolved path starts with a
++  // drive letter (`C:\\...`), and the old assertion failed there for a reason that
++  // had nothing to do with the guard.
++  assert.ok(isAbsolute(t.path), t.path);
+ });
+ 
+ test("memory and idb URIs are recognised as non-durable", () => {
+@@ -84,6 +88,23 @@ test("production segments are matched as whole segments only", () => {
+   assert.equal(productionSegment("/srv/prd/pgdata"), "prd");
+ });
+ 
++test("production segments are found whichever separator the path uses", () => {
++  // Windows paths arrive with backslashes, and operators paste them with forward
++  // slashes. Splitting on `sep` alone made `C:/srv/prod/pgdata` a single segment,
++  // so the guard passed a production path on Linux and on Windows alike.
++  assert.equal(productionSegment("C:\\srv\\prod\\pgdata"), "prod");
++  assert.equal(productionSegment("C:/srv/prod/pgdata"), "prod");
++  assert.equal(productionSegment("D:\\apps\\live\\db"), "live");
++  assert.equal(productionSegment("D:/apps/live/db"), "live");
++  // Mixed separators, because that is what a half-copied env value looks like.
++  assert.equal(productionSegment("C:\\srv/prod/pgdata"), "prod");
++  assert.equal(productionSegment("C:\\srv/live\\db"), "live");
++  // And the whole-segment rule still holds on both, in both directions.
++  assert.equal(productionSegment("C:\\Users\\prodriguez\\db"), null);
++  assert.equal(productionSegment("C:/Users/prodriguez/db"), null);
++  assert.equal(productionSegment("C:\\srv\\product-tools\\db"), null);
++});
++
+ test("a path that merely contains the letters 'prod' is NOT treated as production", () => {
+   // The old /prod/i test refused all three of these. That was the bug.
+   assert.equal(productionSegment("/home/prodriguez/dev/oeci-db"), null);
+@@ -104,13 +125,20 @@ test("a missing directory is refused, because PGlite would create an empty one",
+   );
+ });
+ 
++/** Resolved once, the same way the guard resolves an env value. */
++const notACluster = resolve("/tmp/not-a-cluster");
++
+ test("an existing directory that is not a Postgres data directory is refused", () => {
+   assert.throws(
+     () =>
+-      assertSafePgliteTarget("/tmp/not-a-cluster", {
++      assertSafePgliteTarget(notACluster, {
+         env: cleanEnv,
+         probe: {
+-          exists: (path) => path.endsWith("/tmp/not-a-cluster"), // exists, but no PG files
++          // Compare against the same resolved path the guard sees. The old
++          // `endsWith("/tmp/not-a-cluster")` matched nothing on Windows, so this case
++          // failed there as "does not exist" instead of "not a Postgres data
++          // directory" — a different rule, and a false failure.
++          exists: (path) => path === notACluster,
+           isDirectory: () => true,
+           pidLine: () => null,
+         },
+diff --git a/src/lib/db/pglite-target.ts b/src/lib/db/pglite-target.ts
+index 44d4651..14a2121 100644
+--- a/src/lib/db/pglite-target.ts
++++ b/src/lib/db/pglite-target.ts
+@@ -76,7 +76,12 @@ export function classifyTarget(raw: string): ResolvedTarget {
+  * Returns the offending segment so the error can name it.
+  */
+ export function productionSegment(path: string): string | null {
+-  for (const segment of path.split(sep)) {
++  // Split on BOTH separators, never on `sep` alone: `sep` is the backslash on
++  // Windows, so a path written with forward slashes — `C:/srv/prod/pgdata`,
++  // exactly what an operator pastes into an env file — used to arrive as one
++  // unsplit segment and slip past this guard. The check must see the same
++  // segments on every platform.
++  for (const segment of path.split(/[\\/]+/)) {
+     if (PRODUCTION_SEGMENTS.test(segment)) return segment;
+   }
+   return null;
+diff --git a/src/lib/site-video.test.ts b/src/lib/site-video.test.ts
+index c5e7770..f2ed9f2 100644
+--- a/src/lib/site-video.test.ts
++++ b/src/lib/site-video.test.ts
+@@ -52,7 +52,10 @@ test("every chapter starts inside the video and in order", () => {
+ test("the captions file is WebVTT and the SRT is SRT", () => {
+   const vtt = readFileSync(join(PUBLIC, "media/ocei-website-tutorial.vtt"), "utf8");
+   const srt = readFileSync(join(PUBLIC, "media/ocei-website-tutorial.srt"), "utf8");
+-  assert.match(vtt, /^WEBVTT\n/);
++  // WebVTT requires a line ending after the header. `\r?` because a Windows checkout
++  // may have converted the file to CRLF, where `^WEBVTT\n` never matches — a false
++  // failure about a caption file that is perfectly valid.
++  assert.match(vtt, /^WEBVTT\r?\n/);
+   assert.match(vtt, /00:\d{2}:\d{2}\.\d{3} --> /);
+   assert.match(srt, /00:\d{2}:\d{2},\d{3} --> /);
+   // The captions must cover the tour, not a fragment of it.

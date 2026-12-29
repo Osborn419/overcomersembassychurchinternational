@@ -57,7 +57,7 @@ Only two transformations are made, and neither changes his meaning:
 | --- | --- | --- |
 | "to equip people into ministry" | **To equip people into ministry** | About → Vision, aim 1 |
 | "to raise global leaders" | **To raise global leaders** | About → Vision, aim 2 |
-| "to make the hopeless hope" | *No editorial version published.* Shown exactly as spoken. | About → Vision, aim 3 |
+| "to make the hopeless hope" | **To bring hope to the hopeless.** (authorised by the church owner; the recorded phrase is retained in `src/lib/vision.ts` for traceability) | About → Vision, aim 3; Church Assistant |
 | "The Word of Faith" | **The Word of Faith** | About → Vision, "The ministry medium" |
 | "Where the empowerment will take over by the Word of Faith" | Quoted, unaltered | About → Vision, under the ministry medium |
 
@@ -65,14 +65,14 @@ Only two transformations are made, and neither changes his meaning:
 
 | Expression | Why it is unclear | What was done |
 | --- | --- | --- |
-| "to make the hopeless hope" | Not standard English. It could mean "to give hope to the hopeless", "to make the hopeless into hopeful people", or "to make hope where there was none". The excerpt does not settle it. | Published **as spoken**, labelled *Awaiting his confirmation*, with the proposed reading offered as a proposal only. It is not presented as his wording or as doctrine. |
+| "to make the hopeless hope" | Not standard English. It could mean "to give hope to the hopeless", "to make the hopeless into hopeful people", or "to make hope where there was none". The excerpt does not settle it. | **Resolved.** The church owner authorised the rephrasing "To bring hope to the hopeless." The public site and the Church Assistant publish that wording; the recorded phrase remains in `src/lib/vision.ts` as the source of record. |
 | "Where the empowerment will take over by the Word of Faith" | The grammar is ambiguous ("take over" what, and "by" or "through"?). It may be a slogan with deliberate phrasing, which must not be "corrected". | Quoted exactly, marked as his repeated expression, wording awaiting confirmation. |
 | "Your talents are sharpened and your dreams are transformed into a profitable career" | Clearly about a training/teaching outcome. It does not state whether it describes the church, the Teaching Academy, or another initiative. | **Not used on any church-wide page.** Recorded in `src/lib/vision.ts` as Academy-scope, unconfirmed. |
 
 ## 6. Points requiring the Head Pastor's approval
 
-1. **Aim 3.** Is "to make the hopeless hope" to be published as it stands (the
-   current position), or does he want "to bring hope to the hopeless"?
+1. ~~**Aim 3.**~~ **Resolved.** The church owner authorised "To bring hope to the
+   hopeless." as the public wording; the recorded phrase is preserved internally.
 2. **His repeated expression.** Is "Where the empowerment will take over by the
    Word of Faith" to be published as a slogan, and in exactly this wording?
 3. **"The Word of Faith".** Confirm it describes the ministry's medium, not a
@@ -86,7 +86,7 @@ Only two transformations are made, and neither changes his meaning:
 
 | Section | Published | Withheld / not published |
 | --- | --- | --- |
-| About → Vision | The three aims, quoted; "The Word of Faith"; his repeated expression; an explicit statement that no separate mission statement has been given | Any invented mission statement; any "cleaned up" version of aim 3 |
+| About → Vision | The three aims (aim 3 in the owner-approved wording); "The Word of Faith"; his repeated expression; an explicit statement that no separate mission statement has been given | Any invented mission statement; any wording for aim 3 other than the authorised version |
 | About → What We Believe | Unchanged. The church's statement of faith has still not been supplied. | Any doctrinal declaration inferred from "The Word of Faith" |
 | Teaching Academy | Unchanged | The "talents … profitable career" sentence, until its scope is confirmed |
 | Assistant knowledge | The aims, the ministry medium and the repeated expression, with instructions not to compose a mission statement | Any history, biography or doctrine the church has not supplied |

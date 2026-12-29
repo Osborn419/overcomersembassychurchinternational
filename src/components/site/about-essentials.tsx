@@ -5,15 +5,14 @@
  * that was still showing in production because no About text had ever been loaded
  * into the database. Every line below comes from a value the church supplied: its
  * name and motto, its Head Pastor, its two weekly services, its Plus Code and area,
- * and its telephone, WhatsApp and email. A written history, the Head Pastor's
- * biography and a statement of faith have not been supplied, so this component says
- * so instead of writing them.
+ * and its telephone, WhatsApp and email. This fallback does not fill in a history,
+ * biography, or statement of faith.
  *
  * It is a server component: the church's identity should be readable without
  * JavaScript and indexable by a search engine.
  */
 import Link from "next/link";
-import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
@@ -31,8 +30,7 @@ export function AboutEssentials() {
     <div className="space-y-6">
       <p className="text-[15px] leading-relaxed text-fg-soft">
         {CHURCH.name} is a church in {SUNDAY_VENUE.name}, {SUNDAY_VENUE.region}.{" "}
-        {CHURCH.headPastor.name} is its {CHURCH.headPastor.title}, and the vision he has set
-        before the church is quoted below in his own words.
+        {CHURCH.headPastor.name} is its {CHURCH.headPastor.title}.
       </p>
 
       <dl className="divide-y divide-[color:var(--t-rule)] border-y border-rule">
@@ -49,7 +47,7 @@ export function AboutEssentials() {
           <ul className="space-y-1">
             {WEEKLY_SERVICES.map((service) => (
               <li key={service.key}>
-                {DAY_NAMES[service.dayOfWeek - 1]} — {service.name}:{" "}
+                {dayName(service.dayOfWeek)} — {service.name}:{" "}
                 {formatServiceRange(service.start, service.end)} ({service.timezone})
               </li>
             ))}
@@ -78,11 +76,6 @@ export function AboutEssentials() {
         </Link>
       </div>
 
-      <p className="rounded-[14px] border border-dashed border-rule bg-subtle px-4 py-3 text-[11.5px] leading-relaxed text-muted">
-        Only supplied facts appear here. A written history of the church, a biography of the Head
-        Pastor and a formal statement of faith have not been provided, so they are not written on
-        this page rather than filled in with general wording.
-      </p>
     </div>
   );
 }

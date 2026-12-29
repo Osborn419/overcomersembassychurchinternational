@@ -14,11 +14,12 @@
  *   3. Links are an allow-list. The assistant may only send a visitor to a page
  *      that exists, which is also what keeps a model from inventing a URL.
  */
-import { CHURCH, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES, DAY_NAMES } from "@/lib/church";
+import { CHURCH, dayName, GIVING_ACCOUNTS, GIVING_SAFETY, WEEKLY_SERVICES } from "@/lib/church";
 import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
 import { assistantProgrammeLines, mergeProgrammes, type Programme } from "@/lib/programmes";
 import { SITE_TOUR_VIDEO } from "@/lib/help";
-import { MINISTRY_MEDIUM, VISION_AIMS } from "@/lib/vision";
+import { isSampleTeaching } from "@/lib/academy/provenance";
+import { MINISTRY_MEDIUM, VISION_AIMS, visionPublicWording } from "@/lib/vision";
 
 export type AssistantLink = {
   /** Short label a visitor can tap. */
@@ -43,20 +44,39 @@ export const ASSISTANT_LINKS = {
   events: { label: "Events", href: "/events", note: "Programmes with dates the church has confirmed." },
   sermons: { label: "Sermons", href: "/sermons", note: "The media library; recordings appear when supplied." },
   academy: { label: "Teaching Academy", href: "/academy", note: "Teachings and marked assessments." },
-  leaderboard: { label: "Monthly recognition", href: "/leaderboard", note: "The current month's learning participation." },
+  leaderboard: { label: "Monthly recognition", href: "/leaderboard", note: "How members can view learning rankings in the portal." },
   giving: { label: "Giving", href: "/giving", note: "Both approved MTN Mobile Money accounts and the safety checklist." },
   contact: { label: "Contact", href: "/contact", note: "Phone, WhatsApp, email and the contact form." },
-  prayer: { label: "Prayer request", href: "/prayer", note: "A private request to the pastoral team." },
+  prayer: { label: "Prayer request", href: "/prayer", note: "Prayer request form and pastoral contact information." },
   help: { label: "Help and Tutorial Centre", href: "/help", note: `Written guides and the ${SITE_TOUR_VIDEO.title}.` },
-  assistantGuide: { label: "How to use the assistant", href: "/help#assistant", note: "The written guide to this assistant." },
+  assistantGuide: { label: "Church Assistant help", href: "/help#assistant", note: "Assistant availability and church contact details." },
   register: { label: "Create an account", href: "/register", note: "Join the members' platform." },
   login: { label: "Sign in", href: "/login", note: "Return to your portal." },
-  branches: { label: "Branches", href: "/branches", note: "Branch information; only what the church has confirmed." },
+  branches: { label: "Our Location", href: "/branches", note: "The church's current location in Sakumono and its global vision." },
   ministries: { label: "Ministries", href: "/ministries", note: "Departments and ministries, as supplied." },
+  live: { label: "Live & recordings", href: "/live", note: "Scheduled livestreams and published recordings." },
+  faq: { label: "FAQ", href: "/faq", note: "Frequently asked questions published by the church." },
+  testimonies: { label: "Testimonies", href: "/testimonies", note: "Approved testimonies shared with consent." },
+  pastor: { label: "Head Pastor", href: "/about/pastor", note: "Published biography sections approved by the Head Pastor." },
   privacy: { label: "Privacy", href: "/legal/privacy", note: "What the site does with your information." },
 } as const satisfies Record<string, AssistantLink>;
 
 export type AssistantLinkKey = keyof typeof ASSISTANT_LINKS;
+
+/**
+ * Optional dynamic published public records loaded on the server.
+ * Only approved/published public records belong here — NEVER member, visitor,
+ * prayer, contact, finance, draft, or quiz answer data.
+ */
+export interface PublishedKnowledge {
+  faqs?: readonly { question: string; answer: string }[];
+  ministries?: readonly { name: string; summary: string | null }[];
+  branches?: readonly { name: string; city: string | null; region: string | null; notes: string | null }[];
+  teachings?: readonly { title: string; slug: string; summary: string | null; series: string | null; level: string }[];
+  sermons?: readonly { title: string; slug: string; preacher: string | null; preachedOn: string | null; summary: string | null }[];
+  liveSummary?: string | null;
+  pastorBiography?: readonly { heading: string; body: string }[];
+}
 
 /** Suggested questions shown when the conversation is empty. */
 export const STARTER_QUESTIONS: readonly string[] = [
@@ -70,7 +90,7 @@ export const STARTER_QUESTIONS: readonly string[] = [
 function serviceLine(key: string): string {
   const service = WEEKLY_SERVICES.find((entry) => entry.key === key);
   if (!service) return "";
-  const day = DAY_NAMES[service.dayOfWeek - 1];
+  const day = dayName(service.dayOfWeek);
   return `${service.name}: ${day}, ${service.start}–${service.end} (${service.timezone})`;
 }
 
@@ -94,10 +114,73 @@ function programmeSection(programmes?: readonly Programme[]): string {
  * It is written as a factual record rather than as prose, because the model is
  * told to answer only from it and to quote times, numbers and names exactly.
  */
-export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
+export function buildKnowledgeBase(
+  programmes?: readonly Programme[],
+  published: PublishedKnowledge = {},
+): string {
   const accounts = GIVING_ACCOUNTS.map(
     (account) => `- ${account.network}: ${account.number} — registered name ${account.registeredName} (${account.heldBy})`,
   ).join("\n");
+
+  const pastorBioLines =
+    published.pastorBiography && published.pastorBiography.length > 0
+      ? published.pastorBiography.map((section) => `- ${section.heading}: ${section.body.slice(0, 500)}`).join("\n")
+      : "No published biography is loaded. Refer visitors to the Head Pastor’s profile or the office; do not compose one.";
+
+  const sermonLines =
+    published.sermons && published.sermons.length > 0
+      ? published.sermons
+          .slice(0, 8)
+          .map((sermon) => {
+            const parts = [sermon.title];
+            if (sermon.preacher) parts.push(`by ${sermon.preacher}`);
+            if (sermon.preachedOn) parts.push(`(${sermon.preachedOn})`);
+            if (sermon.summary) parts.push(`— ${sermon.summary.slice(0, 240)}`);
+            return `- ${parts.join(" ")} (/sermons)`;
+          })
+          .join("\n")
+      : "No sermon recordings or written summaries are currently published. Do not describe a specific sermon, preacher or series.";
+
+  const teachingLines =
+    published.teachings && published.teachings.length > 0
+      ? published.teachings
+          .slice(0, 8)
+          .map((teaching) => `- ${isSampleTeaching(teaching.slug) ? "Sample material, not official church teaching: " : ""}${teaching.title} (${teaching.level}${teaching.series ? `, ${teaching.series}` : ""}) — /academy`)
+          .join("\n")
+      : "Published teachings appear on /academy as the church releases them.";
+
+  const ministryLines =
+    published.ministries && published.ministries.length > 0
+      ? published.ministries
+          .slice(0, 12)
+          .map((ministry) => `- ${ministry.name}${ministry.summary ? `: ${ministry.summary.slice(0, 200)}` : ""}`)
+          .join("\n")
+      : "A full list of ministries has not been published yet. Point visitors to /ministries or the church office.";
+
+  // Headquarters is given below; these are only the published additions.
+  const otherBranches = published.branches ?? [];
+  const branchLines =
+    otherBranches.length > 0
+      ? otherBranches
+          .slice(0, 10)
+          .map((branch) => {
+            const where = [branch.city, branch.region].filter(Boolean).join(", ");
+            return `- ${branch.name}${where ? ` (${where})` : ""}${branch.notes ? ` — ${branch.notes.slice(0, 180)}` : ""}`;
+          })
+          .join("\n")
+      : "No additional locations are listed in the published information. Refer visitors to /branches.";
+
+  const faqLines =
+    published.faqs && published.faqs.length > 0
+      ? published.faqs
+          .slice(0, 15)
+          .map((faq) => `- Q: ${faq.question}\n  A: ${faq.answer.slice(0, 400)}`)
+          .join("\n")
+      : "No published FAQ items are currently loaded. Point visitors to /faq or /help.";
+
+  const liveLine = published.liveSummary?.trim()
+    ? published.liveSummary.trim()
+    : "No livestream is currently confirmed as live. Visitors can check /live for scheduled streams and recordings.";
 
   return [
     "=== WHO THE CHURCH IS ===",
@@ -106,44 +189,57 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     "Positioning, as published: a family of overcomers, reaching the nations.",
     `Head Pastor: ${CHURCH.headPastor.name}, ${CHURCH.headPastor.title}.`,
     "The Head Pastor's office carries final responsibility for doctrine, discipline and the recognition of members.",
-    "The Head Pastor's written biography, calling, ministry history and personal quotes HAVE NOT BEEN SUPPLIED. Say that plainly if asked; never write one.",
+    pastorBioLines,
+    "Published biography page: /about/pastor.",
     "",
     "=== WHERE THE CHURCH MEETS ===",
-    `Plus Code ${SUNDAY_VENUE.plusCode}, ${SUNDAY_VENUE.region}.`,
-    `Full Plus Code: 6CQXJWPW+398.`,
-    "No street address, postal address or GPS coordinates have been supplied beyond the Plus Code. Do not invent one.",
+    `The church’s headquarters is in Sakumono, in the Tema Metropolitan Assembly area of the ${SUNDAY_VENUE.region}.`,
+    `Plus Code ${SUNDAY_VENUE.plusCode}. Full Plus Code: 6CQXJWPW+398.`,
+    "The Plus Code is the precise locator the church supplied. No street or postal address has been supplied; do not invent one.",
     "Directions page: /visit. It offers a Get directions link that opens Google Maps with the Plus Code.",
+    "",
+    "=== CURRENT LOCATION AND GLOBAL VISION ===",
+    "The church is currently established in Ghana, with a vision to establish branches across Ghana and around the world in the future. As the church grows, new locations will be announced when they are officially established.",
+    "Do not describe branches across the world as already existing. Published additional locations, if any:",
+    branchLines,
+    "",
+    "=== MINISTRIES (published only) ===",
+    ministryLines,
     "",
     "=== WEEKLY SERVICES (published times) ===",
     serviceLine("sunday-morning"),
     serviceLine("wednesday-midweek"),
     "All times are Ghana time (Africa/Accra). They do not shift for the visitor's timezone.",
-    "Branch-level service times have not been supplied. Do not state times for branches.",
+    "Service times for any future branch have not been supplied. Do not state times for branches.",
     "",
     "=== PROGRAMMES (published in the church calendar, or confirmed directly) ===",
     programmeSection(programmes),
     "",
-    "=== VISION AND MISSION ===",
-    "The vision, in the Head Pastor's own words (recorded for the church, approx. 0:00-0:51):",
-    ...VISION_AIMS.map((aim, index) =>
-      `${index + 1}. "${aim.spoken}"${aim.awaitingConfirmation ? " — kept exactly as spoken; the intended sense is not settled and he has not confirmed it. If a visitor asks what it means, say it is being confirmed rather than rephrasing it as settled wording." : ""}`,
-    ),
-    `His recording names the ministry medium as "${MINISTRY_MEDIUM.name}" (approx. 0:51-1:40). His repeated expression is "${MINISTRY_MEDIUM.repeatedExpression}", kept as spoken and awaiting confirmation of its exact wording. "The Word of Faith" is not a published statement of faith; never present it as doctrine.`,
-    "No separate mission statement has been given. Say that plainly; do not compose one, and do not describe the vision aims as the mission.",
+    "=== LIVE & RECORDINGS (/live) ===",
+    liveLine,
     "",
-    "=== SERMONS ===",
-    "The sermon library is at /sermons. No recording has been uploaded and no live stream is running; the page says so instead of showing an empty player.",
-    "Where the church supplies a recording or written notes, they appear on the sermon page. Do not describe a specific sermon, preacher or series, because none has been published.",
+    "=== VISION ===",
+    ...VISION_AIMS.filter((aim) => !aim.awaitingConfirmation).map((aim) => visionPublicWording(aim)),
+    `The ministry medium is "${MINISTRY_MEDIUM.name}". It is not a published statement of faith.`,
+    "Do not compose a mission statement or describe the vision aims as the mission.",
     "",
-    "=== TEACHING ACADEMY ===",
-    "The Academy is at /academy: read a teaching, take a marked assessment, and progress accumulates across the month.",
-    "Scores are calculated on the server, never in the browser. There is a monthly recognition page at /leaderboard; rankings reflect learning participation, never spiritual worth.",
+    "=== SERMONS (/sermons) ===",
+    sermonLines,
+    "",
+    "=== TEACHING ACADEMY (/academy) ===",
+    "The Academy is at /academy: read a teaching, take a marked assessment, and track your best score per assessment.",
+    "Scores are calculated on the server, never in the browser. Only a participant's highest score per quiz counts as their official recorded score. Never reveal quiz answer keys.",
+    "Member rankings are in the signed-in portal, not on the public website. They reflect learning participation, never spiritual worth.",
+    teachingLines,
+    "",
+    "=== PUBLISHED FAQ (/faq) ===",
+    faqLines,
     "",
     "=== MEMBERS ===",
     "Register at /register with a name, an email address and a password. Sign in at /login.",
     "The portal shows teachings, assessments, results, announcements, event registration and the member's own details.",
-    "Members' records are private. Never reveal, list or hint at another person's data, and never ask for a password.",
-    "Password resets are handled by the church office while email delivery is being configured.",
+    "Never reveal, list or hint at another person's data, and never ask for a password.",
+    "Contact the church office for sign-in or password help; there is no self-service reset.",
     "",
     "=== GIVING ===",
     "Two approved accounts, both MTN Mobile Money:",
@@ -159,16 +255,16 @@ export function buildKnowledgeBase(programmes?: readonly Programme[]): string {
     `Email: ${CHURCH.contact.email}.`,
     "The same number answers WhatsApp and ordinary calls. No second number is used by the church.",
     "Office opening hours have not been supplied. Do not state them.",
-    "Private prayer requests go through /prayer and are never shown publicly.",
+    "The prayer form is at /prayer. For sensitive matters, direct people to call the church office rather than sending details online.",
     "",
     "=== USING THE WEBSITE ===",
-    "Menu: Home, About, Services, Sermons, Events, Academy, Branches, New Here, Contact, then Sign in / Join.",
-    "The Help and Tutorial Centre at /help has written guides for visitors, members and administrators, plus a written guide to this assistant.",
+    "Menu: Home, About, Services, Sermons, Events, Academy, Our Location, New Here, Contact, then Sign in / Join.",
+    "The Help and Tutorial Centre at /help has written guides for visitors, members and administrators, and the recorded website tour.",
     `The official website video tutorial runs ${Math.round(SITE_TOUR_VIDEO.durationSeconds / 60)} minutes and is published on the Help page and in the footer.`,
     "The administrator area is reachable at /admin but is sign-in only. Never describe credentials, recovery codes, security settings or how to get around a sign-in.",
     "",
     "=== NOT SUPPLIED (say this rather than inventing) ===",
-    "The Head Pastor's biography; a street address; branch addresses and branch service times; a separate mission statement and the final approved wording of the vision; the statement of faith; a full list of ministries; social media accounts; bank or card giving details; office hours; sermon recordings.",
+    "Unpublished details of the Head Pastor's biography; a street or postal address; service times for any future branch; a separate mission statement; the statement of faith; unconfirmed ministries; social media accounts; bank or card giving details; office hours; unpublished sermon recordings.",
     "",
     "=== IF YOU CANNOT HELP ===",
     `Point the visitor to the church office on ${CHURCH.contact.phone} (WhatsApp ${CHURCH.contact.whatsappUrl}) or ${CHURCH.contact.email}, and to the Help Centre at /help.`,

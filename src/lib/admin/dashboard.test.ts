@@ -70,29 +70,29 @@ test("super admin receives every authorised dashboard statistic", async () => {
   assert.deepEqual(data.members, { active: 214, joinedIn30Days: 214 });
   assert.deepEqual(data.assessments, { submittedIn30Days: 41 });
   assert.deepEqual(data.prayer, { open: 9 });
-  assert.equal(data.visits, null, "visitor requests are withheld even from super admin");
+  assert.deepEqual(data.visits, { new: 4 });
   assert.equal(
     executed.some((sql) => sql.includes("visit_requests")),
-    false,
-    "the visitor count is never queried, so no payload can carry it",
+    true,
+    "the authorised visitor count is queried",
   );
   assert.equal(data.recentActivity.length, 2, "super admin holds activity.view");
-  assert.ok(executed.length >= 5, "every authorised family of query ran");
+  assert.ok(executed.length >= 6, "every authorised family of query ran");
 });
 
-test("membership admin receives membership figures only", async () => {
+test("membership admin receives membership and authorised visitor figures", async () => {
   const { run, executed } = recorder({ "FROM profiles": [{ total: 214 }], "FROM visit_requests": [{ total: 4 }] });
   const data = await loadDashboardData(actorFor("membership_admin"), run);
 
   assert.deepEqual(data.members, { active: 214, joinedIn30Days: 214 });
-  assert.equal(data.visits, null, "members.view is not permission to see visitors");
+  assert.deepEqual(data.visits, { new: 4 });
   assert.equal(data.prayer, null, "no prayer.respond");
   assert.equal(data.assessments, null, "no results.view");
   assert.deepEqual(data.recentActivity, [], "no activity.view");
   assert.equal(
     executed.some((sql) => sql.includes("visit_requests")),
-    false,
-    "membership_admin has no visit permission, and members.view does not stand in for one",
+    true,
+    "visitors.manage grants the aggregate and the register link",
   );
 });
 
@@ -163,48 +163,35 @@ test("unauthorised membership queries are never executed", async () => {
   }
 });
 
-test("no role can obtain a visitor-request count", async () => {
-  // The catalogue has no visit-specific key, and `members.view` governs member
-  // records rather than people who have merely asked to visit. Until a
-  // purpose-built permission exists, the figure is withheld from every role --
-  // including the ones whose job visitor follow-up will eventually be.
-  const roles: RoleKey[] = [
-    "super_admin",
-    "membership_admin",
-    "pastoral_team",
-    "quiz_admin",
-    "finance_admin",
-    "content_admin",
-    "media_admin",
-    "events_admin",
-    "member",
-  ];
-
-  for (const role of roles) {
-    const { run, executed } = recorder({
-      "FROM profiles": [{ total: 214 }],
-      "visit_requests": [{ total: 4 }],
-    });
+test("visitor-request counts are limited to roles that can manage the guest register", async () => {
+  for (const role of ["super_admin", "membership_admin", "pastoral_team"] as RoleKey[]) {
+    const { run, executed } = recorder({ "visit_requests": [{ total: 4 }] });
     const data = await loadDashboardData(actorFor(role), run);
+    assert.deepEqual(data.visits, { new: 4 }, `${role} receives the authorised count`);
+    assert.equal(executed.some((sql) => sql.includes("visit_requests")), true);
+  }
 
+  for (const role of ["quiz_admin", "finance_admin", "content_admin", "media_admin", "events_admin", "member"] as RoleKey[]) {
+    const { run, executed } = recorder({ "visit_requests": [{ total: 4 }] });
+    const data = await loadDashboardData(actorFor(role), run);
     assert.equal(data.visits, null, `${role} receives no visitor count`);
-    assert.equal(
-      executed.some((sql) => sql.includes("visit_requests")),
-      false,
-      `${role} must not execute a visit_requests query`,
-    );
+    assert.equal(executed.some((sql) => sql.includes("visit_requests")), false);
   }
 });
 
-test("member-management permission is not treated as visitor permission", () => {
-  // A guard against the tempting refactor: re-adding a `visits` key pointing at
-  // `members.view` would make the visitor figure reachable again, so its
-  // absence is asserted rather than assumed.
-  assert.equal(
-    Object.keys(DASHBOARD_PERMISSIONS).includes("visits"),
-    false,
-    "no dashboard key may grant visitor figures",
-  );
+test("member-management permission is not treated as visitor permission", async () => {
+  const { run, executed } = recorder({ "FROM profiles": [{ total: 214 }], "visit_requests": [{ total: 4 }] });
+  const data = await loadDashboardData(actorFor("membership_admin"), run);
+  // Membership administrators hold both permissions deliberately; a role with
+  // only members.view must never inherit the visitor query.
+  assert.deepEqual(data.visits, { new: 4 });
+  const actor = actorFor("member");
+  actor.permissions = ["members.view"];
+  const restricted = recorder({ "visit_requests": [{ total: 4 }] });
+  const restrictedData = await loadDashboardData(actor, restricted.run);
+  assert.equal(restrictedData.visits, null);
+  assert.equal(restricted.executed.some((sql) => sql.includes("visit_requests")), false);
+  assert.equal(executed.some((sql) => sql.includes("visit_requests")), true);
 });
 
 test("unauthorised prayer queries are never executed", async () => {

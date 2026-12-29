@@ -7,11 +7,15 @@
  */
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
-import { q, queryOne } from "@/lib/db";
+import { q, queryOne, transaction } from "@/lib/db";
 import { checkPasswordPolicy, hashPassword, verifyPassword } from "@/lib/security/passwords";
 import { rateLimit } from "@/lib/ratelimit";
 import { requestContext } from "./session";
-import { destroySession, issueSession, revokeAllSessions, getActor } from "./session";
+import { applySignInStateCookies, createSessionRecord, destroySession, issueSession, revokeAllSessions, getActor } from "./session";
+import { consumePasswordReset, requestPasswordReset } from "./password-reset";
+import { createGoogleService } from "./google-service";
+import { googleConfig } from "./google";
+import { siteUrl } from "@/lib/env";
 import { recordActivity } from "@/lib/audit";
 import { registrationsOpen } from "@/lib/env";
 
@@ -121,7 +125,9 @@ export async function loginAction(
 
   const profile = await queryOne<{
     id: string;
-    password_hash: string;
+    // Nullable since migration 018: Google-created members have no password
+    // until they set one. Password sign-in simply cannot succeed for them.
+    password_hash: string | null;
     status: string;
     failed_login_count: number;
     locked_until: string | null;
@@ -152,7 +158,9 @@ export async function loginAction(
     };
   }
 
-  const valid = await verifyPassword(password, profile.password_hash);
+  const valid = profile.password_hash
+    ? await verifyPassword(password, profile.password_hash)
+    : false;
   if (!valid) {
     const failures = profile.failed_login_count + 1;
     const lock = failures >= 6 ? new Date(Date.now() + 15 * 60 * 1000) : null;
@@ -293,30 +301,14 @@ export async function loginAction(
     { action: "auth.sign_in", entityType: "profile", entityId: profile.id, summary: "Signed in" },
   );
 
-  // Phase 1 addendum: flag a super admin who has not enrolled MFA, so the edge
-  // can refuse /admin before any page renders. The server guards check the
-  // database value; this cookie only ever denies, it never grants.
-  if (profile.role === "super_admin" && !profile.mfa_enabled) {
-    (await cookies()).set("oeci_mfa_required", "1", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 60 * 60 * 8,
-    });
-  } else {
-    (await cookies()).delete("oeci_mfa_required");
-  }
+  // Shared with Google sign-in: denial-only MFA flag + password-change gate.
+  await applySignInStateCookies({
+    role: profile.role,
+    mfaEnabled: profile.mfa_enabled,
+    mustChangePassword: profile.must_change_password,
+  });
 
   if (profile.must_change_password) {
-    // Edge backstop for middleware; the authoritative gate is in guards.ts.
-    (await cookies()).set("oeci_pwchange", "1", {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 60 * 60 * 8,
-    });
     redirect("/account/password?first=1");
   }
   redirect(next.startsWith("/") ? next : "/portal");
@@ -342,11 +334,16 @@ export async function changePasswordAction(
   const next = String(formData.get("newPassword") ?? "");
   const confirm = String(formData.get("confirmPassword") ?? "");
 
-  const profile = await queryOne<{ password_hash: string }>(
+  const profile = await queryOne<{ password_hash: string | null }>(
     "SELECT password_hash FROM profiles WHERE id = $1",
     [actor.id],
   );
-  if (!profile || !(await verifyPassword(current, profile.password_hash))) {
+  /*
+   * Google-created accounts have no password to check (migration 018): the
+   * signed-in session is the proof, so setting the first password needs no
+   * "current" password. Every other account must prove the current one.
+   */
+  if (!profile || (profile.password_hash && !(await verifyPassword(current, profile.password_hash)))) {
     return { ok: false, fieldErrors: { currentPassword: "Your current password is incorrect." } };
   }
   if (next !== confirm) {
@@ -370,4 +367,172 @@ export async function changePasswordAction(
     summary: "Changed password; all sessions revoked",
   });
   redirect("/login?changed=1");
+}
+
+/* ---------------------------------------------------------- password recovery */
+
+const GENERIC_RESET_MESSAGE =
+  "If an account with that email exists, we have recorded a reset request. For your security the message does not say whether an account was found. If you are locked out, the church office can issue you a reset link.";
+
+/**
+ * Public "forgot password" request. Always answers the same generic message
+ * so the form cannot be used to enumerate accounts. Rate-limited per IP and
+ * per email; the token (when one is created) is never returned here.
+ */
+export async function requestPasswordResetAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  const { ipHash } = await requestContext();
+  const email = normaliseEmail(String(formData.get("email") ?? ""));
+  const ipLimit = rateLimit(`pwreset-ip:${ipHash ?? "unknown"}`, 5, 60 * 15);
+  const emailLimit = rateLimit(`pwreset-email:${email}`, 3, 60 * 15);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return { ok: false, message: GENERIC_RESET_MESSAGE };
+  }
+  if (!EMAIL_PATTERN.test(email)) {
+    return { ok: false, message: GENERIC_RESET_MESSAGE };
+  }
+  try {
+    const result = await requestPasswordReset(
+      { query: { query: (s, p) => q(s, p), exec: async () => undefined } },
+      { email, ipHash },
+    );
+    await recordActivity(null, {
+      action: "auth.password_reset_requested",
+      entityType: "profile",
+      summary: result.created
+        ? "Password reset requested (token created; delivery depends on email configuration)"
+        : "Password reset requested for an unknown or inactive email (no token created)",
+    });
+  } catch {
+    // Never surface internals; the generic message above stands.
+  }
+  return { ok: true, message: GENERIC_RESET_MESSAGE };
+}
+
+/** Spend a reset token and set the new password. */
+export async function resetPasswordAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  const token = String(formData.get("token") ?? "");
+  const next = String(formData.get("newPassword") ?? "");
+  const confirm = String(formData.get("confirmPassword") ?? "");
+  if (!token) return { ok: false, message: "This reset link is incomplete. Please request a new one." };
+  if (next !== confirm) {
+    return { ok: false, fieldErrors: { confirmPassword: "The passwords do not match." } };
+  }
+  const result = await consumePasswordReset(
+    {
+      query: { query: (s, p) => q(s, p), exec: async () => undefined },
+      runTx: (fn) => transaction(fn),
+    },
+    { token, newPassword: next },
+  );
+  if (!result.ok) {
+    if (result.reason === "weak_password") {
+      return { ok: false, fieldErrors: { newPassword: (result.problems ?? []).join(" ") } };
+    }
+    return {
+      ok: false,
+      message: "This reset link has expired or has already been used. Please request a new one or contact the church office.",
+    };
+  }
+  await recordActivity(null, {
+    action: "auth.password_reset_completed",
+    entityType: "profile",
+    entityId: result.profileId,
+    summary: "Password reset completed; all sessions revoked",
+  });
+  (await cookies()).delete("oeci_pwchange");
+  redirect("/login?changed=1");
+}
+
+/* ------------------------------------------------- Google second-factor step */
+
+/**
+ * Complete a Google sign-in whose account has MFA enabled. Google proved the
+ * identity; the session still requires the authenticator (or a one-time
+ * recovery code). The pending token is single-use and burned on any attempt.
+ */
+export async function googleMfaAction(
+  _prev: ActionState | null,
+  formData: FormData,
+): Promise<ActionState> {
+  const pendingToken = String(formData.get("pendingToken") ?? "");
+  const totp = String(formData.get("totp") ?? "").trim();
+  const recoveryCode = String(formData.get("recoveryCode") ?? "").trim();
+  if (!pendingToken) {
+    return { ok: false, message: "That sign-in has expired. Please sign in with Google again." };
+  }
+
+  const config = googleConfig();
+  if (!config.configured || !config.clientId || !config.clientSecret) {
+    return { ok: false, message: "Google sign-in is not configured." };
+  }
+  const service = createGoogleService({
+    query: { query: (s, p) => q(s, p), exec: async () => undefined },
+    runTx: (fn) => transaction(fn),
+    clientId: config.clientId,
+    clientSecret: config.clientSecret,
+    redirectUri: config.redirectUri ?? `${siteUrl()}/api/auth/google/callback`,
+    registrationsOpen,
+    createSession: (profileId) => createSessionRecord(profileId, true),
+  });
+
+  const outcome = await service.completeMfa(pendingToken, { totp, recoveryCode }, async (profileId, proof) => {
+    const profile = await queryOne<{ mfa_secret: string | null }>(
+      "SELECT mfa_secret FROM profiles WHERE id = $1",
+      [profileId],
+    );
+    if (profile?.mfa_secret && proof.totp) {
+      const { verifyTotp } = await import("@/lib/security/tokens");
+      if (verifyTotp(profile.mfa_secret, proof.totp)) return true;
+    }
+    if (proof.recoveryCode) {
+      const {
+        consumeRecoveryCode,
+        recoveryAttemptAllowed,
+        recordRecoveryFailure,
+        clearRecoveryAttempts,
+      } = await import("@/lib/security/recovery-codes");
+      const durable = await recoveryAttemptAllowed(profileId);
+      if (!durable.allowed) return false;
+      const used = await consumeRecoveryCode(profileId, proof.recoveryCode);
+      if (!used) {
+        await recordRecoveryFailure(profileId);
+        return false;
+      }
+      await clearRecoveryAttempts(profileId);
+      return true;
+    }
+    return false;
+  });
+
+  if (outcome.kind !== "session") {
+    return { ok: false, message: outcome.kind === "redirect_login" ? outcome.message : "That verification code is not valid. Please try again." };
+  }
+
+  const profile = await queryOne<{ role: string; mfa_enabled: boolean; must_change_password: boolean }>(
+    "SELECT role, mfa_enabled, must_change_password FROM profiles WHERE id = $1",
+    [outcome.profileId],
+  );
+  const store = await cookies();
+  store.set("oeci_session", outcome.token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 14,
+  });
+  if (profile) {
+    await applySignInStateCookies({
+      role: profile.role,
+      mfaEnabled: profile.mfa_enabled,
+      mustChangePassword: profile.must_change_password,
+    });
+    if (profile.must_change_password) redirect("/account/password?first=1");
+  }
+  redirect(outcome.next.startsWith("/") ? outcome.next : "/portal");
 }

@@ -1,14 +1,19 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Terms of Use",
   description: "The terms that govern use of the Overcomers Embassy Church International platform.",
-};
+  path: "/legal/terms",
+});
 
 export default function TermsPage() {
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Terms of Use", path: "/legal/terms" }]} />
+
       <PageHero
         eyebrow="Legal"
         title="Terms of use."
@@ -17,12 +22,6 @@ export default function TermsPage() {
 
       <div className="container-page max-w-3xl py-16">
         <div className="prose-sacred">
-          <p className="not-prose rounded-xl border border-warn-bd bg-warn-bg px-4 py-3 text-[12.5px] leading-relaxed text-warn-fg">
-            <strong>About these terms.</strong> These are working platform documents setting out the
-            basis on which this website may be used. They should receive appropriate legal review
-            before the website is launched publicly.
-          </p>
-
           <h2>Your account</h2>
           <ul>
             <li>Keep your password private. You are responsible for activity under your account.</li>
@@ -34,8 +33,8 @@ export default function TermsPage() {
           <ul>
             <li>Quiz scores are calculated by the server. Attempts are recorded and cannot be altered by the browser.</li>
             <li>Attempt limits and time limits are set per quiz by the Quiz Administrator.</li>
-            <li>The monthly leaderboard measures participation in learning; it is not a statement about anyone's spiritual standing.</li>
-            <li>Winners are reviewed and approved by the Head Pastor before any public announcement.</li>
+            <li>The monthly leaderboard in the members’ portal measures participation in learning; it is not a statement about anyone's spiritual standing.</li>
+            <li>The Head Pastor reviews winners before the church issues member recognition.</li>
           </ul>
 
           <h2>Content</h2>

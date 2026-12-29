@@ -23,6 +23,11 @@
  * ---------------------------------------------------------------------------
  */
 import { MIGRATIONS } from "./schema";
+import {
+  assertLockdownConnection,
+  assertLockdownDefaultsClosed,
+  type LockdownQuery,
+} from "./lockdown";
 import { getDriver, transaction } from "./index";
 
 /**
@@ -149,6 +154,29 @@ async function run(): Promise<void> {
       (row) => row.name,
     ),
   );
+
+  /*
+   * 010 and 014 both touch default privileges.  Check the connection before
+   * applying either one (and therefore before any earlier pending step can
+   * commit).  If 014 is already recorded, later pending steps also verify that
+   * its stored defaults have not been reopened. A direct db:migrate call gets
+   * the same fail-closed guards as the read-only release check.
+   */
+  const pending = MIGRATIONS.filter((step) => !applied.has(step.name));
+  const query: LockdownQuery = async <T extends Record<string, unknown>>(sql: string) =>
+    driver.query<T>(sql);
+  if (
+    pending.some(
+      (step) =>
+        step.name === "010_message_delivery" ||
+        step.name === "014_client_role_lockdown",
+    )
+  ) {
+    await assertLockdownConnection(query);
+  }
+  if (applied.has("014_client_role_lockdown") && pending.length > 0) {
+    await assertLockdownDefaultsClosed(query);
+  }
 
   for (const step of MIGRATIONS) {
     if (applied.has(step.name)) continue;

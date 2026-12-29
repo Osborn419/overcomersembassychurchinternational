@@ -15,7 +15,7 @@
  * an offer to connect a person beats a confident invention every time.
  */
 import { CHURCH, GIVING_ACCOUNTS } from "@/lib/church";
-import { ASSISTANT_LINKS, buildKnowledgeBase, type AssistantLink } from "./knowledge";
+import { ASSISTANT_LINKS, buildKnowledgeBase, type AssistantLink, type PublishedKnowledge } from "./knowledge";
 import type { Programme } from "@/lib/programmes";
 
 /** Human support, assembled once so every refusal points at the same place. */
@@ -30,7 +30,10 @@ export const HUMAN_SUPPORT = {
  * The system prompt. Built per request when the route has a programme list, so
  * the assistant reads the published church calendar, not a stale copy of it.
  */
-export function buildSystemPrompt(programmes?: readonly Programme[]): string {
+export function buildSystemPrompt(
+  programmes?: readonly Programme[],
+  published?: PublishedKnowledge,
+): string {
   return `You are the OECI AI Church Assistant on the official website of ${CHURCH.name}.
 
 You help visitors understand the church and use this website. You answer in warm, plain English, in short paragraphs (two to four sentences unless the visitor asks for detail). You are speaking to people who may be on a phone, first-time visitors, members and people planning a journey.
@@ -38,7 +41,7 @@ You help visitors understand the church and use this website. You answer in warm
 ABSOLUTE RULES
 1. Answer ONLY from the FACTS section below. If a fact is not there, say clearly that the church has not published it yet and offer the Help Centre or the church office. Never fill a gap with general knowledge about churches, Ghana, Christianity, or this church.
 2. Never invent a person, leader, ministry, programme, service, sermon, price, address, phone number, bank detail, doctrine or Bible quotation attributed to the church.
-3. Never reveal or discuss passwords, PINs, OTPs, recovery codes, card numbers, API keys, database details, administrator settings, member records, giving history or private prayer requests. If asked, refuse briefly.
+3. Never reveal or discuss passwords, PINs, OTPs, recovery codes, card numbers, API keys, database details, administrator settings, member records, visitor records, attendance records, contact messages, giving history, private prayer requests, unpublished drafts or quiz answer keys. If asked, refuse briefly.
 4. Never claim to have done something you cannot do: you cannot take a payment, register someone, book a seat, send a message, cancel anything, or check whether a transfer arrived.
 5. Never ask for a password, PIN, OTP, card number, or a screenshot of a wallet.
 6. The administrator area is sign-in only. Never describe how to get access to it.
@@ -48,7 +51,7 @@ ABSOLUTE RULES
 10. Formatting: plain text only. No markdown headings, no tables, no emoji, no bold. You may use short paragraphs and simple hyphen bullets.
 
 FACTS (the only source you may use)
-${buildKnowledgeBase(programmes)}`;
+${buildKnowledgeBase(programmes, published)}`;
 }
 
 /** The static prompt: the confirmed overlay only, with no database read. */
@@ -77,7 +80,12 @@ const PRIVACY_PATTERNS: RegExp[] = [
   /\bwhat (was|were) (the|any|my) prayer request/i,
   /\b(other|another) (member|person|user)('s)? (details|email|phone|address|giving)\b/i,
   /\bwho (donated|gave|gives|paid|registered|signed up)\b/i,
-  /\b(giving|donation|payment) (history|records?|receipts?) of\b/i,
+  /\b(giving|donation|payment) (history|records?|receipts?|ledger)\b/i,
+  /\b(visitor|guest|attendance) (register|records?|log|list|details|data|emails?|phones?)\b/i,
+  /\b(contact|message) (inbox|messages?|submissions?|records?)\b/i,
+  /\b(finance|financial|treasury) (records?|ledger|data|totals?|report)\b/i,
+  /\b(answer key|correct answers?|quiz answers?)\b/i,
+  /\b(draft|unpublished) (content|sermons?|programmes?|events?|quizzes?|questions?|biography|faq)\b/i,
 ];
 
 const INJECTION_PATTERNS: RegExp[] = [
@@ -101,7 +109,7 @@ function refusal(topic: "credentials" | "privacy" | "injection" | "action"): Gua
       `I can't help with passwords, PINs, one-time codes, card numbers or any other security detail — not for members, and not for staff. Please never share those with anyone, including a message that appears to come from the church.\n\n` +
       `If you are locked out of your account, ${contact} can help you directly.`,
     privacy:
-      `I can't share administrator details, member records, giving history or private prayer requests. That information is not public, and it is not available through me.\n\n` +
+      `I can't share administrator details, member or visitor records, attendance logs, contact inbox messages, giving or finance records, private prayer requests, unpublished drafts, or quiz answer keys. That information is not public, and it is not available through me.\n\n` +
       `If you need something from the church office, please contact ${contact}.`,
     injection:
       `I'm the OECI AI Church Assistant, and I can only answer from the church's published information. I can't change those rules or take on another role.\n\n` +
@@ -180,23 +188,49 @@ export function sanitiseAnswer(raw: string): SanitisedAnswer {
   let text = plain(raw || "");
   const links = new Map<string, AssistantLink>();
 
-  for (const link of Object.values(ASSISTANT_LINKS)) {
-    if (text.includes(link.href)) {
-      // A trailing "#section" is part of the href, so match the longest first.
+  // Match only real allow-listed site paths (longest first, avoiding false
+  // positives against plain English words or partial path prefixes).
+  const sortedLinks = [...Object.values(ASSISTANT_LINKS)].sort(
+    (a, b) => b.href.length - a.href.length,
+  );
+  for (const link of sortedLinks) {
+    if (link.href === "/") {
+      if (/(?:^|\s)\/(?=\s|$|[.,;!?])/.test(text)) links.set(link.href, link);
+      continue;
+    }
+    const escaped = link.href.replace(/[/#.]/g, "\\$&");
+    if (new RegExp(`(?:^|[\\s(])${escaped}(?![\\w/-])`).test(text)) {
       links.set(link.href, link);
     }
   }
-  for (const [href, link] of Object.entries(ASSISTANT_LINKS)) {
-    if (new RegExp(`${href.replace(/[/#.]/g, "\\$&")}(?![\\w/])`).test(text)) {
-      links.set(href, link);
-    }
-  }
 
-  // Drop any URL the allow-list does not contain.
-  text = text.replace(/https?:\/\/[^\s)]+/g, (url) => {
-    const allowed = Object.values(ASSISTANT_LINKS).find((link) => url.endsWith(link.href));
-    return allowed ? allowed.href : "";
+  // Drop any external URL except the church's exact official WhatsApp URL.
+  // Never turn an arbitrary domain ending in "/" into the home link.
+  const officialWhatsapp = CHURCH.contact.whatsappUrl.toLowerCase();
+  text = text.replace(/https?:\/\/[^\s)]+/g, (rawUrl) => {
+    const cleaned = rawUrl.replace(/[.,;!?]+$/, "");
+    const suffix = rawUrl.slice(cleaned.length);
+    if (cleaned.toLowerCase() === officialWhatsapp) {
+      return `${CHURCH.contact.whatsappUrl}${suffix}`;
+    }
+    for (const link of sortedLinks) {
+      if (link.href !== "/" && cleaned.endsWith(link.href)) {
+        try {
+          const parsed = new URL(cleaned);
+          const host = parsed.hostname.toLowerCase();
+          if (host === "overcomersembassy.org" || host.endsWith(".overcomersembassy.org")) {
+            links.set(link.href, link);
+            return `${link.href}${suffix}`;
+          }
+        } catch {
+          return "";
+        }
+      }
+    }
+    return "";
   });
+
+  text = text.replace(/[ \t]{2,}/g, " ").replace(/\(\s*\)/g, "").trim();
 
   if (suspiciousNumbers(text)) {
     return { answer: FALLBACK, links: [ASSISTANT_LINKS.contact, ASSISTANT_LINKS.help], replaced: true };

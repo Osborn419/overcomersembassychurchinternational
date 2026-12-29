@@ -85,16 +85,25 @@ export async function saveAnnouncement(
     const body = String(formData.get("body") ?? "").trim();
     const importance = String(formData.get("importance") ?? "normal");
     const category = String(formData.get("category") ?? "general");
-    const audience = String(formData.get("audience") ?? "members");
+    const audience = category !== "recognition" && formData.get("audience") === "public"
+      ? "public"
+      : "members";
     const publish = formData.get("publish") === "on";
 
     if (title.length < 4) return { ok: false, fieldErrors: { title: "Give the announcement a title." } };
     if (body.length < 10) return { ok: false, fieldErrors: { body: "Write the announcement body." } };
 
     if (id) {
+      /*
+       * Bump the revision on every save. The public pop-up remembers dismissals
+       * per announcement *and* per revision, so an edited announcement is shown
+       * again as an updated announcement while an unchanged one stays dismissed.
+       * See migration 017_announcement_revision and
+       * src/lib/announcements/popup-dismissal.ts.
+       */
       await q(
         `UPDATE announcements SET title = $2, body = $3, importance = $4, category = $5,
-                audience = $6, is_published = $7 WHERE id = $1`,
+                audience = $6, is_published = $7, revision = revision + 1 WHERE id = $1`,
         [id, title, body, importance, category, audience, publish],
       );
       await recordActivity(actor, {
@@ -252,6 +261,16 @@ export async function saveEvent(
     const requiresRegistration = formData.get("requiresRegistration") === "on";
     const capacityRaw = String(formData.get("capacity") ?? "").trim();
     const publish = formData.get("publish") === "on";
+    const isFeatured = formData.get("isFeatured") === "on";
+    const promotionHeadline = String(formData.get("promotionHeadline") ?? "").trim() || null;
+    const promotionStartsAt = String(formData.get("promotionStartsAt") ?? "").trim() || null;
+    const promotionEndsAt = String(formData.get("promotionEndsAt") ?? "").trim() || null;
+    if (promotionStartsAt && promotionEndsAt && Date.parse(promotionEndsAt) <= Date.parse(promotionStartsAt)) {
+      return { ok: false, message: "The promotion end must be after its start." };
+    }
+    if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
+      return { ok: false, message: "The programme end must be after its start." };
+    }
 
     if (title.length < 4) return { ok: false, fieldErrors: { title: "Give the event a title." } };
     if (summary.length < 10) return { ok: false, fieldErrors: { summary: "Add a short summary." } };
@@ -370,6 +389,10 @@ export async function saveEvent(
       capacity,
       publish,
       submit,
+      isFeatured,
+      promotionStartsAt,
+      promotionEndsAt,
+      promotionHeadline,
     });
     const eventId = saved.id;
 

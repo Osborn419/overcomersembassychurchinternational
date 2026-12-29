@@ -1,26 +1,39 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { VisitForm } from "@/components/forms/visit-form";
 import { ChurchLocation } from "@/components/site/church-location";
-import { AwaitingConfirmation } from "@/components/ui";
 import { getBranches } from "@/lib/content";
-import { PENDING_VERIFICATION, CHURCH } from "@/lib/church";
+import { CHURCH, WEEKLY_SERVICES } from "@/lib/church";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Plan Your Visit",
   description:
     "Let us know you are coming to Overcomers Embassy Church International and our welcome team will look after you.",
-};
+  path: "/visit",
+});
 
 export const dynamic = "force-dynamic";
 
 export default async function VisitPage() {
   const branches = await getBranches();
+  const startedAt = Date.now();
+  const gatheringNames = Array.from(new Set([
+    ...WEEKLY_SERVICES.map((service) => service.name),
+    ...branches.flatMap((branch) =>
+      branch.services
+        .filter((service) => service.startTime && service.endTime)
+        .map((service) => service.label),
+    ),
+  ]));
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Plan Your Visit", path: "/visit" }]} />
+
       <PageHero
         eyebrow="New here?"
         title="You are expected."
@@ -36,6 +49,8 @@ export default async function VisitPage() {
           <div className="mt-6">
             <VisitForm
               branches={branches.map((branch) => ({ value: branch.id, label: branch.name }))}
+              gatherings={gatheringNames.map((name) => ({ value: name, label: name }))}
+              startedAt={startedAt}
             />
           </div>
         </div>
@@ -79,10 +94,6 @@ export default async function VisitPage() {
             <WhatsAppButton className="mt-4 w-full" size="sm" label="Ask on WhatsApp" />
           </div>
 
-          <AwaitingConfirmation
-            subject={PENDING_VERIFICATION.serviceTimes.subject}
-            needs={PENDING_VERIFICATION.serviceTimes.needs}
-          />
         </aside>
       </div>
     </>

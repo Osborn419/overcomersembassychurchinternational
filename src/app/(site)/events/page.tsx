@@ -1,8 +1,12 @@
 import { CongregationPhoto } from "@/components/site/gallery-grid";
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
-import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { JsonLd } from "@/components/site/json-ld";
+import { programmeEventJsonLdList } from "@/lib/structured-data";
+import { Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { ProgrammeCalendar } from "@/components/site/programme-calendar";
 import { getEvents, type EventRecord } from "@/lib/content";
 import {
@@ -10,18 +14,21 @@ import {
   programmeDateParts,
   todayInChurchTime,
 } from "@/lib/confirmed-programmes";
-import { displayProgrammeTitle, mergeProgrammes } from "@/lib/programmes";
+import { displayProgrammeTitle, mergeProgrammes, promotionActive } from "@/lib/programmes";
+import { ProgrammeCountdown } from "@/components/site/programme-countdown";
+import { hasValidStart } from "@/lib/countdown";
 import { ProgrammeSummary } from "@/components/site/programme-summary";
 import { EMPTY_EVENT_MEDIA, getEventMedia, type EventMedia } from "@/lib/media/store";
 import { ProgrammeMedia } from "@/components/site/programme-media";
-import { CHURCH } from "@/lib/church";
-import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
+import { CHURCH, dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Events & Programmes",
   description:
-    "Confirmed services and programmes at Overcomers Embassy Church International, including Pastor Appreciation Sunday and the 31st Night Service.",
-};
+    "Confirmed services and programmes at Overcomers Embassy Church International — the published date, time and venue for each.",
+  path: "/events",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -51,13 +58,19 @@ export default async function EventsPage() {
     () => new Map<string, EventMedia>(),
   );
   const today = todayInChurchTime();
+  const serverNow = new Date().toISOString();
+  const now = new Date();
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Events & Programmes", path: "/events" }]} />
+      <JsonLd data={programmeEventJsonLdList(list)} />
+
       <PageHero
         eyebrow="Programmes"
         title="Gather, celebrate, belong."
         intro="Every confirmed programme is shown separately with its own date, time and details."      />
+      <PromotionPlacements slot="events_sidebar" />
 
       {/* ----------------------------------------------------- one programme schedule */}
       <section id="programmes" className="bg-canvas py-16 sm:py-20">
@@ -78,8 +91,8 @@ export default async function EventsPage() {
           {list.length === 0 ? (
             <div className="mt-8">
               <EmptyState
-                title="No upcoming programmes are confirmed"
-                body="Dates appear here as soon as the church fixes them. Nothing is invented to fill the space."
+                title="No programmes are scheduled right now"
+                body="Our programme calendar is published as each gathering is confirmed. Between programmes, our weekly services run as normal — you are always welcome."
                 action={<ButtonLink href="/visit" variant="outline">Plan a Sunday visit instead</ButtonLink>}
               />
             </div>
@@ -114,6 +127,16 @@ export default async function EventsPage() {
                       className="group flex flex-1 flex-col justify-between gap-5 px-6 py-6 transition-colors hover:bg-subtle/50"
                     >
                       <div className="min-w-0">
+                        {programme.isFeatured && promotionActive(programme, now) && (
+                          <p className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[color:var(--t-accent)]/12 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[color:var(--t-accent)]">
+                            Featured programme
+                          </p>
+                        )}
+                        {programme.promotionHeadline && (
+                          <p className="mb-2 text-[12.5px] font-medium leading-relaxed text-[color:var(--t-accent)]">
+                            {programme.promotionHeadline}
+                          </p>
+                        )}
                         <h3 className="font-display text-[1.35rem] leading-snug text-fg">{displayProgrammeTitle(programme.title)}</h3>
                         <div className="mt-3">
                           <ProgrammeSummary text={programme.note} title={programme.title} />
@@ -122,6 +145,17 @@ export default async function EventsPage() {
                           <span>{programme.timeNote}</span>
                           {programme.venue && <span>{programme.venue}</span>}
                         </div>
+                        {hasValidStart(programme.startsAt) && programme.startsAt && (
+                          <div className="mt-4">
+                            <ProgrammeCountdown
+                              title={displayProgrammeTitle(programme.title)}
+                              startsAt={programme.startsAt}
+                              endsAt={programme.endsAt}
+                              serverNow={serverNow}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-2 text-[12px] font-semibold text-[color:var(--t-accent)]">
                         View programme details
@@ -184,7 +218,7 @@ export default async function EventsPage() {
           <dl className="mt-9 grid gap-4 sm:grid-cols-2">
             {[
               ...WEEKLY_SERVICES.map((service) => ({
-                day: DAY_NAMES[service.dayOfWeek - 1] ?? "",
+                day: dayName(service.dayOfWeek),
                 label: service.name,
                 time: formatServiceRange(service.start, service.end) ?? "",
               })),
@@ -242,15 +276,6 @@ export default async function EventsPage() {
           </div>
         </section>
 
-        {/* ---------------------------------------------------------- clarity */}
-        <section className="border-t border-rule bg-subtle py-14">
-        <div className="container-page">
-          <AwaitingConfirmation
-              subject="Guest ministers & programme order"
-              needs="The order of service and guest ministers have not been supplied. Confirmed dates and times are shown above; additional details will appear when the church supplies them."
-          />
-        </div>
-      </section>
     </>
   );
 }

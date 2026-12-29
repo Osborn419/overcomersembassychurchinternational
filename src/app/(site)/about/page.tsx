@@ -1,20 +1,22 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { Blocks } from "@/components/content/blocks";
-import { AwaitingConfirmation, Badge, ButtonLink, PendingBadge, SectionHeading } from "@/components/ui";
+import { Badge, ButtonLink, SectionHeading } from "@/components/ui";
 import { CongregationPhoto } from "@/components/site/gallery-grid";
 import { getPage } from "@/lib/content";
-import { CHURCH, PENDING_VERIFICATION } from "@/lib/church";
+import { CHURCH } from "@/lib/church";
 import { PastorVisual } from "@/components/brand/pastor-visual";
 import { VisionStatement } from "@/components/site/vision-statement";
 import { AboutEssentials } from "@/components/site/about-essentials";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "About the Church",
   description:
-    "Who Overcomers Embassy Church International is, our vision and mission, what we believe, and the office of the Head Pastor.",
-};
+    "Who Overcomers Embassy Church International is, our vision, and the office of the Head Pastor.",
+  path: "/about",
+});
 
 export const revalidate = 300;
 
@@ -28,13 +30,15 @@ export default async function AboutPage() {
 
   const sections = [
     { id: "about", label: "The Church" },
-    { id: "vision", label: "Vision & Mission" },
-    { id: "beliefs", label: "What We Believe" },
+    { id: "vision", label: "Our Vision" },
+    ...(beliefs?.body.length ? [{ id: "beliefs", label: "What We Believe" }] : []),
     { id: "head-pastor", label: "Head Pastor" },
   ];
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "About", path: "/about" }]} />
+
       <PageHero
         eyebrow="About us"
         title="A house of overcomers, built on the Word."
@@ -71,15 +75,9 @@ export default async function AboutPage() {
       <div className="container-page grid gap-12 py-16 lg:grid-cols-[1fr_300px]">
         <div className="max-w-3xl space-y-16">
           <section id="about" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
-            <SectionHeading eyebrow="The Church" title={about?.title ?? "About the Church"} />
+            <SectionHeading eyebrow="The Church" title={about?.body.length ? about.title : "About the Church"} />
             <div className="mt-6">
-              {/*
-                * The church's own supplied facts, not a "being prepared" notice.
-                * The notice was still on the production page because no About body
-                * had ever been loaded into the database; the component below is
-                * built only from values the church confirmed.
-                */}
-              {about && about.contentStatus !== "placeholder" ? (
+              {about?.body.length ? (
                 <Blocks blocks={about.body} />
               ) : (
                 <AboutEssentials />
@@ -107,54 +105,21 @@ export default async function AboutPage() {
           </section>
 
           <section id="vision" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
-            <div className="flex flex-wrap items-center gap-3">
-              <SectionHeading eyebrow="Direction" title="Vision & Mission" />
-            </div>
-
-            {/*
-              * The Head Pastor's own words replace the earlier working
-              * expression. That text described a vision the church had not
-              * supplied; it is not the church's vision and it is not repeated
-              * here. His recording is the source, and the one phrase whose sense
-              * is unsettled is shown as spoken rather than tidied up.
-              */}
-            <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">
-              The vision of {CHURCH.name}, in the Head Pastor&rsquo;s own words.
-            </p>
+            <SectionHeading eyebrow="Direction" title="Our Vision" />
             <div className="mt-7">
               <VisionStatement />
             </div>
-
-            {vision && vision.contentStatus !== "placeholder" && (
-              <div className="mt-10">
-                <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-muted">
-                  From the church&rsquo;s published statement
-                </p>
-                <div className="mt-4">
-                  <Blocks blocks={vision.body} />
-                </div>
-              </div>
-            )}
-
-            {vision && vision.contentStatus === "placeholder" && (
-              <div className="mt-8">
-                <AwaitingConfirmation
-                  subject="Final approved wording"
-                  needs="The vision aims above are quoted from his recording. A separate mission statement, and his confirmation of the third aim and of “where the empowerment will take over by the Word of Faith”, are still awaited — so they are not published as settled wording."
-                />
-              </div>
-            )}
+            {vision?.body.length ? (
+              <div className="mt-10"><Blocks blocks={vision.body} /></div>
+            ) : null}
           </section>
 
-          <section id="beliefs" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
-            <SectionHeading eyebrow="Doctrine" title={beliefs?.title ?? "What We Believe"} />
-            <p className="mt-4 text-[14px] leading-relaxed text-fg-soft">
-              The church has not yet supplied its own statement of faith. Rather than write one for
-              it, this section stays empty until the doctrine the church approves can be published
-              in its own words.
-            </p>
-            <div className="mt-6">{beliefs && <Blocks blocks={beliefs.body} />}</div>
-          </section>
+          {beliefs?.body.length ? (
+            <section id="beliefs" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
+              <SectionHeading eyebrow="Doctrine" title={beliefs.title} />
+              <div className="mt-6"><Blocks blocks={beliefs.body} /></div>
+            </section>
+          ) : null}
 
           <section id="head-pastor" className="scroll-mt-[calc(var(--header-h)+var(--preview-bar-h,0px)+28px)]">
             <SectionHeading eyebrow="Leadership" title="The Head Pastor" />
@@ -177,12 +142,11 @@ export default async function AboutPage() {
                   </div>
                 </div>
               <div className="min-w-0">
-                {pastor && <Blocks blocks={pastor.body} />}
-                <div className="mt-5">
-                  <AwaitingConfirmation
-                    subject={PENDING_VERIFICATION.pastorProfile.subject}
-                    needs={PENDING_VERIFICATION.pastorProfile.needs}
-                  />
+                {pastor?.body.length ? <Blocks blocks={pastor.body} /> : null}
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <ButtonLink href="/about/pastor" variant="outline">
+                    Meet our Head Pastor
+                  </ButtonLink>
                 </div>
               </div>
             </div>
@@ -208,23 +172,6 @@ export default async function AboutPage() {
                 </div>
               ))}
             </dl>
-          </div>
-
-          <div className="card p-5">
-            <p className="eyebrow">To be supplied</p>
-            <p className="mt-2 text-[12px] leading-relaxed text-muted">
-              We publish what the church has supplied and invent nothing. These items have not been supplied yet:
-            </p>
-            <ul className="mt-3 space-y-2">
-              {Object.values(PENDING_VERIFICATION)
-                .slice(0, 5)
-                .map((item) => (
-                  <li key={item.subject} className="flex items-start gap-2 text-[12px] text-muted">
-                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-warn-bg0" />
-                    {item.subject}
-                  </li>
-                ))}
-            </ul>
           </div>
 
           <div className="rounded-2xl border border-rule bg-surface p-5">

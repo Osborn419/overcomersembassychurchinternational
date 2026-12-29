@@ -293,10 +293,11 @@ test("every real migration re-runs cleanly against an already-present schema", a
     const tables = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public'",
     );
-    // 37 = the original 32, plus owner_recovery_codes (migration 007), plus
-    // media_assets and event_media (migration 008), plus media_upload_sessions
-    // and media_upload_chunks (migration 009, the chunked upload path).
-    assert.equal(tables[0]?.n, 37, "the full schema is present");
+    // 63 = 62 application tables plus schema_migrations. The inventory test
+    // separately pins the exact table list; 018 adds the seven payments/auth
+    // tables and 020 adds promotion_campaigns and promotion_placements.
+
+    assert.equal(tables[0]?.n, 63, "the full schema is present");
 
     const recorded = await q.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM schema_migrations",

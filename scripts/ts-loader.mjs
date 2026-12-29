@@ -88,7 +88,24 @@ function resolveRelative(specifier, parentURL) {
 }
 
 export async function resolve(specifier, context, nextResolve) {
-  if (!HAS_EXTENSION.test(specifier)) {
+  if (HAS_EXTENSION.test(specifier)) {
+    // Node's TypeScript stripping intentionally does not parse JSX/TSX yet.
+    // Next handles TSX in the application; the test loader must resolve real
+    // component files too, not only extensionless TypeScript imports.
+    if (/\.tsx$/i.test(specifier)) {
+      let url;
+      if (specifier.startsWith("@/")) {
+        url = pathToFileURL(path.join(ROOT, "src", specifier.slice(2))).href;
+      } else if (specifier.startsWith("./") || specifier.startsWith("../")) {
+        url = resolveRelative(specifier, context.parentURL);
+      }
+      if (url && isFile(fileURLToPath(url))) {
+        return { url, shortCircuit: true };
+      }
+    }
+    return nextResolve(specifier, context);
+  }
+  if (true) {
     let url = null;
 
     if (specifier.startsWith("@/")) {

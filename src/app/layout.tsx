@@ -4,13 +4,14 @@ import "@fontsource-variable/playfair-display";
 import "./globals.css";
 import { CHURCH } from "@/lib/church";
 import { siteUrl } from "@/lib/env";
-import { headers } from "next/headers";
 import { ThemeProvider, ThemeScript } from "@/components/theme/theme-provider";
+import { JsonLd } from "@/components/site/json-ld";
+import { churchJsonLd, websiteJsonLd } from "@/lib/structured-data";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
   title: {
-    default: `${CHURCH.name} — ${CHURCH.motto}`,
+    default: "Overcomers Embassy Church International | Sakumono, Accra",
     template: `%s · ${CHURCH.shortName}`,
   },
   description:
@@ -34,12 +35,25 @@ export const metadata: Metadata = {
     title: CHURCH.shortName,
     statusBarStyle: "black-translucent",
   },
+  /*
+   * Site identity. The symbol is the standalone mark — transparent, no tile —
+   * and every entry below points at the same drawn geometry at a different
+   * size, so the tab, the home-screen icon and the search result are one logo.
+   * `favicon.ico` is named explicitly because browsers still request /favicon.ico
+   * unprompted; without it that request would 404 on every cold visit.
+   */
   icons: {
     icon: [
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/favicon-48.png", sizes: "48x48", type: "image/png" },
+      { url: "/icons/favicon-96.png", sizes: "96x96", type: "image/png" },
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/oeci-symbol.svg", sizes: "any", type: "image/svg+xml" },
     ],
-    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+    shortcut: ["/favicon.ico"],
   },
   openGraph: {
     type: "website",
@@ -80,34 +94,20 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // Issued per request by middleware; required for the CSP-approved inline
-  // theme bootstrap and for Next.js's own hydration scripts.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
-  const website = {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    name: CHURCH.name,
-    alternateName: [CHURCH.shortName, CHURCH.acronym],
-    url: `${siteUrl()}/`,
-  };
-  const organisation = {
-    "@context": "https://schema.org",
-    "@type": "Church",
-    name: CHURCH.name,
-    alternateName: CHURCH.acronym,
-    slogan: CHURCH.motto,
-    url: siteUrl(),
-    employee: {
-      "@type": "Person",
-      name: CHURCH.headPastor.name,
-      jobTitle: CHURCH.headPastor.title,
-    },
-  };
-
   return (
     <html
       lang="en-GH"
       data-theme="system"
+      /*
+       * Root-level only, and only for `data-theme`: the pre-paint script in
+       * <head> rewrites that attribute before React hydrates, which is the whole
+       * point of it. Nothing inside the tree is suppressed — in particular no
+       * <script> carries suppressHydrationWarning; the inline scripts are allowed
+       * by CSP hash instead of a nonce precisely so that no attribute differs
+       * between the server and the client. Removing this attribute would make
+       * every page warn again, so it stays until the theme bootstrap is tested
+       * without it.
+       */
       suppressHydrationWarning
       /* Hoisted to the document element so that everything fixed or portalled —
          the header, the preview notice and the mobile drawer rendered into
@@ -119,21 +119,22 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         style={{ ["--preview-bar-h" as string]: "0px" }}
     >
       <head>
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        {/* Applies the stored theme before first paint — prevents a flash. */}
-        <ThemeScript nonce={nonce} />
+        {/*
+         * No third-party preconnect. The two typefaces are self-hosted through
+         * `@fontsource-variable`, so a preconnect to fonts.gstatic.com opened a
+         * connection to a host the page never contacted — a wasted round trip on
+         * every first paint and a pointless disclosure of the visitor's address.
+         * Applies the stored theme before first paint — prevents a flash.
+         */}
+        <ThemeScript />
       </head>
       <body>
         <a href="#main" className="skip-link">
           Skip to main content
         </a>
         <ThemeProvider>{children}</ThemeProvider>
-        <script
-          type="application/ld+json"
-          nonce={nonce}
-          // Static, developer-authored structured data (no user input).
-          dangerouslySetInnerHTML={{ __html: JSON.stringify([website, organisation]) }}
-        />
+        {/* Static, developer-authored structured data (no user input). */}
+        <JsonLd data={[websiteJsonLd(), churchJsonLd()]} />
       </body>
     </html>
   );

@@ -49,6 +49,11 @@ export type ProgrammeRecordInput = {
   venue: string | null;
   requiresRegistration: boolean;
   capacity: number | null;
+  /** Homepage featuring + promotion window (migration 015). Optional for older callers. */
+  isFeatured?: boolean;
+  promotionStartsAt?: string | null;
+  promotionEndsAt?: string | null;
+  promotionHeadline?: string | null;
   /** Super Admin only: put it on the public site now. */
   publish: boolean;
   /** Anyone who may manage events: send it to the Super Admin for confirmation. */
@@ -189,6 +194,8 @@ export async function saveProgrammeRecord(
       `UPDATE events SET title = $2, summary = $3, description = $4, category = $5,
               starts_at = $6, ends_at = $7, venue = $8, requires_registration = $9, capacity = $10,
               is_published = $11, content_status = $12, approval_status = $13,
+              is_featured = $21, promotion_starts_at = $22, promotion_ends_at = $23,
+              promotion_headline = $24,
               submitted_by = $14, submitted_at = $15,
               reviewed_by = COALESCE($16, reviewed_by), reviewed_at = COALESCE($17, reviewed_at),
               review_note = CASE WHEN $16::uuid IS NULL THEN review_note ELSE $18 END,
@@ -217,6 +224,10 @@ export async function saveProgrammeRecord(
         reviewed?.note ?? null,
         wantsPublish ? actor?.id ?? null : null,
         wantsPublish ? new Date().toISOString() : null,
+        Boolean(input.isFeatured),
+        input.promotionStartsAt ?? null,
+        input.promotionEndsAt ?? null,
+        input.promotionHeadline?.trim() || null,
       ],
     );
     id = rows[0]?.id ?? input.id;
@@ -231,8 +242,10 @@ export async function saveProgrammeRecord(
       `INSERT INTO events (slug, title, summary, description, category, starts_at, ends_at, venue,
                            requires_registration, capacity, is_published, content_status, created_by,
                            approval_status, submitted_by, submitted_at, reviewed_by, reviewed_at,
-                           published_by, published_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+                           published_by, published_at, is_featured, promotion_starts_at,
+                           promotion_ends_at, promotion_headline)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
+               $21, $22, $23, $24)
        RETURNING id`,
       [
         programmeSlug(input.title),
@@ -255,6 +268,10 @@ export async function saveProgrammeRecord(
         reviewed?.at ?? null,
         wantsPublish ? actor?.id ?? null : null,
         wantsPublish ? new Date().toISOString() : null,
+        Boolean(input.isFeatured),
+        input.promotionStartsAt ?? null,
+        input.promotionEndsAt ?? null,
+        input.promotionHeadline?.trim() || null,
       ],
     );
     id = rows[0]?.id ?? "";

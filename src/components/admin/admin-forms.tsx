@@ -161,7 +161,6 @@ export function SaveSettingsForm({
     perfectBonus: number;
     firstAttemptPassBonus: number;
     minimumPoints: number;
-    publicByDefault: boolean;
     registrationsOpen: boolean;
   };
 }) {
@@ -239,12 +238,7 @@ export function SaveSettingsForm({
         <legend className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
           Privacy &amp; access
         </legend>
-        <Check
-          name="publicByDefault"
-          label="Show the monthly leaderboard on the public website"
-          defaultChecked={current.publicByDefault}
-          hint="Only members who consent to public display are ever named."
-        />
+        <p className="text-[12px] text-muted">The monthly leaderboard is available only in the signed-in members’ portal.</p>
         <Check
           name="registrationsOpen"
           label="Allow new member registrations"

@@ -1,6 +1,12 @@
 # The church exterior photograph — what was changed, and how to undo it
 
-**Asset:** `public/images/people/church-premises.webp` (gallery slot `premises`,
+**Historical note:** this document records the earlier night-enhancement work.
+The live gallery subsequently uses the exact Arena-supplied daytime original,
+archived at `docs/photographs/OECI-daytime-exterior-original.jpeg`; the night
+original is archived at `docs/photographs/church-premises-night-original.webp`.
+The composite and refined review files were discarded and are not website assets.
+
+**Earlier asset:** `public/images/people/church-premises.webp` (gallery slot `premises`,
 labelled "The Embassy", also used as the gallery's exterior frame).
 **Date:** 2026-12-13.
 **Original preserved at:** `docs/photographs/church-premises-original.webp`.

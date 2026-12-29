@@ -1,13 +1,12 @@
 /**
  * Prayer-request privacy.
  *
- * Members may mark a request "especially private". Those are addressed to the
- * Head Pastor alone: no pastoral-team member, administrator, or export may read
- * them. Two rules keep that promise:
+ * Application-side staff access for requests marked "especially private". These
+ * checks do not govern database clients or replace production RLS and grants.
  *
  *   1. Only the protected owner's role (`super_admin`) may read them, so the
  *      permission cannot be widened by editing a role in the database.
- *   2. Every read is audited — one row in `activity_log` naming the request id
+ *   2. Each read through the staff view is audited — one row in `activity_log` naming the request id
  *      and the reader — and the audit never stores the prayer text.
  */
 import { type Actor, can } from "@/lib/rbac";

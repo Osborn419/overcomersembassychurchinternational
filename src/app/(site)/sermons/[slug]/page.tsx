@@ -2,12 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHero } from "@/components/site/page-hero";
-import { AwaitingConfirmation, Badge } from "@/components/ui";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
+import { publicPageMetadata } from "@/lib/site-metadata";
+import { Badge } from "@/components/ui";
 import { getSermonNoteBySlug, getSermons } from "@/lib/content";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone } from "@/lib/academy/periods";
-import { PENDING_VERIFICATION } from "@/lib/church";
 import { resolveVideoEmbed, safeExternalUrl } from "@/lib/video";
+import { getAudioForSermonSlug } from "@/lib/audio";
+import { AudioPlayerCard, AudioPlayerForUrl } from "@/components/audio/audio-player";
 
 export const revalidate = 300;
 
@@ -18,19 +21,25 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug).catch(() => null);
-  if (!sermon) return { title: "Message not found" };
-  return { title: sermon.title, description: sermon.summary ?? undefined };
+  if (!sermon || !sermon.isPublished) return { title: "Message not found" };
+  return publicPageMetadata({
+    title: sermon.title,
+    description: sermon.summary ?? undefined,
+    path: `/sermons/${slug}`,
+    type: "article",
+  });
 }
 
 export default async function SermonDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const sermon = await getSermonNoteBySlug(slug);
-  if (!sermon) notFound();
+  if (!sermon || !sermon.isPublished) notFound();
 
   /* The stored URL is administrator input; it is framed only if it passed the allow-list. */
   const embed = resolveVideoEmbed(sermon.videoUrl);
   const watchLink = embed ? null : safeExternalUrl(sermon.videoUrl);
 
+  const linkedAudio = await getAudioForSermonSlug(slug).catch(() => []);
   const related = (await getSermons())
     .filter((item) => item.id !== sermon.id)
     .slice(0, 3);
@@ -43,12 +52,16 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
    * is changed.
    */
   const isSummaryNote = !sermon.preacher && Boolean(sermon.summary);
-  // A draft that exists only in a review build. Not an approval state.
-  const isDraftNote = isSummaryNote && !sermon.isPublished;
   const { lead, blocks } = noteParts(sermon.summary);
 
   return (
     <>
+      <Breadcrumbs
+        trail={[
+          { name: "Sermons & Message Notes", path: "/sermons" },
+          { name: sermon.title, path: `/sermons/${slug}` },
+        ]}
+      />
       <PageHero
         eyebrow={sermon.series ?? "Message"}
         title={sermon.title}
@@ -60,22 +73,12 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
       />
         <div className="container-page grid gap-10 py-14 lg:grid-cols-[1.6fr_1fr]">
         <article>
-          {/*
-            A draft marker appears only for a note that is still unpublished and is
-            reachable in a review build. Supplied, published notes carry no badge:
-            their publication is authorised and there is nothing to flag.
-          */}
           {isSummaryNote && (
-            <div className="mb-6 flex flex-wrap items-center gap-2.5">
+            <div className="mb-6">
               <span className="inline-flex items-center gap-2 rounded-full border border-rule bg-subtle px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-[color:var(--t-accent)]">
                 <span aria-hidden className="h-1 w-1 rounded-full bg-[color:var(--t-accent)]" />
                 Sermon summary
               </span>
-              {isDraftNote && (
-                <span className="inline-flex items-center rounded-full border border-rule bg-subtle px-3 py-1.5 text-[10.5px] font-semibold text-muted">
-                  Draft
-                </span>
-              )}
             </div>
           )}
 
@@ -84,6 +87,7 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                 <iframe
                   src={embed.embedUrl}
                   title={sermon.title}
+                  loading="lazy"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
@@ -107,13 +111,28 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
               </div>
             ) : sermon.audioUrl ? (
               <div className="rounded-[16px] border border-rule bg-surface p-5">
-                <audio controls preload="metadata" src={sermon.audioUrl} className="w-full" />
+                <AudioPlayerForUrl
+                  audioUrl={sermon.audioUrl}
+                  title={sermon.title}
+                  id={sermon.id}
+                  slug={sermon.slug}
+                  description={sermon.summary}
+                  speaker={sermon.preacher}
+                  recordedOn={sermon.preachedOn}
+                  category="sermon"
+                />
               </div>
-            ) : (
-              <AwaitingConfirmation
-                subject="Recording not yet published"
-                needs={`No ${sermon.mediaStatus === "awaiting_asset" ? "recording" : "media asset"} has been supplied for this message yet.`}
-              />
+            ) : null}
+
+            {linkedAudio.length > 0 && (
+              <section className="mt-8" data-testid="sermon-linked-audio">
+                <h2 className="font-display text-[1.35rem] leading-tight text-fg">Listen to this message</h2>
+                <div className="mt-4 space-y-4">
+                  {linkedAudio.map((recording) => (
+                    <AudioPlayerCard key={recording.id} recording={recording} />
+                  ))}
+                </div>
+              </section>
             )}
 
             {isSummaryNote && (
@@ -130,24 +149,27 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
                   ))}
                 </div>
                 <p className="mt-6 border-t border-rule pt-4 text-[12px] leading-relaxed text-muted">
-                  This is a written summary of the service, not a verbatim transcript. No speaker or
-                  Bible reference has been added to it, and no recording has been supplied.
+                  This is a written summary of the service, not a verbatim transcript.
                 </p>
               </section>
             )}
 
-          <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-rule py-4 text-[12.5px]">
-            <div>
-              <dt className="text-muted">Preacher</dt>
-              <dd className="font-medium text-fg">{sermon.preacher ?? "—"}</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Date</dt>
-              <dd className="font-medium text-fg">
-                {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "—"}
-              </dd>
-            </div>
-          </dl>
+          {(sermon.preacher || sermon.preachedOn) && (
+            <dl className="mt-6 grid grid-cols-2 gap-4 border-y border-rule py-4 text-[12.5px]">
+              {sermon.preacher && (
+                <div>
+                  <dt className="text-muted">Preacher</dt>
+                  <dd className="font-medium text-fg">{sermon.preacher}</dd>
+                </div>
+              )}
+              {sermon.preachedOn && (
+                <div>
+                  <dt className="text-muted">Date</dt>
+                  <dd className="font-medium text-fg">{formatInTimezone(sermon.preachedOn)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
 
           {sermon.scriptureRefs.length > 0 && (
             <section className="mt-6">
@@ -208,11 +230,6 @@ export default async function SermonDetailPage({ params }: { params: Promise<{ s
             </div>
           )}
 
-          <AwaitingConfirmation
-            compact
-            subject={PENDING_VERIFICATION.media.subject}
-            needs="The church has not supplied its official channel links yet."
-          />
         </aside>
       </div>
     </>

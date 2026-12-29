@@ -72,7 +72,7 @@ export default async function ProfilePage() {
           <section className="card p-5">
             <h2 className="text-[13px] font-semibold text-fg">Your privacy</h2>
             <p className="mt-2 text-[12px] leading-relaxed text-muted">
-              Prayer requests are never public. Leaderboard visibility is your choice and can be
+              You choose whether other signed-in members see your name in the monthly ranking. This can be
               switched off at any time. Read the{" "}
               <Link href="/legal/privacy" className="link-underline text-gold-deep">
                 privacy notice

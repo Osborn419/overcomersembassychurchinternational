@@ -3,11 +3,16 @@
  *
  * One door in, and it is guarded on the way in and on the way out:
  *
- *   in   → size limits, per-IP and global rate limits, a deterministic refusal
- *          for credentials, private records, prompt injection and "do this for me"
+ *   in   → feature flag, size limits, per-IP and global rate limits, a deterministic
+ *          refusal for credentials, private/admin records, quiz answer keys, prompt
+ *          injection and "do this for me"
  *   out  → the answer is re-read against the allow-list of links, and any phone
  *          number or mobile-money account the church has not published is treated
  *          as a fabrication and replaced with an honest fallback
+ *
+ * Only approved/published public content is loaded into the grounding context.
+ * No private member, visitor, prayer, contact, finance, draft, or quiz answer
+ * table is ever queried here.
  *
  * When no provider key is configured the route says exactly that and returns 503.
  * It never invents an answer, and it never returns a canned "AI reply" dressed up
@@ -17,27 +22,76 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { buildSystemPrompt, guard, HUMAN_SUPPORT, sanitiseAnswer } from "@/lib/assistant/policy";
-import { getEvents } from "@/lib/content";
+import { getBranches, getEvents, getMinistries, getSermons, getTeachings } from "@/lib/content";
+import { listPublishedFaqs } from "@/lib/ops/faq";
+import { bannerFor, currentStream } from "@/lib/ops/live";
+import { listPublishedSections } from "@/lib/pastor/store";
+import { previewContentMode } from "@/lib/preview-mode";
 import { mergeProgrammes, type Programme } from "@/lib/programmes";
-import { ASSISTANT_LINKS, STARTER_QUESTIONS } from "@/lib/assistant/knowledge";
-import { AssistantError, askModel, providerStatus } from "@/lib/assistant/provider";
+import { ASSISTANT_LINKS, STARTER_QUESTIONS, type PublishedKnowledge } from "@/lib/assistant/knowledge";
+import { askModel, providerErrorStatus, providerStatus } from "@/lib/assistant/provider";
 import { rateLimit } from "@/lib/ratelimit";
+import { isPublicAssistantEnabled } from "@/lib/assistant/feature";
 
 /**
- * The programme briefing, read from the same published records the pages render.
- *
- * The assistant used to be told only about the church's confirmed overlay, so a
- * programme published in /admin/events was invisible to it. Here it reads the
- * merged list instead. If the database cannot be reached the static overlay is
- * still used, and the model is never handed a programme the church unpublished.
+ * Load only approved/published public knowledge from the same read models the
+ * public pages render. Never queries private or draft records.
  */
-async function programmeBriefing(): Promise<Programme[] | undefined> {
-  try {
-    const events = await getEvents();
-    return mergeProgrammes({ events });
-  } catch {
-    return undefined;
+async function loadPublishedContext(): Promise<{
+  programmes?: Programme[];
+  published: PublishedKnowledge;
+}> {
+  if (previewContentMode()) {
+    return { programmes: undefined, published: {} };
   }
+
+  const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      return await fn();
+    } catch {
+      return fallback;
+    }
+  };
+
+  const [events, faqs, ministries, branches, teachings, sermons, stream, bioSections] =
+    await Promise.all([
+      safe(() => getEvents(false), null),
+      safe(() => listPublishedFaqs(), []),
+      safe(() => getMinistries(), []),
+      safe(() => getBranches(false), []),
+      safe(() => getTeachings({ limit: 8 }), []),
+      safe(() => getSermons(), []),
+      safe(() => currentStream(), null),
+      safe(() => listPublishedSections(), []),
+    ]);
+
+  const liveBanner = stream ? bannerFor(stream) : null;
+  const liveSummary = liveBanner ? `${liveBanner.heading}: ${liveBanner.body} (/live)` : null;
+
+  return {
+    programmes: events ? mergeProgrammes({ events }) : undefined,
+    published: {
+      faqs: faqs.map((faq) => ({ question: faq.question, answer: faq.answer })),
+      ministries: ministries.map((m) => ({ name: m.name, summary: m.summary })),
+      branches: branches.filter((b) => !b.isHeadquarters).map((b) => ({ name: b.name, city: b.city, region: b.region, notes: b.notes })),
+      teachings: teachings.map((t) => ({
+        title: t.title,
+        slug: t.slug,
+        summary: t.summary,
+        series: t.series,
+        level: t.level,
+      })),
+      sermons: sermons.map((s) => ({
+        title: s.title,
+        slug: s.slug,
+        preacher: s.preacher,
+        preachedOn: s.preachedOn,
+        summary: s.summary,
+      })),
+      liveSummary,
+      pastorBiography: bioSections.map((s) => ({ heading: s.heading, body: s.body })),
+    },
+  };
 }
 
 export const runtime = "nodejs";
@@ -60,9 +114,22 @@ const requestSchema = z.object({
 
 /** Feature status for the widget and the smoke test. No secrets, no model details. */
 export async function GET() {
+  if (!isPublicAssistantEnabled()) {
+    return NextResponse.json(
+      {
+        enabled: false,
+        configured: false,
+        starterQuestions: [],
+        support: HUMAN_SUPPORT,
+        guide: ASSISTANT_LINKS.assistantGuide,
+      },
+      { headers: { "cache-control": "no-store" } },
+    );
+  }
   const status = providerStatus();
   return NextResponse.json(
     {
+      enabled: true,
       configured: status.configured,
       starterQuestions: STARTER_QUESTIONS,
       support: HUMAN_SUPPORT,
@@ -80,6 +147,16 @@ function clientKey(request: Request): string {
 }
 
 export async function POST(request: Request) {
+  if (!isPublicAssistantEnabled()) {
+    return NextResponse.json(
+      {
+        status: "disabled",
+        message: "The public church assistant is currently turned off.",
+        support: HUMAN_SUPPORT,
+      },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
   const status = providerStatus();
 
   const perClient = rateLimit(clientKey(request), 12, 300);
@@ -158,8 +235,9 @@ export async function POST(request: Request) {
   }
 
   try {
+    const context = await loadPublishedContext();
     const raw = await askModel({
-      system: buildSystemPrompt(await programmeBriefing()),
+      system: buildSystemPrompt(context.programmes, context.published),
       messages: messages.map((message) => ({ role: message.role, content: message.content })),
     });
     const safe = sanitiseAnswer(raw);
@@ -174,18 +252,21 @@ export async function POST(request: Request) {
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {
-    const code = error instanceof AssistantError ? error.code : "unavailable";
+    const mapped = providerErrorStatus(error);
     // No stack traces, no provider payloads, no key material in the response.
     return NextResponse.json(
       {
-        status: "unavailable",
-        code,
+        status: mapped.code === "rate_limited" ? "rate_limited" : "unavailable",
+        code: mapped.code,
         message:
-          "The assistant could not answer just now. Rather than guess, I would rather you had a person: " +
-          `please contact the church office on ${HUMAN_SUPPORT.phone} (WhatsApp: ${HUMAN_SUPPORT.whatsappUrl}) or ${HUMAN_SUPPORT.email}.`,
+          mapped.code === "timeout"
+            ? "The assistant took too long to answer. Rather than guess, please contact the church office " +
+              `on ${HUMAN_SUPPORT.phone} (WhatsApp: ${HUMAN_SUPPORT.whatsappUrl}) or ${HUMAN_SUPPORT.email}.`
+            : "The assistant could not answer just now. Rather than guess, I would rather you had a person: " +
+              `please contact the church office on ${HUMAN_SUPPORT.phone} (WhatsApp: ${HUMAN_SUPPORT.whatsappUrl}) or ${HUMAN_SUPPORT.email}.`,
         support: HUMAN_SUPPORT,
       },
-      { status: 503, headers: { "cache-control": "no-store" } },
+      { status: mapped.status, headers: { "cache-control": "no-store" } },
     );
   }
 }

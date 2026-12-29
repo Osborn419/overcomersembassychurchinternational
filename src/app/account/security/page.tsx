@@ -7,6 +7,14 @@ import { RecoveryPanel } from "@/components/portal/recovery-panel";
 import { LogoMark } from "@/components/brand/logo";
 import { Notice } from "@/components/ui";
 import { LogoutButton } from "@/components/portal/logout-button";
+import { GoogleLinkPanel } from "@/components/portal/google-link-panel";
+import { googleConfig } from "@/lib/auth/google";
+import {
+  getGoogleIdentity,
+  listUserSessions,
+  revokeOtherSessionsAction,
+  revokeSessionAction,
+} from "@/lib/auth/account-actions";
 import Link from "next/link";
 
 export const metadata: Metadata = {
@@ -36,6 +44,11 @@ export default async function SecurityPage() {
 
   const { ownerSecurityStatus } = await import("@/lib/governance");
   const status = await ownerSecurityStatus(actor.id);
+  const google = googleConfig();
+  const googleIdentity = google.configured
+    ? await getGoogleIdentity(actor.id).catch(() => null)
+    : null;
+  const sessions = await listUserSessions(actor.id).catch(() => []);
 
   return (
     <div className="min-h-svh bg-canvas px-5 py-12">
@@ -94,6 +107,53 @@ export default async function SecurityPage() {
             />
           </>
         )}
+
+        {google.configured && (
+          <div className="mt-5">
+            <GoogleLinkPanel
+              linkedEmail={googleIdentity?.email ?? null}
+              linkedAt={googleIdentity?.linkedAt ?? null}
+            />
+          </div>
+        )}
+
+        <section className="card mt-5 p-6 sm:p-8" aria-label="Active sessions">
+          <h2 className="font-display text-lg text-fg">Active sessions</h2>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">
+            Every device signed in to this account. Revoke anything you do not recognise —
+            a revoked device is signed out immediately.
+          </p>
+          {sessions.length === 0 ? (
+            <p className="mt-4 text-[12.5px] text-muted">No active sessions are recorded.</p>
+          ) : (
+            <ul className="mt-4 divide-y divide-line">
+              {sessions.map((session) => (
+                <li key={session.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-medium text-fg">
+                      {session.current ? "This device" : "Another device"}
+                      {session.userAgent ? <span className="font-normal text-muted"> · {session.userAgent.slice(0, 80)}</span> : null}
+                    </p>
+                    <p className="text-[11.5px] text-muted">
+                      Signed in {session.createdAt.slice(0, 10)} · last active {session.lastSeenAt.slice(0, 16).replace("T", " ")}
+                    </p>
+                  </div>
+                  {!session.current && (
+                    <form action={revokeSessionAction}>
+                      <input type="hidden" name="sessionId" value={session.id} />
+                      <button type="submit" className="btn btn-ghost btn-sm">Revoke</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {sessions.filter((s) => !s.current).length > 0 && (
+            <form action={revokeOtherSessionsAction} className="mt-4">
+              <button type="submit" className="btn btn-outline btn-sm">Sign out all other devices</button>
+            </form>
+          )}
+        </section>
 
         <div className="mt-6 text-center">
           <LogoutButton />

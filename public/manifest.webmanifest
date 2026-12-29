@@ -6,23 +6,78 @@
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "portrait-primary",
-  "background_color": "#F7F8FA",
+  "background_color": "#FBFCFD",
   "theme_color": "#070B16",
   "lang": "en-GH",
   "dir": "ltr",
-  "categories": ["education", "lifestyle", "books"],
+  "categories": [
+    "education",
+    "lifestyle",
+    "books"
+  ],
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "/icons/logo-mark.svg", "sizes": "any", "type": "image/svg+xml" }
+    {
+      "src": "/icons/favicon-48.png",
+      "sizes": "48x48",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/favicon-96.png",
+      "sizes": "96x96",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/oeci-symbol.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
   ],
   "shortcuts": [
-    { "name": "Member portal", "url": "/portal", "description": "Your dashboard and progress" },
-    { "name": "Sermons", "url": "/sermons", "description": "Watch and listen" },
-    { "name": "Teaching Academy", "url": "/academy", "description": "Lessons and quizzes" },
-    { "name": "Monthly leaderboard", "url": "/leaderboard", "description": "Learning participation" }
+    {
+      "name": "Member portal",
+      "url": "/portal",
+      "description": "Your dashboard and progress"
+    },
+    {
+      "name": "Sermons",
+      "url": "/sermons",
+      "description": "Watch and listen"
+    },
+    {
+      "name": "Teaching Academy",
+      "url": "/academy",
+      "description": "Lessons and quizzes"
+    },
+    {
+      "name": "Monthly leaderboard",
+      "url": "/leaderboard",
+      "description": "Learning participation"
+    }
   ]
 }

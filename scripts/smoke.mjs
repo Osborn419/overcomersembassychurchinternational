@@ -4,7 +4,18 @@
  *
  *   node scripts/smoke.mjs [baseUrl]
  */
-const base = (process.argv[2] ?? "http://127.0.0.1:3000").replace(/\/$/, "");
+import {
+  assertHealthyResults,
+  assertRedirect,
+  checkRouteStatus,
+  readSessionCookie,
+} from "./lib/route-smoke.mjs";
+
+const base = new URL(process.argv[2] ?? "http://127.0.0.1:3000");
+if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname) ||
+    !["http:", "https:"].includes(base.protocol) || base.username || base.password) {
+  throw new Error("Authenticated smoke tests are permitted only at an explicit loopback origin.");
+}
 
 const publicRoutes = [
   "/", "/about", "/services", "/sermons", "/events", "/branches", "/ministries",
@@ -27,42 +38,54 @@ const adminRoutes = [
 ];
 
 async function cookieFor(email) {
-  const response = await fetch(`${base}/api/dev/session?email=${encodeURIComponent(email)}`, {
+  const response = await fetch(`${base.href}api/dev/session?email=${encodeURIComponent(email)}`, {
     redirect: "manual",
   });
-  if (!response.ok) throw new Error(`dev session failed for ${email}: ${response.status}`);
-  const raw = response.headers.getSetCookie?.() ?? [];
-  return raw.map((entry) => entry.split(";")[0]).join("; ");
+  return readSessionCookie(response);
 }
 
 async function check(paths, cookie, expect) {
   const failures = [];
   for (const path of paths) {
-    const response = await fetch(base + path, {
-      headers: cookie ? { cookie } : {},
-      redirect: "manual",
-    });
-    const actual = response.status;
-    const ok =
-      expect === "public"
-        ? actual < 400
-        : expect === "member" || expect === "admin"
-          ? actual < 400
-          : false;
-    if (!ok) failures.push(`${path} → ${actual}`);
+    try {
+      const response = await fetch(new URL(path, base), {
+        headers: cookie ? { cookie } : {},
+        redirect: "manual",
+      });
+      checkRouteStatus(response.status, expect);
+      if (expect === "denied") {
+        const expected = path === "/admin" || path.startsWith("/admin/")
+          ? "/login?next=%2Fadmin"
+          : `/login?next=${encodeURIComponent(path)}`;
+        assertRedirect(response.headers.get("location"), expected);
+      }
+    } catch (error) {
+      failures.push(`${path} → ${error.message}`);
+    }
   }
   return failures;
 }
 
 const results = [];
+// Check the no-session boundary separately before minting any fixture identity.
+results.push(...(await check(["/portal", "/admin", "/admin/content"], null, "denied"))
+  .map((line) => `anonymous ${line}`));
 results.push(...(await check(publicRoutes, null, "public")).map((line) => `public ${line}`));
 const memberCookie = await cookieFor("ama@example.com");
+// A member session must never be treated as evidence that the admin routes render.
 results.push(...(await check(memberRoutes, memberCookie, "member")).map((l) => `member ${l}`));
-const adminCookie = await cookieFor("pastor@overcomersembassy.org");
+results.push(...(await check(["/admin", "/admin/content"], memberCookie, "denied"))
+  .map((line) => `member denied ${line}`));
+
+// Use an unprivileged seeded office account, not the protected Head Pastor's
+// fixture. This proves rendering without assuming MFA or first-password setup.
+const adminCookie = await cookieFor("content@overcomersembassy.org");
 results.push(...(await check(adminRoutes, adminCookie, "admin")).map((l) => `admin ${l}`));
 
-if (results.length) {
-  console.error(`✗ ${results.length} failing route(s):\n${results.join("\n")}`);
+try {
+  assertHealthyResults(results);
+} catch (error) {
+  console.error(`✗ ${error.message}`);
   process.exit(1);
 }
 console.log(

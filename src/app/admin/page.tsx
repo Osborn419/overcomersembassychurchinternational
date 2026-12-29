@@ -3,10 +3,12 @@ import { requireAdmin } from "@/lib/auth/guards";
 import { can, roleLabel } from "@/lib/rbac";
 import { loadDashboardData } from "@/lib/admin/dashboard";
 import { q } from "@/lib/db";
-import { Badge, ButtonLink } from "@/components/ui";
+import { Badge, ButtonLink, Notice } from "@/components/ui";
 import { periodKey, periodLabel, formatInTimezone } from "@/lib/academy/periods";
 import { getCycle } from "@/lib/academy/recognition";
 import { PENDING_VERIFICATION } from "@/lib/church";
+import { appStore } from "@/lib/messages/app-store";
+import { deliveryHealth } from "@/lib/messages/store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +29,18 @@ export default async function AdminOverview() {
     data.members && { label: "Joined in 30 days", value: data.members.joinedIn30Days, href: null },
     data.assessments && { label: "Assessments (30 days)", value: data.assessments.submittedIn30Days, href: can(actor, "results.view") ? "/admin/results" : null },
     data.prayer && { label: "Open prayer requests", value: data.prayer.open, href: can(actor, "prayer.respond") ? "/admin/prayer" : null },
-    // No visitor-request card. It is not merely hidden by permission: the count
-    // is never queried, so nothing can reach this component or the RSC payload.
+    data.visits && { label: "New visit requests", value: data.visits.new, href: can(actor, "visitors.manage") ? "/admin/visitors" : null },
   ].filter((card): card is { label: string; value: number; href: string | null } => Boolean(card));
+
+  /*
+   * Delivery alert (MSG8). Shown only to administrators who handle messages, and
+   * only when a notification has actually failed — an open X15 decision is not a
+   * failure, so an unconfigured provider alone raises nothing here.
+   */
+  const delivery = can(actor, "messages.manage")
+    ? await deliveryHealth(appStore).catch(() => null)
+    : null;
+  const brokenNotifications = (delivery?.failed ?? 0) + (delivery?.abandoned ?? 0);
 
   const recentActivity = data.recentActivity;
 
@@ -42,6 +53,16 @@ export default async function AdminOverview() {
 
   return (
     <div className="space-y-6">
+      {brokenNotifications > 0 && (
+        <Notice tone="error" title="Contact message email needs attention">
+          {brokenNotifications} notification{brokenNotifications === 1 ? "" : "s"} could not be
+          delivered. The messages themselves are saved —{" "}
+          <Link href="/admin/messages" className="underline">
+            open the contact message inbox
+          </Link>{" "}
+          to read them and see what happened.
+        </Notice>
+      )}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl text-fg">Administration overview</h1>
@@ -119,7 +140,7 @@ export default async function AdminOverview() {
           ) : (
             <ul className="mt-3 space-y-1.5">
               {[...permissionGroups.keys()].map((group) => (
-                <li key={group} className="flex items-center gap-2 text-[12px] text-ink/80">
+                <li key={group} className="flex items-center gap-2 text-[12px] text-muted">
                   <span className="h-1 w-1 rounded-full bg-gold" />
                   {group}
                 </li>
@@ -142,7 +163,7 @@ export default async function AdminOverview() {
             {Object.values(PENDING_VERIFICATION)
               .slice(0, 6)
               .map((item) => (
-                <li key={item.subject} className="flex items-start gap-2 text-[12px] text-ink/80">
+                <li key={item.subject} className="flex items-start gap-2 text-[12px] text-muted">
                   <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warn-bg0" />
                   <span>
                     <span className="font-medium">{item.subject}</span>

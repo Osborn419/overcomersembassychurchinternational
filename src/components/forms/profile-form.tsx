@@ -46,7 +46,7 @@ export function ProfilePreferencesForm({
       <Check
         name="leaderboardConsent"
         defaultChecked={profile.leaderboardConsent}
-        label="Show my name on the monthly leaderboard"
+        label="Show my name in the members’ monthly ranking"
         hint="Without this you appear as “A member of the Embassy”. Your points still count."
       />
 

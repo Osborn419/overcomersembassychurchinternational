@@ -10,11 +10,11 @@
  *
  * Three rules this module exists to enforce:
  *
- *   1. His words are quoted, not rewritten. Where a phrase is unclear ("to make
- *      the hopeless hope") it is kept exactly as spoken and marked, never
- *      quietly corrected into better English.
- *   2. No mission statement is manufactured. The recording does not contain a
- *      separate one, so the site says so.
+ *   1. His words are preserved for traceability. Where the church owner has
+ *      approved a rephrasing, the approved wording is what the public site and
+ *      the Church Assistant publish, while the original recorded phrase stays
+ *      here as the source of record.
+ *   2. No mission statement is manufactured or teased on the public site.
  *   3. Sentences that describe one initiative (the Teaching Academy) are not
  *      promoted to statements about the whole church.
  */
@@ -26,14 +26,25 @@ export const VISION_SOURCE = {
 } as const;
 
 export type VisionAim = {
-  /** Exactly as spoken, kept as a quotation. */
+  /**
+   * Exactly as recorded. This is the internal source of record: it is never
+   * rendered on a public page. See `docs/content/head-pastor-recording-review.md`
+   * for the full editorial history.
+   */
   spoken: string;
-  /** A cleaner rendering, only where it does not change the meaning. */
+  /**
+   * The wording the public site publishes, where the church owner has approved a
+   * rephrasing. `null` means the recorded phrase is published as it stands.
+   */
   editorial: string | null;
   /** True when the sense is not settled and the Head Pastor must confirm it. */
   awaitingConfirmation: boolean;
-  note?: string;
 };
+
+/** The wording a visitor reads: the approved rephrasing, or the recorded phrase. */
+export function visionPublicWording(aim: VisionAim): string {
+  return aim.editorial ?? aim.spoken;
+}
 
 export const VISION_AIMS: VisionAim[] = [
   {
@@ -49,15 +60,17 @@ export const VISION_AIMS: VisionAim[] = [
   {
     spoken: "To make the hopeless hope",
     /*
-     * Kept verbatim on purpose. "Make the hopeless hope" is not standard English
-     * and the intended sense is not certain from the excerpt alone, so the site
-     * shows his words and offers the reading below as a proposal — not as the
-     * church's statement.
+     * The recorded phrase is not standard English. The church owner has since
+     * authorised the rephrasing below as the public wording, so the site and the
+     * Church Assistant publish "To bring hope to the hopeless." while the
+     * original phrase stays here as the internal source of record.
+     *
+     * That history is deliberately NOT rendered anywhere public: visitors read
+     * the approved wording only. See docs/content/public-content-corrections-
+     * 2026-12-28.md and docs/content/head-pastor-recording-review.md.
      */
-    editorial: null,
-    awaitingConfirmation: true,
-    note:
-      "Kept exactly as spoken. A proposed reading is “to bring hope to the hopeless”, which the Head Pastor has not yet confirmed.",
+    editorial: "To bring hope to the hopeless.",
+    awaitingConfirmation: false,
   },
 ];
 
@@ -73,19 +86,17 @@ export const MINISTRY_MEDIUM = {
   name: "The Word of Faith",
   spoken: "The Word of Faith",
   repeatedExpression: "Where the empowerment will take over by the Word of Faith",
-  repeatedExpressionNote:
-    "This is his repeated expression, kept as spoken. Its exact intended wording and use are awaiting confirmation.",
+  /*
+   * `provisional` is the internal record of this expression's status. It is
+   * not published or given to the assistant. See the internal recording review.
+   */
   status: "provisional" as const,
 } as const;
 
 /**
- * The recording does not contain a separate mission statement. This constant
- * exists so that fact is stated rather than filled in with a made-up sentence.
+ * The recording does not contain a separate mission statement.
  */
 export const MISSION_STATEMENT = null;
-
-export const MISSION_NOTE =
-  "The recording does not give a separate mission statement, so none is published. The vision aims above are his own words; a mission statement will be added only when he supplies or approves it.";
 
 /**
  * A sentence from the recording that belongs to a specific initiative, not to the

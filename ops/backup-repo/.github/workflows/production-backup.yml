@@ -1,0 +1,147 @@
+name: OECI production backup
+
+# Lives on the default branch of the private operations repository, so it can be
+# dispatched before the application's pull request is merged. It checks the application
+# out at a commit from approved-commits.txt, never at a branch, and runs the backup that
+# lives in that commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "backup production" to proceed'
+        required: true
+        type: string
+      commit:
+        description: 'Full 40-character SHA of the application commit to execute (must be approved)'
+        required: true
+        type: string
+      mode:
+        description: 'verify-only checks the connection and TLS; full dumps, restores and compares'
+        required: true
+        default: verify-only
+        type: choice
+        options: [verify-only, full]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oeci-production-backup
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: inputs.confirm == 'backup production'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          REQUESTED: ${{ inputs.commit }}
+        run: |
+          if [ -z "${REQUESTED}" ]; then echo "::error title=No commit::A full commit SHA is required."; exit 2; fi
+          grep -qxF "${REQUESTED}" <(sed 's/#.*//' approved-commits.txt | tr -d '[:space:]' | grep -E '^[0-9a-f]{40}$') \
+            || { echo "::error title=Unapproved commit::${REQUESTED} is not on approved-commits.txt."; exit 2; }
+          echo "sha=${REQUESTED}" >> "$GITHUB_OUTPUT"
+
+  backup:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The releases this job creates live in this repository, and `github.token` is
+    # scoped to it. Write access is granted here, not at workflow level, and the guard
+    # job stays read-only.
+    permissions:
+      contents: write
+    environment:
+      name: production-backup
+      url: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # scripts/backup/remote-backup.ts restores into 127.0.0.1:5432, and the comparison is
+    # only worth what the server underneath it is worth. Without this service the run had
+    # a client and nothing to restore into: createdb failed and the archive was never
+    # proven restorable. Loopback only, trust authentication, destroyed with the job.
+    services:
+      pg17:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out the approved application commit
+        uses: actions/checkout@v4
+        with:
+          repository: Osborn419/overcomersembassychurchinternational
+          ref: ${{ needs.guard.outputs.sha }}
+          token: ${{ secrets.OECI_READ_TOKEN }}
+          persist-credentials: false
+
+      - name: Confirm the checkout is the approved commit
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ needs.guard.outputs.sha }}" || { echo "::error title=Wrong checkout::HEAD is not the approved commit."; exit 2; }
+
+      - name: Install the PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+          # PGDG installs 17 under /usr/lib/postgresql/17/bin. First on PATH, or the
+          # runner's preinstalled 16 client dumps against a 17 server unnoticed.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Confirm the client and the disposable server are both 17
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          pg_dump --version | grep -q " 17\." || { echo "pg_dump is not 17"; exit 1; }
+          pg_restore --version | grep -q " 17\." || { echo "pg_restore is not 17"; exit 1; }
+          for i in $(seq 1 60); do
+            if pg_isready -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          psql -h 127.0.0.1 -p 5432 -U postgres -X -A -t -c "SHOW server_version" \
+            | grep -q "^17\." || { echo "the restore target is not PostgreSQL 17"; exit 1; }
+          echo "Disposable restore target is PostgreSQL 17 on 127.0.0.1:5432."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Dump, authenticate, restore, compare, publish
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          BACKUP_SSL_CA: ${{ secrets.BACKUP_SSL_CA }}
+          BACKUP_TARGET: ${{ github.repository }}
+          BACKUP_STORAGE: github-release
+          BACKUP_MODE: ${{ inputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          node --experimental-strip-types --no-warnings --import ./scripts/register.mjs \
+            scripts/backup/remote-backup.ts | tee -a "$RUNNER_TEMP/backup.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Attach the report only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-report-${{ github.run_id }}
+          path: ${{ runner.temp }}/backup.log
+          retention-days: 90
+
+      - name: Empty the temporary directory
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}"/oeci-backup-* || true

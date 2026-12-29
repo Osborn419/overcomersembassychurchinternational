@@ -1,18 +1,37 @@
 /**
  * Monthly scoring & recognition.
  *
- * Rules (church-configurable via Settings):
- *   • 10 participation points for every completed quiz attempt
- *   • + score percentage (0–100) for the best attempt of each quiz in the period
- *   • + 20 bonus points for a passing first attempt
- *   • + 50 bonus points for a perfect score
- * Scores are rebuilt from `attempts` — never incremented blindly — so re-running
- * scoring is always safe and idempotent.
+ * Official all-time best score vs Monthly leaderboard rule:
+ *   • Official all-time best score (`quiz_best_scores`): ALWAYS the participant's single
+ *     highest score for each quiz across all months. Lower or equal subsequent attempts
+ *     never reduce it, and individual attempts remain preserved permanently.
+ *   • Monthly leaderboard (`monthly_scores` for period P):
+ *       - First completion month of a quiz (no finalised attempt before period P):
+ *           + participation points ONCE per quiz
+ *           + score percentage (0–100) for the period's best attempt of that quiz
+ *           + first-attempt pass bonus ONCE per quiz if attempt #1 passed
+ *           + perfect bonus ONCE per quiz if period best is 100%
+ *       - Cross-month retry (participant already has a finalised attempt before period P):
+ *           + 0 extra participation points & 0 extra completed-quiz counts
+ *           + 0 extra first-attempt pass bonus
+ *           + improvement delta ONLY: max(0, periodBest - priorBest)
+ *           + perfect bonus ONLY if reaching 100% for the first time (priorBest < 100)
+ *           + If periodBest <= priorBest: 0 points, 0 quizzes, 0 perfect bonuses
+ *     This prevents cross-month retries from inflating monthly or cumulative scores:
+ *     the sum of points earned for a quiz across all months can never exceed the value
+ *     of the participant's single official all-time best score.
  *
- * Ranking ties are broken by: more perfect scores → higher best percentage →
- * earlier first completion in the period (rewards promptness fairly).
+ * Scores are rebuilt from `attempts` — never incremented blindly — so re-running
+ * scoring is always safe and idempotent. Historical attempts remain intact.
+ *
+ * Ranking tie-handling rule (documented and deterministic):
+ *   1. Higher total `points`
+ *   2. More distinct quizzes with a 100% best score (`perfect_scores`)
+ *   3. Higher highest single-quiz best percentage (`best_percent`)
+ *   4. Earlier achievement timestamp (`first_completion`)
+ *   5. Deterministic `profile_id` ascending
  */
-import { q } from "@/lib/db";
+import { q, transaction } from "@/lib/db";
 import { periodKey, periodBounds, periodLabel, DEFAULT_PERIOD_TIMEZONE } from "./periods";
 
 export interface ScoringRules {
@@ -47,59 +66,114 @@ interface AttemptRow {
   submitted_at: string;
 }
 
-/** Pure function: compute scores from attempts. Unit-testable without a DB. */
+/**
+ * Pure function: compute monthly scores from attempts in a period using best score
+ * per quiz, optionally accounting for `priorBests` achieved strictly before the period
+ * so cross-month retries never inflate monthly or cumulative scores.
+ */
 export function computeScores(
   attempts: AttemptRow[],
   rules: ScoringRules = DEFAULT_SCORING_RULES,
+  priorBests: ReadonlyMap<string, number> = new Map(),
 ): ScoreRow[] {
-  const byProfile = new Map<
-    string,
-    {
-      points: number;
-      bestByQuiz: Map<string, number>;
-      perfect: number;
-      firstCompletion: string | null;
-      attempts: number;
-    }
-  >();
+  type QuizSummary = {
+    quizId: string;
+    bestPercent: number;
+    bestAchievedAt: string;
+    firstAttemptPassed: boolean;
+    firstCompletion: string;
+  };
+
+  const byProfile = new Map<string, Map<string, QuizSummary>>();
 
   for (const attempt of attempts) {
-    const entry =
-      byProfile.get(attempt.profile_id) ??
-      {
-        points: 0,
-        bestByQuiz: new Map<string, number>(),
-        perfect: 0,
-        firstCompletion: null,
-        attempts: 0,
-      };
+    const percent = Math.max(0, Math.min(100, Math.round(Number(attempt.score_percent) || 0)));
+    const submittedAt = String(attempt.submitted_at ?? "9999-12-31T23:59:59.999Z");
+    const byQuiz = byProfile.get(attempt.profile_id) ?? new Map<string, QuizSummary>();
+    const existing = byQuiz.get(attempt.quiz_id);
 
-    entry.points += rules.participationPoints;
-    entry.attempts += 1;
-    const percent = Math.max(0, Math.min(100, Number(attempt.score_percent) || 0));
-    const previousBest = entry.bestByQuiz.get(attempt.quiz_id) ?? -1;
-    if (percent > previousBest) entry.bestByQuiz.set(attempt.quiz_id, percent);
-    if (percent === 100) entry.perfect += 1;
-    if (attempt.attempt_no === 1 && attempt.passed) entry.points += rules.firstAttemptPassBonus;
-    if (!entry.firstCompletion || attempt.submitted_at < entry.firstCompletion) {
-      entry.firstCompletion = attempt.submitted_at;
+    if (!existing) {
+      byQuiz.set(attempt.quiz_id, {
+        quizId: attempt.quiz_id,
+        bestPercent: percent,
+        bestAchievedAt: submittedAt,
+        firstAttemptPassed: attempt.attempt_no === 1 && Boolean(attempt.passed),
+        firstCompletion: submittedAt,
+      });
+    } else {
+      if (
+        percent > existing.bestPercent ||
+        (percent === existing.bestPercent && submittedAt < existing.bestAchievedAt)
+      ) {
+        existing.bestPercent = percent;
+        existing.bestAchievedAt = submittedAt;
+      }
+      if (attempt.attempt_no === 1 && Boolean(attempt.passed)) {
+        existing.firstAttemptPassed = true;
+      }
+      if (submittedAt < existing.firstCompletion) {
+        existing.firstCompletion = submittedAt;
+      }
     }
-    byProfile.set(attempt.profile_id, entry);
+
+    byProfile.set(attempt.profile_id, byQuiz);
   }
 
-  return [...byProfile.entries()].map(([profileId, entry]) => {
-    const bestValues = [...entry.bestByQuiz.values()];
-    const bestPercent = bestValues.length ? Math.max(...bestValues) : 0;
-    const quizPoints = bestValues.reduce((sum, value) => sum + value, 0);
-    return {
-      profile_id: profileId,
-      points: entry.points + quizPoints + entry.perfect * rules.perfectBonus,
-      quizzes_completed: entry.bestByQuiz.size,
-      perfect_scores: entry.perfect,
-      best_percent: bestPercent,
-      first_completion: entry.firstCompletion,
-    };
-  });
+  const rows: ScoreRow[] = [];
+  for (const [profileId, byQuiz] of byProfile.entries()) {
+    let points = 0;
+    let quizzesCompleted = 0;
+    let perfectScores = 0;
+    let bestPercent = 0;
+    let firstCompletion: string | null = null;
+
+    for (const item of byQuiz.values()) {
+      const priorKey = `${profileId}::${item.quizId}`;
+      const priorBest = priorBests.get(priorKey);
+
+      if (priorBest === undefined) {
+        // First period this participant attempted this quiz.
+        quizzesCompleted += 1;
+        bestPercent = Math.max(bestPercent, item.bestPercent);
+        points += rules.participationPoints + item.bestPercent;
+        if (item.firstAttemptPassed) points += rules.firstAttemptPassBonus;
+        if (item.bestPercent === 100) {
+          perfectScores += 1;
+          points += rules.perfectBonus;
+        }
+        if (!firstCompletion || item.firstCompletion < firstCompletion) {
+          firstCompletion = item.firstCompletion;
+        }
+      } else if (item.bestPercent > priorBest) {
+        // Cross-month improvement: credit delta only (never duplicate participation,
+        // quiz-completed count, or first-attempt pass bonus).
+        points += item.bestPercent - priorBest;
+        bestPercent = Math.max(bestPercent, item.bestPercent);
+        if (item.bestPercent === 100 && priorBest < 100) {
+          perfectScores += 1;
+          points += rules.perfectBonus;
+        }
+        if (!firstCompletion || item.bestAchievedAt < firstCompletion) {
+          firstCompletion = item.bestAchievedAt;
+        }
+      }
+      // If item.bestPercent <= priorBest: equal or lower retry in a later period
+      // earns 0 points, 0 completed quizzes, and 0 perfect bonuses.
+    }
+
+    if (points > 0 || quizzesCompleted > 0) {
+      rows.push({
+        profile_id: profileId,
+        points,
+        quizzes_completed: quizzesCompleted,
+        perfect_scores: perfectScores,
+        best_percent: bestPercent,
+        first_completion: firstCompletion,
+      });
+    }
+  }
+
+  return rows;
 }
 
 export function rankScores(rows: ScoreRow[]): (ScoreRow & { rank: number })[] {
@@ -107,7 +181,11 @@ export function rankScores(rows: ScoreRow[]): (ScoreRow & { rank: number })[] {
     if (b.points !== a.points) return b.points - a.points;
     if (b.perfect_scores !== a.perfect_scores) return b.perfect_scores - a.perfect_scores;
     if (b.best_percent !== a.best_percent) return b.best_percent - a.best_percent;
-    return String(a.first_completion ?? "9999").localeCompare(String(b.first_completion ?? "9999"));
+    const timeCmp = String(a.first_completion ?? "9999").localeCompare(
+      String(b.first_completion ?? "9999"),
+    );
+    if (timeCmp !== 0) return timeCmp;
+    return a.profile_id.localeCompare(b.profile_id);
   });
   return sorted.map((row, index) => ({ ...row, rank: index + 1 }));
 }
@@ -125,8 +203,10 @@ export async function loadScoringRules(): Promise<ScoringRules> {
 }
 
 /**
- * Rebuild `monthly_scores` for a period from submitted attempts.
- * Only counts a member's best attempt per quiz; others add participation.
+ * Rebuild `monthly_scores` for a period from submitted/expired marked attempts.
+ * Counts each participant ONCE per quiz using only their best score for that quiz.
+ * Executed atomically inside a transaction so concurrent rebuilds never expose an
+ * empty leaderboard.
  */
 export async function rebuildMonthlyScores(
   period = periodKey(new Date()),
@@ -134,27 +214,45 @@ export async function rebuildMonthlyScores(
 ): Promise<{ period: string; members: number; rows: ScoreRow[] }> {
   const rules = rulesOverride ?? (await loadScoringRules());
   const { start, end } = periodBounds(period, rules.timezone);
-  const attempts = await q<AttemptRow>(
-    `SELECT profile_id, quiz_id, attempt_no, score_percent, passed, submitted_at
-       FROM attempts
-      WHERE status = 'submitted'
-        AND submitted_at >= $1
-        AND submitted_at < $2
-        AND score_percent IS NOT NULL`,
-    [start, end],
-  );
+  const [attempts, priorRows] = await Promise.all([
+    q<AttemptRow>(
+      `SELECT profile_id, quiz_id, attempt_no, score_percent, passed, submitted_at
+         FROM attempts
+        WHERE status IN ('submitted', 'expired')
+          AND submitted_at >= $1
+          AND submitted_at < $2
+          AND score_percent IS NOT NULL`,
+      [start, end],
+    ),
+    q<{ profile_id: string; quiz_id: string; best_percent: number }>(
+      `SELECT profile_id, quiz_id, MAX(score_percent)::int AS best_percent
+         FROM attempts
+        WHERE status IN ('submitted', 'expired')
+          AND submitted_at < $1
+          AND score_percent IS NOT NULL
+        GROUP BY profile_id, quiz_id`,
+      [start],
+    ),
+  ]);
 
-  const rows = computeScores(attempts, rules);
-
-  await q("DELETE FROM monthly_scores WHERE period = $1", [period]);
-  for (const row of rows) {
-    await q(
-      `INSERT INTO monthly_scores
-         (period, profile_id, points, quizzes_completed, perfect_scores, best_percent, computed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, now())`,
-      [period, row.profile_id, row.points, row.quizzes_completed, row.perfect_scores, row.best_percent],
-    );
+  const priorBests = new Map<string, number>();
+  for (const row of priorRows) {
+    priorBests.set(`${row.profile_id}::${row.quiz_id}`, Math.max(0, Math.min(100, Math.round(Number(row.best_percent) || 0))));
   }
+
+  const rows = computeScores(attempts, rules, priorBests);
+
+  await transaction(async (tx) => {
+    await tx.query("DELETE FROM monthly_scores WHERE period = $1", [period]);
+    for (const row of rows) {
+      await tx.query(
+        `INSERT INTO monthly_scores
+           (period, profile_id, points, quizzes_completed, perfect_scores, best_percent, computed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now())`,
+        [period, row.profile_id, row.points, row.quizzes_completed, row.perfect_scores, row.best_percent],
+      );
+    }
+  });
 
   return { period, members: rows.length, rows };
 }
@@ -172,16 +270,14 @@ export interface LeaderboardEntry {
 }
 
 export interface LeaderboardOptions {
-  /** When false, members without consent appear as "A member of the Embassy". */
-  includeAnonymous?: boolean;
   viewerId?: string;
   limit?: number;
 }
 
 /**
- * Public leaderboard. Respects consent: a member who has not opted in keeps
- * their place in the ranking but is anonymised — never silently dropped, and
- * never exposing their real name.
+ * Signed-in portal and admin rankings only. A member who has not opted in
+ * keeps their place but is not named. This preference does not cover public
+ * publication of names or scores.
  */
 export async function getLeaderboard(
   period = periodKey(new Date()),
@@ -205,11 +301,15 @@ export async function getLeaderboard(
        FROM monthly_scores ms
        JOIN profiles p ON p.id = ms.profile_id
        LEFT JOIN attempts a
-         ON a.profile_id = ms.profile_id AND a.status = 'submitted' AND a.period = $2
+         ON a.profile_id = ms.profile_id
+        AND a.status IN ('submitted', 'expired')
+        AND a.score_percent IS NOT NULL
+        AND a.period = $2
       WHERE ms.period = $1 AND p.status = 'active'
       GROUP BY ms.profile_id, ms.points, ms.quizzes_completed, ms.perfect_scores,
                ms.best_percent, p.full_name, p.display_name, p.leaderboard_consent, p.status
-      ORDER BY ms.points DESC, ms.perfect_scores DESC, ms.best_percent DESC, first_completion ASC`,
+      ORDER BY ms.points DESC, ms.perfect_scores DESC, ms.best_percent DESC,
+               first_completion ASC NULLS LAST, ms.profile_id ASC`,
     [period, period],
   );
 

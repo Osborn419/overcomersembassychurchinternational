@@ -5,7 +5,7 @@
 import { q, queryOne } from "@/lib/db";
 import { ensureMigrated } from "@/lib/db/migrate";
 import { parseJsonValue, readRow, readRows } from "@/lib/db/normalise";
-import type { Block } from "@/lib/blocks";
+import { parseBlocks, type Block } from "@/lib/blocks";
 import type { ScoringRules } from "@/lib/academy/scoring";
 import { previewContentMode } from "@/lib/preview-mode";
 
@@ -65,6 +65,12 @@ export interface AnnouncementRecord {
   importance: string;
   category: string;
   publishAt: string | null;
+  /**
+   * Increments whenever the announcement's content is edited, so a browser can
+   * tell an unchanged announcement from an updated one. See migration
+   * `017_announcement_revision`.
+   */
+  revision: number;
 }
 
 export interface SermonRecord {
@@ -109,6 +115,11 @@ export interface EventRecord {
    */
   isPublished?: boolean;
   approvalStatus?: string;
+  /** Homepage promotion (migration 015). Optional for hand-built test records. */
+  isFeatured?: boolean;
+  promotionStartsAt?: string | null;
+  promotionEndsAt?: string | null;
+  promotionHeadline?: string | null;
   submittedAt?: string | null;
   submittedByName?: string | null;
   reviewedAt?: string | null;
@@ -124,6 +135,23 @@ export interface MediaLinkRecord {
   isOfficial: boolean;
 }
 
+/** Older, verified About rows contain a seeded editorial note under “History”. */
+function publicPageBody(slug: string, value: unknown): Block[] {
+  const blocks = parseBlocks(value);
+  if (slug !== "about") return blocks;
+
+  const isHistoryPlaceholder = (block: Block) =>
+    block.type === "note" && /^The church has not supplied its history yet\b/i.test(block.text.trim());
+  return blocks.filter((block, index) => {
+    if (isHistoryPlaceholder(block)) return false;
+    if (block.type !== "h2" || block.text.trim() !== "History") return true;
+    // Remove the heading only if there is no real history beneath it.
+    const nextHeading = blocks.findIndex((next, i) => i > index && next.type === "h2");
+    const section = blocks.slice(index + 1, nextHeading === -1 ? undefined : nextHeading);
+    return section.some((next) => !isHistoryPlaceholder(next));
+  });
+}
+
 export async function getPage(slug: string): Promise<PageRecord | null> {
   if (previewContentMode()) {
     // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
@@ -133,7 +161,7 @@ export async function getPage(slug: string): Promise<PageRecord | null> {
   await ensureMigrated();
   const row = await queryOne(
     `SELECT slug, title, excerpt, body, content_status, updated_at
-       FROM pages WHERE slug = $1 AND is_published = true`,
+       FROM pages WHERE slug = $1 AND is_published = true AND content_status = 'verified'`,
     [slug],
   );
   if (!row) return null;
@@ -149,7 +177,7 @@ export async function getPage(slug: string): Promise<PageRecord | null> {
     slug: normalised.slug,
     title: normalised.title,
     excerpt: normalised.excerpt,
-    body: (parseJsonValue(normalised.body) as Block[]) ?? [],
+    body: publicPageBody(normalised.slug, normalised.body),
     contentStatus: normalised.content_status,
     updatedAt: normalised.updated_at,
   };
@@ -182,7 +210,7 @@ export async function getBranches(includeDrafts = false): Promise<BranchRecord[]
       `SELECT id, slug, name, city, region, country, address_line, latitude, longitude,
               phone, email, is_headquarters, content_status, notes
          FROM branches
-        WHERE ($1::boolean = true OR is_published = true)
+        WHERE ($1::boolean = true OR (is_published = true AND content_status = 'verified'))
         ORDER BY is_headquarters DESC, name ASC`,
       [includeDrafts],
     ),
@@ -200,7 +228,10 @@ export async function getBranches(includeDrafts = false): Promise<BranchRecord[]
   }>(
     await q(
       `SELECT id, branch_id, label, day_of_week, start_time, end_time, timezone, description
-         FROM service_times WHERE is_published = true ORDER BY sort_order ASC`,
+         FROM service_times
+        WHERE ($1::boolean = true OR (is_published = true AND content_status = 'verified'))
+        ORDER BY sort_order ASC`,
+      [includeDrafts],
     ),
   );
 
@@ -245,11 +276,17 @@ export async function getTeachings(options: { series?: string; limit?: number } 
             t.published_at, qz.id AS quiz_id, qz.slug AS quiz_slug,
             COALESCE(cnt.total, 0) AS question_count
        FROM teachings t
-       LEFT JOIN quizzes qz ON qz.teaching_id = t.id AND qz.is_published = true
+       LEFT JOIN quizzes qz ON qz.teaching_id = t.id AND qz.is_published = true AND qz.content_status = 'verified'
+         AND EXISTS (
+           SELECT 1 FROM questions available
+            WHERE available.quiz_id = qz.id AND available.review_status = 'approved'
+         )
        LEFT JOIN LATERAL (
-         SELECT COUNT(*)::int AS total FROM questions WHERE quiz_id = qz.id
+         SELECT COUNT(*)::int AS total
+           FROM questions counted
+          WHERE counted.quiz_id = qz.id AND counted.review_status = 'approved'
        ) cnt ON true
-      WHERE t.is_published = true
+      WHERE t.is_published = true AND t.content_status = 'verified'
         AND ($1::text IS NULL OR t.series = $1)
       ORDER BY t.published_at DESC NULLS LAST, t.title ASC
       ${options.limit ? "LIMIT " + Number(options.limit) : ""}`,
@@ -292,7 +329,7 @@ export async function getTeachingBySlug(slug: string) {
   const row = await queryOne(
     `SELECT id, slug, title, summary, body, scripture_refs, series, speaker, level,
             estimated_minutes, content_status, published_at
-       FROM teachings WHERE slug = $1 AND is_published = true`,
+       FROM teachings WHERE slug = $1 AND is_published = true AND content_status = 'verified'`,
     [slug],
   );
   if (!row) return null;
@@ -313,8 +350,14 @@ export async function getTeachingBySlug(slug: string) {
 
   const quiz = await queryOne(
     `SELECT id, slug, title, instructions, pass_mark, time_limit_minutes, max_attempts,
-            (SELECT COUNT(*)::int FROM questions WHERE quiz_id = quizzes.id) AS question_count
-       FROM quizzes WHERE teaching_id = $1 AND is_published = true LIMIT 1`,
+            (SELECT COUNT(*)::int FROM questions WHERE quiz_id = quizzes.id AND review_status = 'approved') AS question_count
+       FROM quizzes
+      WHERE teaching_id = $1 AND is_published = true AND content_status = 'verified'
+        AND EXISTS (
+          SELECT 1 FROM questions available
+           WHERE available.quiz_id = quizzes.id AND available.review_status = 'approved'
+        )
+      LIMIT 1`,
     [teaching.id],
   );
 
@@ -354,18 +397,33 @@ export async function getSeries(): Promise<string[]> {
 
   const rows = await q<{ series: string }>(
     `SELECT DISTINCT series FROM teachings
-      WHERE is_published = true AND series IS NOT NULL ORDER BY series`,
+      WHERE is_published = true AND content_status = 'verified' AND series IS NOT NULL
+      ORDER BY series`,
   );
   return rows.map((row) => row.series);
 }
 
-export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]> {
+/** Default to public notices. Only authenticated portal routes request member notices. */
+export async function getAnnouncements(
+  limit = 5,
+  audience: "public" | "members" = "public",
+): Promise<AnnouncementRecord[]> {
   if (previewContentMode()) {
     // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
     return [];
   }
 
   await ensureMigrated();
+  /*
+   * Ordered by publication recency: the announcement a visitor should see first
+   * is the most recently published one that is still active. Importance decides
+   * how the message is presented (a higher-emphasis heading), not whether an
+   * older message outranks a newer one — an older "important" notice must not
+   * hide this week's announcement.
+   *
+   * `created_at` breaks ties for announcements published in the same instant,
+   * so the order is stable between reads rather than arbitrary.
+   */
   return readRows<{
     id: string;
     title: string;
@@ -373,16 +431,19 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
     importance: string;
     category: string;
     publish_at: string | null;
+    revision: number;
   }>(
     await q(
-      `SELECT id, title, body, importance, category, publish_at
+      `SELECT id, title, body, importance, category, publish_at, revision
          FROM announcements
         WHERE is_published = true
+          AND (($2 = 'members' AND audience IN ('members', 'public'))
+            OR (audience = 'public' AND category <> 'recognition'))
           AND (publish_at IS NULL OR publish_at <= now())
           AND (expires_at IS NULL OR expires_at > now())
-        ORDER BY (importance = 'high') DESC, publish_at DESC NULLS LAST
+        ORDER BY publish_at DESC NULLS LAST, created_at DESC, id DESC
         LIMIT $1`,
-      [limit],
+      [limit, audience],
     ),
   ).map((row) => ({
     id: row.id,
@@ -391,6 +452,7 @@ export async function getAnnouncements(limit = 5): Promise<AnnouncementRecord[]>
     importance: row.importance,
     category: row.category,
     publishAt: row.publish_at,
+    revision: row.revision,
   }));
 }
 
@@ -628,6 +690,10 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     registered_count: number;
     is_published: boolean;
     approval_status: string;
+    is_featured: boolean;
+    promotion_starts_at: string | null;
+    promotion_ends_at: string | null;
+    promotion_headline: string | null;
     submitted_at: string | null;
     submitted_by_name: string | null;
     reviewed_at: string | null;
@@ -636,7 +702,8 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     await q(
       `SELECT e.id, e.slug, e.title, e.summary, e.description, e.category, e.starts_at,
               e.ends_at, e.timezone, e.venue, e.requires_registration, e.capacity,
-              e.content_status, e.is_published, e.approval_status, e.submitted_at,
+              e.content_status, e.is_published, e.approval_status, e.is_featured,
+              e.promotion_starts_at, e.promotion_ends_at, e.promotion_headline, e.submitted_at,
               e.reviewed_at, e.review_note, submitter.full_name AS submitted_by_name,
               (SELECT COUNT(*)::int FROM event_registrations r WHERE r.event_id = e.id) AS registered_count
          FROM events e
@@ -662,6 +729,10 @@ export async function getEvents(includeDrafts = false): Promise<EventRecord[]> {
     registeredCount: Number(row.registered_count) || 0,
     isPublished: row.is_published,
     approvalStatus: row.approval_status,
+    isFeatured: row.is_featured,
+    promotionStartsAt: row.promotion_starts_at,
+    promotionEndsAt: row.promotion_ends_at,
+    promotionHeadline: row.promotion_headline,
     submittedAt: row.submitted_at,
     submittedByName: row.submitted_by_name,
     reviewedAt: row.reviewed_at,
@@ -747,7 +818,7 @@ export async function getMinistries() {
   }>(
     await q(
       `SELECT id, slug, name, summary, body, leader_name, contact_email, content_status
-         FROM ministries WHERE is_published = true ORDER BY sort_order ASC`,
+         FROM ministries WHERE is_published = true AND content_status = 'verified' ORDER BY sort_order ASC`,
     ),
   ).map((row) => ({
     id: row.id,
@@ -761,39 +832,10 @@ export async function getMinistries() {
   }));
 }
 
-/** Public recognition history — only published cycles are ever returned. */
-export async function getPublishedRecognition(limit = 12) {
-  if (previewContentMode()) {
-    // No database on this Preview deployment. See `src/lib/preview-mode.ts`.
-    return [];
-  }
-
-  await ensureMigrated();
-  const rows = await q(
-    `SELECT period, winners, announcement, published_at
-       FROM recognition_cycles
-      WHERE status = 'published'
-      ORDER BY period DESC LIMIT $1`,
-    [limit],
-  );
-  return readRows<{
-    period: string;
-    winners: { winners: { rank: number; displayName: string; points: number; quizzesCompleted: number }[] } | null;
-    announcement: string | null;
-    published_at: string | null;
-  }>(rows).map((row) => ({
-    period: row.period,
-    winners: row.winners?.winners ?? [],
-    announcement: row.announcement,
-    publishedAt: row.published_at,
-  }));
-}
-
 export interface PlatformSettings {
   timezone: string;
   scoring: ScoringRules;
   minimumPoints: number;
-  publicByDefault: boolean;
   registrationsOpen: boolean;
 }
 
@@ -807,7 +849,6 @@ export async function getSettings(): Promise<PlatformSettings> {
       timezone: DEFAULT_SCORING_RULES.timezone,
       scoring: DEFAULT_SCORING_RULES,
       minimumPoints: 10,
-      publicByDefault: false,
       // Registration writes to the database, so it cannot be offered here.
       registrationsOpen: false,
     };
@@ -829,7 +870,6 @@ export async function getSettings(): Promise<PlatformSettings> {
     timezone,
     scoring: { ...DEFAULT_SCORING_RULES, ...storedScoring, timezone },
     minimumPoints: Number(map.get("recognition.minimumPoints") ?? 10),
-    publicByDefault: Boolean(map.get("privacy.publicByDefault") ?? false),
     registrationsOpen: Boolean(map.get("registrations.open") ?? true),
   };
 }

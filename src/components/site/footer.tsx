@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/brand/logo";
-import { CHURCH, NAVIGATION } from "@/lib/church";
+import { CHURCH, NAVIGATION, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
 
 export function SiteFooter() {
   const year = new Date().getFullYear();
+  const sundayService = WEEKLY_SERVICES.find((service) => service.key === "sunday-morning");
   return (
     <footer className="relative overflow-hidden border-t border-rule bg-subtle text-fg">
       <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-gold/[0.07] blur-3xl" />
@@ -47,11 +48,16 @@ export function SiteFooter() {
                 {CHURCH.contact.email}
               </a>
             </p>
+            {/* Two facts a visitor can actually use, in place of the build note
+                ("PWA ready") that used to sit here — an installation detail is
+                the developer's concern, not a guest's. */}
             <div className="mt-5 flex flex-wrap items-center gap-3">
-              <span className="chip">PWA ready</span>
-              <span className="chip">
-                {CHURCH.defaultTimezone.replace("_", " ")}
-              </span>
+              {sundayService && (
+                <span className="chip">
+                  Sunday · {formatServiceRange(sundayService.start, sundayService.end)}
+                </span>
+              )}
+              <span className="chip">{CHURCH.defaultTimezone.replace("_", " ")}</span>
             </div>
           </div>
 
@@ -102,14 +108,6 @@ export function SiteFooter() {
               </span>
             </div>
           </div>
-          <p className="mt-4 max-w-3xl text-[11px] leading-relaxed text-muted">
-              Everything the church has supplied is published: its location, service times, the
-              December programmes, the sermon summaries, its own photographs, its email, telephone
-              and WhatsApp line, and its two approved giving accounts. Where a section is empty it
-              is because the information has not been supplied — the biography, statement of faith,
-              ministries, social accounts and postal address are left blank rather than invented.
-              The monthly leaderboard reflects learning participation only — never spiritual worth.
-          </p>
         </div>
       </div>
     </footer>

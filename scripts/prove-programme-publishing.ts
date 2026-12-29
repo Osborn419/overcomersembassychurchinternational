@@ -162,6 +162,7 @@ async function main(): Promise<void> {
   const { canManageEventMedia } = await import("@/lib/media/guard");
   const { replaceEventMedia, getEventMedia } = await import("@/lib/media/store");
   const {
+    featuredProgramme,
     findProgramme,
     mergeProgrammes,
     monthsWithProgrammes,
@@ -185,6 +186,25 @@ async function main(): Promise<void> {
     await q("DELETE FROM event_media WHERE event_id = ANY($1::uuid[])", [stale.map((row) => row.id)]);
     await q("DELETE FROM events WHERE id = ANY($1::uuid[])", [stale.map((row) => row.id)]);
   }
+  /* A previous run may have approved a same-title duplicate of the seeded
+     31st Night (check 25). It shares the seeded record's date+title dedupe key
+     and would shadow it in the merged list, so anything that is not the seeded
+     row itself goes before the proof starts. */
+  await q(
+    `DELETE FROM event_media WHERE event_id IN (
+       SELECT id FROM events
+        WHERE slug <> '31st-night-service-2026-12-31'
+          AND lower(title) = lower($1)
+          AND (starts_at AT TIME ZONE 'Africa/Accra')::date = DATE '2026-12-31')`,
+    [overlayTitle],
+  );
+  await q(
+    `DELETE FROM events
+      WHERE slug <> '31st-night-service-2026-12-31'
+        AND lower(title) = lower($1)
+        AND (starts_at AT TIME ZONE 'Africa/Accra')::date = DATE '2026-12-31'`,
+    [overlayTitle],
+  );
   const staleProfiles = await q<{ id: string }>(
     "SELECT id FROM profiles WHERE email LIKE 'synthetic.%' OR email LIKE 'browser.%'",
   );
@@ -688,22 +708,157 @@ async function main(): Promise<void> {
   );
 
   /* ============================================================ PART 6 ==== */
-  /* Nothing that already existed was lost, and nothing is duplicated.         */
+  /* The church's confirmed 31st Night is an editable published record.       */
+  /* Migration 015 seeds it as a published event; the confirmed overlay is    */
+  /* the no-database fallback only and must never add a second entry.         */
 
-  const finalSurfaces = await surfaces();
-  const confirmed = finalSurfaces.list.filter((entry) => entry.source === "confirmed");
-  const expectedConfirmed = confirmedProgrammes.filter((entry) => entry.date >= today);
-  const expectedConfirmedPresent = expectedConfirmed.every((programme) =>
-    confirmed.some((entry) => entry.slug === programme.slug),
+  const seededProgramme = confirmedProgrammes.find(
+    (entry) => entry.slug === "31st-night-service-2026-12-31",
   );
-  const slugs = finalSurfaces.list.map((entry) => entry.slug);
+  if (!seededProgramme) {
+    throw new Error(
+      "The proof expects the confirmed 31st Night Service (slug 31st-night-service-2026-12-31) in the overlay.",
+    );
+  }
+  const seededRow = await queryOne<{
+    id: string;
+    slug: string;
+    title: string;
+    summary: string | null;
+    description: string | null;
+    category: string;
+    starts_at: string;
+    ends_at: string;
+    venue: string | null;
+    requires_registration: boolean;
+    capacity: number | null;
+    is_published: boolean;
+    content_status: string;
+    approval_status: string;
+    is_featured: boolean;
+    promotion_starts_at: string | null;
+    promotion_ends_at: string | null;
+    promotion_headline: string | null;
+  }>(
+    `SELECT id, slug, title, summary, description, category, starts_at, ends_at, venue,
+            requires_registration, capacity, is_published, content_status, approval_status,
+            is_featured, promotion_starts_at, promotion_ends_at, promotion_headline
+       FROM events WHERE slug = $1`,
+    [seededProgramme.slug],
+  );
+  const seededStartMs = seededRow ? new Date(seededRow.starts_at).getTime() : NaN;
+  const seededEndMs = seededRow ? new Date(seededRow.ends_at).getTime() : NaN;
   check(
-    "21. the church's upcoming confirmed programmes are intact and nothing is duplicated",
-    confirmed.length === expectedConfirmed.length &&
-      expectedConfirmedPresent &&
-      new Set(slugs).size === slugs.length &&
-      finalSurfaces.list.filter((entry) => entry.title === overlayTitle).length === 1,
-    `confirmed=${confirmed.length}/${expectedConfirmed.length} expected_present=${expectedConfirmedPresent} entries=${finalSurfaces.list.length} unique=${new Set(slugs).size}`,
+    "21. the 31st Night Service is a published event record with its confirmed times",
+    Boolean(seededRow) &&
+      seededRow?.is_published === true &&
+      seededRow?.content_status === "verified" &&
+      seededRow?.approval_status === "approved" &&
+      seededRow?.is_featured === true &&
+      seededStartMs === Date.parse("2026-12-31T19:20:00.000Z") &&
+      seededEndMs === Date.parse("2027-01-01T00:00:00.000Z"),
+    seededRow
+      ? `slug=${seededRow.slug} published=${seededRow.is_published} status=${seededRow.content_status}/${seededRow.approval_status} ` +
+          `${new Date(seededStartMs).toISOString()} → ${new Date(seededEndMs).toISOString()} featured=${seededRow.is_featured}`
+      : "no events row carries the seeded slug — migration 015 has not published it",
+  );
+
+  const seededSurfaces = await surfaces();
+  const seededEntries = seededSurfaces.list.filter((entry) => entry.slug === seededProgramme.slug);
+  const seededDetail = findProgramme(seededSurfaces.list, seededProgramme.slug);
+  check(
+    "22. it is public exactly once, as the published record — the overlay adds no duplicate",
+    seededEntries.length === 1 &&
+      seededEntries[0]?.source === "published" &&
+      seededSurfaces.list.filter(
+        (entry) => entry.source === "confirmed" && entry.slug === seededProgramme.slug,
+      ).length === 0 &&
+      seededDetail?.date === "2026-12-31" &&
+      (seededDetail?.timeNote.includes("19:20") ?? false) &&
+      seededSurfaces.paths.filter((path) => path === `/events/${seededProgramme.slug}`).length === 1 &&
+      seededSurfaces.prompt.includes(seededProgramme.title),
+    `entries=${seededEntries.length} source=${seededEntries[0]?.source ?? "none"} ` +
+      `date=${seededDetail?.date} time="${seededDetail?.timeNote}" sitemap=${seededSurfaces.paths.includes(`/events/${seededProgramme.slug}`)}`,
+  );
+
+  /* An administrator's edit to the seeded record must reach the public site
+     through the same read path the homepage, /events and the detail page use —
+     then the church's own words are put back exactly as they were found. */
+  const editedTitle = `Synthetic Edited 31st Night ${runId}`;
+  const editedHeadline = `Synthetic promotion headline ${runId}`;
+  const editedSummary = `Synthetic edited summary ${runId}`;
+  const editedDescription = `Synthetic edited description ${runId}`;
+  const editedVenue = "Synthetic Edited Venue, Accra";
+  let editVisible = false;
+  let restoredVisible = false;
+  if (seededRow) {
+    const originalInput = {
+      id: seededRow.id,
+      title: seededRow.title,
+      summary: seededRow.summary ?? "",
+      description: seededRow.description,
+      category: seededRow.category,
+      startsAt: new Date(seededRow.starts_at).toISOString(),
+      endsAt: new Date(seededRow.ends_at).toISOString(),
+      venue: seededRow.venue,
+      requiresRegistration: seededRow.requires_registration,
+      capacity: seededRow.capacity,
+      isFeatured: seededRow.is_featured,
+      promotionStartsAt: seededRow.promotion_starts_at,
+      promotionEndsAt: seededRow.promotion_ends_at,
+      promotionHeadline: seededRow.promotion_headline,
+      publish: true,
+    };
+    await saveProgrammeRecord(superAdmin, {
+      ...originalInput,
+      title: editedTitle,
+      summary: editedSummary,
+      description: editedDescription,
+      venue: editedVenue,
+      promotionHeadline: editedHeadline,
+    });
+    const editedSurfaces = await surfaces();
+    const editedDetail = findProgramme(editedSurfaces.list, seededProgramme.slug);
+    const editedRecord = editedSurfaces.events.find((event) => event.id === seededRow.id);
+    editVisible =
+      editedSurfaces.list.filter((entry) => entry.slug === seededProgramme.slug).length === 1 &&
+      editedDetail?.title === editedTitle &&
+      editedDetail?.note === editedSummary &&
+      editedDetail?.venue === editedVenue &&
+      editedDetail?.promotionHeadline === editedHeadline &&
+      editedRecord?.slug === seededProgramme.slug &&
+      editedRecord?.description === editedDescription;
+
+    await saveProgrammeRecord(superAdmin, originalInput);
+    const restoredDetail = findProgramme((await surfaces()).list, seededProgramme.slug);
+    restoredVisible =
+      restoredDetail?.title === seededRow.title &&
+      restoredDetail?.venue === seededRow.venue &&
+      restoredDetail?.promotionHeadline === seededRow.promotion_headline &&
+      restoredDetail?.note === (seededRow.summary ?? "");
+  }
+  check(
+    "23. editing its headline, summary, description and venue in the admin changes the public programme — and back",
+    editVisible && restoredVisible,
+    `edited_visible=${editVisible} restored_visible=${restoredVisible} (slug unchanged throughout)`,
+  );
+
+  const intactSurfaces = await surfaces();
+  const publishedSlugs = new Set(intactSurfaces.events.map((event) => event.slug));
+  const upcomingConfirmed = confirmedProgrammes.filter((entry) => entry.date >= today);
+  const eachProgrammeOnce = upcomingConfirmed.every(
+    (entry) => intactSurfaces.list.filter((programme) => programme.slug === entry.slug).length === 1,
+  );
+  const rightSource = upcomingConfirmed.every((entry) => {
+    const found = intactSurfaces.list.find((programme) => programme.slug === entry.slug);
+    return publishedSlugs.has(entry.slug) ? found?.source === "published" : found?.source === "confirmed";
+  });
+  const intactSlugs = intactSurfaces.list.map((entry) => entry.slug);
+  check(
+    "24. every upcoming confirmed programme is intact exactly once, from its right source; nothing duplicated",
+    eachProgrammeOnce && rightSource && new Set(intactSlugs).size === intactSlugs.length,
+    `upcoming_confirmed=${upcomingConfirmed.length} entries=${intactSurfaces.list.length} ` +
+      `unique=${new Set(intactSlugs).size} overlay_only=${upcomingConfirmed.filter((e) => !publishedSlugs.has(e.slug)).length}`,
   );
 
   const duplicateOfOverlay = await saveProgrammeRecord(eventsAdmin, {
@@ -722,7 +877,7 @@ async function main(): Promise<void> {
   await approveProgramme(superAdmin, duplicateOfOverlay.id);
   const afterDuplicate = await surfaces();
   check(
-    "22. approving a duplicate of a confirmed programme adds no second entry",
+    "25. approving a duplicate of a confirmed programme adds no second entry",
     afterDuplicate.list.filter((entry) => entry.date === overlayDate).length === 1,
     `${afterDuplicate.list.filter((entry) => entry.date === overlayDate).length} entry on ${overlayDate}`,
   );
@@ -747,9 +902,11 @@ async function main(): Promise<void> {
      * editor, so leaving one behind would make its assertions ambiguous.
      */
     const removed = await removeSynthetic();
+    await q("DELETE FROM event_media WHERE event_id = $1", [duplicateOfOverlay.id]);
+    await q("DELETE FROM events WHERE id = $1", [duplicateOfOverlay.id]);
     const queueNow = await countAwaitingConfirmation();
     check(
-      "23. the browser seed starts from an empty queue and no synthetic programmes",
+      "26. the browser seed starts from an empty queue and no synthetic programmes",
       queueNow === 0,
       `${removed} programme(s) removed, ${queueNow} pending`,
     );
@@ -765,8 +922,14 @@ async function main(): Promise<void> {
     console.log(`BROWSER_CONFIRMED_PROGRAMME_TITLES=${JSON.stringify(upcomingConfirmedProgrammes.map((entry) => entry.title))}`);
     console.log("");
   } else if (args.leavePublished) {
+    await q("DELETE FROM event_media WHERE event_id = $1", [duplicateOfOverlay.id]);
+    await q("DELETE FROM events WHERE id = $1", [duplicateOfOverlay.id]);
     const publicSlug = submittedRow?.slug ?? "";
-    const isNext = findProgramme(mergeProgrammes({ events: await getEvents() }), publicSlug) !== null;
+    const publicList = mergeProgrammes({ events: await getEvents() });
+    const isPublic = findProgramme(publicList, publicSlug) !== null;
+    /* The homepage leads with the soonest featured programme (the seeded
+       31st Night), so "is next" means the featured pick, not mere listing. */
+    const isNext = featuredProgramme(publicList)?.slug === publicSlug;
     console.log("");
     console.log(`--leave-published: “${submissionTitle}” is published for screenshots`);
     console.log(`PROGRAMME_SLUG=${publicSlug}`);
@@ -775,7 +938,7 @@ async function main(): Promise<void> {
     console.log(`PROGRAMME_DATE=${syntheticDate}`);
     console.log(`PROGRAMME_DATE_LONG=${programmeDateLongFor(syntheticDate)}`);
     console.log(`PROGRAMME_TIME_NOTE=16:00, Ghana time.`);
-    console.log(`PROGRAMME_IS_PUBLIC=${isNext ? "1" : "0"}`);
+    console.log(`PROGRAMME_IS_PUBLIC=${isPublic ? "1" : "0"}`);
     console.log(`PROGRAMME_IS_NEXT=${isNext ? "1" : "0"}`);
     console.log("");
   } else {
@@ -788,7 +951,7 @@ async function main(): Promise<void> {
     await q("DELETE FROM profiles WHERE id = ANY($1::uuid[])", [actorIds]);
     const remaining = await q<{ id: string }>("SELECT id FROM events WHERE title LIKE 'Synthetic %'");
     check(
-      "23. every synthetic record was removed afterwards",
+      "26. every synthetic record was removed afterwards",
       remaining.length === 0,
       `${remaining.length} synthetic rows left`,
     );

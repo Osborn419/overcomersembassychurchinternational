@@ -11,10 +11,10 @@ import assert from "node:assert/strict";
 import {
   ACADEMY_SCOPE_LINE,
   MINISTRY_MEDIUM,
-  MISSION_NOTE,
   MISSION_STATEMENT,
   VISION_AIMS,
   VISION_SOURCE,
+  visionPublicWording,
 } from "@/lib/vision";
 
 test("the vision carries exactly the three aims stated in the recording", () => {
@@ -32,19 +32,30 @@ test("aims that were clear are published without alteration or reinterpretation"
   }
 });
 
-test("the unclear aim is kept as spoken and marked for confirmation", () => {
+test("the third aim publishes the owner-approved rephrasing", () => {
   const third = VISION_AIMS[2]!;
-  assert.equal(third.spoken, "To make the hopeless hope", "the awkward wording is preserved");
-  assert.equal(third.awaitingConfirmation, true);
-  assert.equal(third.editorial, null, "the proposed reading is not adopted as his wording");
-  assert.match(third.note ?? "", /to bring hope to the hopeless/);
-  assert.match(third.note ?? "", /confirm/i);
+  // The recorded phrase is kept internally, as the source of record...
+  assert.equal(third.spoken, "To make the hopeless hope");
+  // ...and the approved wording is what the public site reads.
+  assert.equal(third.editorial, "To bring hope to the hopeless.");
+  assert.equal(visionPublicWording(third), "To bring hope to the hopeless.");
+  assert.equal(third.awaitingConfirmation, false, "no public confirmation warning remains");
+  /*
+   * The aim carries no editorial note any more. The note used to explain, in
+   * public, that the recorded phrase had been rephrased and who authorised it;
+   * that history is internal documentation now. Keeping the field off the type
+   * makes it impossible to render it by accident.
+   */
+  assert.equal("note" in third, false, "no editorial note is attached to an aim");
+});
+
+test("the public wording helper falls back to the recorded phrase", () => {
+  assert.equal(visionPublicWording(VISION_AIMS[0]!), "To equip people into ministry");
+  assert.equal(visionPublicWording(VISION_AIMS[1]!), "To raise global leaders");
 });
 
 test("no mission statement is manufactured", () => {
   assert.equal(MISSION_STATEMENT, null);
-  assert.match(MISSION_NOTE, /does not give a separate mission statement/);
-  assert.match(MISSION_NOTE, /none is published/i);
 });
 
 test("the ministry medium is quoted, provisional, and not a doctrinal statement", () => {
@@ -54,7 +65,11 @@ test("the ministry medium is quoted, provisional, and not a doctrinal statement"
     MINISTRY_MEDIUM.repeatedExpression,
     "Where the empowerment will take over by the Word of Faith",
   );
-  assert.match(MINISTRY_MEDIUM.repeatedExpressionNote, /awaiting confirmation/i);
+  /*
+   * The provisional status stays as internal data. It is no longer turned into a
+   * public sentence about how the expression was arrived at.
+   */
+  assert.equal("repeatedExpressionNote" in MINISTRY_MEDIUM, false);
 });
 
 test("the Academy sentence stays with the Academy until its scope is confirmed", () => {

@@ -1,55 +1,62 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { CongregationPhoto } from "@/components/site/gallery-grid";
-import { AwaitingConfirmation, Badge, ButtonLink, EmptyState } from "@/components/ui";
+import { Badge, ButtonLink, EmptyState } from "@/components/ui";
 import { noteParts } from "@/lib/sermon-notes";
 import { formatInTimezone, periodLabel } from "@/lib/academy/periods";
 import {
   getMediaLinks,
-  getSermonNotesForPreview,
   getSermons,
-  sermonNotesArePreviewOnly,
 } from "@/lib/content";
-import { PENDING_VERIFICATION } from "@/lib/church";
 import { safeExternalUrl } from "@/lib/video";
+import { getPublishedAudio } from "@/lib/audio";
+import { AudioPlayerCard, AudioPlayerForUrl } from "@/components/audio/audio-player";
+import { PromotionPlacements } from "@/components/site/promotion-placements";
+import { bannerFor, currentStream } from "@/lib/ops/live";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Sermons & Message Notes",
   description:
     "Messages from Overcomers Embassy Church International — recordings, and written summaries of recent services.",
-};
+  path: "/sermons",
+});
 
 export const revalidate = 300;
 
 
 export default async function SermonsPage() {
-  const [sermons, media, drafts] = await Promise.all([
+  const [sermons, media, publishedAudio, live] = await Promise.all([
     getSermons(),
     getMediaLinks(),
-    getSermonNotesForPreview(),
+    getPublishedAudio().catch(() => []),
+    currentStream().catch(() => null),
   ]);
-  const withMedia = sermons.filter((sermon) => sermon.audioUrl || sermon.videoUrl);
-  const previewOnly = sermonNotesArePreviewOnly();
-
   /*
-   * The library shows published summary notes to everyone, plus any unpublished
-   * draft that a review build is allowed to see. Published notes arrive through
-   * `getSermons()`; `drafts` adds only what that query excludes. Deduplicating by
-   * id means a note that has since been published cannot appear twice.
+   * The live panel now reads the same state the /live page renders, instead of a
+   * fixed "nothing is streamed" sentence. If the church is streaming, this page
+   * says so; if not, it says that too — and points at the Live page either way.
    */
+  const liveBanner = bannerFor(live);
+  const withMedia = sermons.filter((sermon) => sermon.audioUrl || sermon.videoUrl);
+
   const publishedNotes = sermons.filter((sermon) => !sermon.preacher && Boolean(sermon.summary));
-  const seen = new Set(publishedNotes.map((note) => note.id));
-  const notes = [...publishedNotes, ...drafts.filter((draft) => !seen.has(draft.id))].sort(
-    (a, b) => (b.preachedOn ?? "").localeCompare(a.preachedOn ?? ""),
-  );
+  const notes = publishedNotes.sort((a, b) => (b.preachedOn ?? "").localeCompare(a.preachedOn ?? ""));
+  const officialMedia = media.flatMap((link) => {
+    const url = safeExternalUrl(link.url);
+    return link.isOfficial && url ? [{ ...link, url }] : [];
+  });
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Sermons & Message Notes", path: "/sermons" }]} />
+
       <PageHero
         eyebrow="Media library"
         title="Messages that shape a family."
-        intro="Recordings appear here as the Media Team supplies them. Alongside the recording library are written summaries of recent services, published as the church supplied them."
+        intro="Recordings and published written summaries from Overcomers Embassy Church International."
         aside={
           <div className="rounded-2xl border border-[color:var(--t-band-rule)] bg-[color:var(--t-band-soft)]/70 px-5 py-4 text-center backdrop-blur-sm">
             <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[color:var(--t-band-accent)]">
@@ -58,10 +65,11 @@ export default async function SermonsPage() {
             <p className="mt-1.5 font-display text-3xl leading-none text-band-fg">
               {withMedia.length}
             </p>
-            <p className="mt-1.5 text-[11.5px] text-band-muted">recordings supplied</p>
+            <p className="mt-1.5 text-[11.5px] text-band-muted">recordings</p>
           </div>
         }
       />
+      <PromotionPlacements slot="sermons_sidebar" />
 
       {/* --------------------------------------------------------- live state */}
       {/*
@@ -79,17 +87,14 @@ export default async function SermonsPage() {
                 Live broadcast
               </p>
               <h2 id="live-broadcast" className="mt-2 font-display text-xl text-fg">
-                No live stream is running
+                {liveBanner.heading}
               </h2>
               <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted">
-                The church has not supplied a permanent live-stream address. When a service is
-                streamed, the link is published here and the recording joins the library below —
-                this page will never show a player that has nothing behind it. For the link to a
-                particular service, contact the church office.
+                {liveBanner.body} This page never shows a player that has nothing behind it.
               </p>
             </div>
-            <ButtonLink href="/contact" variant="outline" className="shrink-0">
-              Contact the office
+            <ButtonLink href="/live" variant="outline" className="shrink-0">
+              {liveBanner.state === "live" ? "Watch live" : "Live page"}
             </ButtonLink>
           </div>
         </div>
@@ -107,29 +112,36 @@ export default async function SermonsPage() {
               <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-muted">
                 {withMedia.length > 0
                   ? `${withMedia.length} verified recording${withMedia.length === 1 ? "" : "s"} available.`
-                  : "No recording has been supplied yet. Nothing is filled in with placeholder media."}
+                  : "No recordings are currently published."}
               </p>
             </div>
-            <Badge tone="neutral">Published by the Media Team</Badge>
+            <Badge tone="neutral">Church media library</Badge>
           </div>
 
           <div className="mt-8">
             {withMedia.length === 0 ? (
               <EmptyState
-                title="No recordings supplied yet"
-                body="A recording needs a title, date, speaker and an audio or video source before it can appear here. The church has not supplied any yet, so this space stays empty rather than holding invented audio."
+                title="No recordings are currently published"
+                body="You can continue with the published teachings in the Academy while recordings are unavailable."
                 action={
-                  <ButtonLink href="/academy" variant="outline">
-                    Study in the Academy meanwhile
-                  </ButtonLink>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <ButtonLink href="/services" variant="primary">
+                      See our service times
+                    </ButtonLink>
+                    <ButtonLink href="/academy" variant="outline">
+                      Study in the Academy
+                    </ButtonLink>
+                  </div>
                 }
               />
             ) : (
               <ul className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                 {withMedia.map((sermon) => (
                   <li key={sermon.id} className="card card-hover group overflow-hidden">
-                    <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-band">
-                      <div className="absolute inset-0 bg-[radial-gradient(80%_80%_at_50%_20%,var(--t-band-soft),var(--t-band))]" />
+                    <div className={safeExternalUrl(sermon.videoUrl) ? "relative flex aspect-video items-center justify-center overflow-hidden bg-band" : "relative"}>
+                      {safeExternalUrl(sermon.videoUrl) && (
+                        <div className="absolute inset-0 bg-[radial-gradient(80%_80%_at_50%_20%,var(--t-band-soft),var(--t-band))]" />
+                      )}
                       {safeExternalUrl(sermon.videoUrl) ? (
                         <a
                           href={safeExternalUrl(sermon.videoUrl) as string}
@@ -139,14 +151,18 @@ export default async function SermonsPage() {
                         >
                           Watch message
                         </a>
-                      ) : (
-                        <audio
-                          controls
-                          preload="none"
-                          src={sermon.audioUrl ?? undefined}
-                          className="relative w-11/12"
+                      ) : sermon.audioUrl ? (
+                        <AudioPlayerForUrl
+                          audioUrl={sermon.audioUrl}
+                          title={sermon.title}
+                          id={sermon.id}
+                          slug={sermon.slug}
+                          description={sermon.summary}
+                          speaker={sermon.preacher}
+                          recordedOn={sermon.preachedOn}
+                          category="sermon"
                         />
-                      )}
+                      ) : null}
                     </div>
                     <div className="p-5">
                       <h3 className="font-display text-lg leading-snug text-fg">
@@ -155,8 +171,10 @@ export default async function SermonsPage() {
                         </Link>
                       </h3>
                       <p className="mt-1.5 text-[12px] text-muted">
-                        {sermon.preacher ? `${sermon.preacher} · ` : ""}
-                        {sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : "Date to be confirmed"}
+                        {(sermon.preacher || sermon.preachedOn) &&
+                          [sermon.preacher, sermon.preachedOn ? formatInTimezone(sermon.preachedOn) : null]
+                            .filter(Boolean)
+                            .join(" · ")}
                       </p>
                     </div>
                   </li>
@@ -217,7 +235,8 @@ export default async function SermonsPage() {
                         {note.title}
                       </h3>
                       <p className="mt-2 text-[12px] text-muted">
-                        {note.preachedOn ? formatInTimezone(note.preachedOn) : "Date not recorded"}
+                        {note.preachedOn && formatInTimezone(note.preachedOn)}
+                        {note.preachedOn && note.scriptureRefs.length > 0 && " · "}
                         {note.scriptureRefs.length > 0 && (
                           <> · {note.scriptureRefs.join(", ")}</>
                         )}
@@ -234,15 +253,9 @@ export default async function SermonsPage() {
                         ))}
                       </div>
                       <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-5">
-                        {note.isPublished ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-subtle px-2.5 py-1 text-[10.5px] font-semibold text-muted">
-                            Message notes
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-subtle px-2.5 py-1 text-[10.5px] font-semibold text-muted">
-                            Draft
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-subtle px-2.5 py-1 text-[10.5px] font-semibold text-muted">
+                          Message notes
+                        </span>
                         <Link
                           href={`/sermons/${note.slug}`}
                           className="group inline-flex items-center gap-1.5 text-[12px] font-semibold text-[color:var(--t-accent)] hover:underline"
@@ -257,14 +270,30 @@ export default async function SermonsPage() {
               })}
             </div>
 
-            {notes.some((note) => !note.isPublished) && (
-              <div className="mt-8">
-                <AwaitingConfirmation
-                  subject="Further sermon notes in preparation"
-                  needs="Additional summaries are being written up. The notes above are complete and published as supplied."
-                />
+          </div>
+        </section>
+      )}
+
+      {/* ------------------------------------------------------ audio library */}
+      {publishedAudio.length > 0 && (
+        <section className="border-t border-rule bg-canvas py-16 sm:py-20" data-testid="sermons-audio-library">
+          <div className="container-page">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="eyebrow text-[color:var(--t-accent)]">Audio library</p>
+                <h2 className="mt-3 font-display text-[1.75rem] leading-tight text-fg sm:text-[2rem]">
+                  Listen to the latest recordings
+                </h2>
               </div>
-            )}
+              <Link href="/audio" className="text-[13px] font-semibold text-[color:var(--t-accent)] underline decoration-[color:var(--t-accent)]/30 underline-offset-4">
+                Open the audio library
+              </Link>
+            </div>
+            <div className="mt-8 grid gap-5 md:grid-cols-2">
+              {publishedAudio.slice(0, 4).map((recording) => (
+                <AudioPlayerCard key={recording.id} recording={recording} />
+              ))}
+            </div>
           </div>
         </section>
       )}
@@ -277,14 +306,29 @@ export default async function SermonsPage() {
             Follow the church
           </h2>
           <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-muted">
-            Official channels are published as the church supplies them, so that a visitor is never
-            sent to an address that turns out not to be the church's.
+            Use only links explicitly identified as official church channels.
           </p>
           <div className="mt-7">
-            <AwaitingConfirmation
-              subject="Official media channels"
-              needs="The church has not supplied its YouTube, Facebook, Instagram or podcast accounts yet. No link is shown until it does."
-            />
+            {officialMedia.length > 0 ? (
+              <div className="flex flex-wrap gap-3">
+                {officialMedia.map((link) => (
+                  <a
+                    key={link.id}
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="btn btn-outline btn-sm"
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted">
+                For church updates, use the published contact details on the{' '}
+                <Link href="/contact" className="link-underline text-gold-deep">contact page</Link>.
+              </p>
+            )}
           </div>
         </div>
       </section>

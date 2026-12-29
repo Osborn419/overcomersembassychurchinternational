@@ -120,7 +120,7 @@ export default async function PortalLeaderboardPage({
                     entry.rank === 1
                       ? "bg-gold text-fg"
                       : entry.rank <= 3
-                        ? "bg-ink text-white"
+                        ? "bg-accent text-accent-fg"
                         : "bg-subtle text-muted"
                   }`}
                 >
@@ -153,7 +153,7 @@ export default async function PortalLeaderboardPage({
                   {periodLabel(entry.period)}
                 </p>
                 {entry.winners && entry.winners.winners.length > 0 ? (
-                  <p className="mt-1 text-[12.5px] text-ink/85">
+                  <p className="mt-1 text-[12.5px] text-fg-soft">
                     {entry.winners.winners
                       .map((winner) => `${winner.rank}. ${winner.displayName}`)
                       .join(" · ")}

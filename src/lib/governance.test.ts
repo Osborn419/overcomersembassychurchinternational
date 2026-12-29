@@ -68,7 +68,8 @@ test("middleware refuses to cache private areas and the SW is version-bumped", a
     assert.ok(sw.includes(prefix), `service worker must exclude ${prefix}`);
   }
   assert.ok(sw.includes("no-store"), "service worker must respect no-store responses");
-  assert.ok(!sw.includes('"oeci-v1"'), "cache version must change so old pages are purged");
+  assert.doesNotMatch(sw, /const VERSION = "oeci-v[1-3]"/, "discard pre-privacy-update caches");
+  assert.match(sw, /caches\.delete\(key\)/, "remove older caches on activation");
 });
 
 test("every especially-private prayer read is audited without the prayer text", async () => {

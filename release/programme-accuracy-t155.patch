@@ -1,0 +1,1041 @@
+diff --git a/docs/OPERATIONS.md b/docs/OPERATIONS.md
+index 84e7d18..fd49bec 100644
+--- a/docs/OPERATIONS.md
++++ b/docs/OPERATIONS.md
+@@ -246,13 +246,24 @@ Three files carry the same church facts and must not drift apart. Change them to
+ | Midweek Service (Wednesday) | **19:20 – 21:00** `Africa/Accra` |
+ | Venue | **JWPW+398, Sakumono, Greater Accra Region, Ghana** (Plus Code `6CQXJWPW+398`) |
+ | Pastor Appreciation Sunday | **13 December 2026 only**; 6 December withdrawn |
+-| 31st Night Service | date and venue only — time and programme stay NULL |
++| 31st Night Service | **31 December 2026, starts 19:20** `Africa/Accra`; closing time **unconfirmed**; venue JWPW+398, Sakumono |
+ 
+ `scripts/publish-supplied-content.ts` deletes the withdrawn 6 December row on every run, so a
+-re-run cannot republish it. The 31st Night Service stores `starts_at = NULL` on purpose: the
+-church has not confirmed a start time, and inheriting the morning service hours would be an
+-invention. A 6-character Plus Code cannot resolve without its locality, so "Sakumono" must
+-always accompany the code.
++re-run cannot republish it. A 6-character Plus Code cannot resolve without its locality, so
++"Sakumono" must always accompany the code.
++
++**The 31st Night Service now has a confirmed start time: 19:20 (7:20 PM).** The church confirmed
++it, so `src/lib/confirmed-programmes.ts` records `start: "19:20"` and the public listing and the
++programme's own page print "Starts at 7:20 PM". **The closing time is not confirmed and is left
++unset** — no end time is derived from the start, and the page says "Closing time not yet
++confirmed." instead. The same is true of the order of service and any guest ministers: those
++sentences are generated from the fields that are actually missing (`programmeGapNotice()` in
++`src/lib/programmes.ts`), never hard-coded per page.
++
++The `events` row that `scripts/publish-supplied-content.ts` writes is a separate record and still
++stores `starts_at = NULL`; that script only ever targets a local PGlite database. Publishing the
++confirmed clock times into the hosted database is a separate, approved step. Until then the
++public site renders the confirmed overlay, which is why visitors already see 7:20 PM.
+ 
+ ## How `publish-supplied-content.ts` is prevented from reaching production
+ 
+diff --git a/scripts/publish-supplied-content.ts b/scripts/publish-supplied-content.ts
+index c351946..1b099b7 100644
+--- a/scripts/publish-supplied-content.ts
++++ b/scripts/publish-supplied-content.ts
+@@ -115,9 +115,11 @@ const EVENTS = [
+     slug: "31st-night-service-2026-12-31",
+     title: "31st Night Service",
+     summary: "The church's watch-night service to close the year.",
+-    // Date and venue are confirmed. Start time and programme are NOT, so they stay
+-    // NULL — the page says the details are to be announced rather than assuming the
+-    // morning service hours.
++    // Date and venue are confirmed. The church confirmed the 19:20 start later, and
++    // that is recorded in the public overlay (src/lib/confirmed-programmes.ts), which
++    // is what the site renders. This database row is a separate record and keeps NULL
++    // until programme records are published through the admin; the order of service
++    // and the closing time are still unconfirmed either way, so nothing is assumed.
+     startsAt: null as string | null,
+     endsAt: null as string | null,
+     venue: VENUE,
+diff --git a/src/app/(site)/academy/page.tsx b/src/app/(site)/academy/page.tsx
+index dbe210f..2788d19 100644
+--- a/src/app/(site)/academy/page.tsx
++++ b/src/app/(site)/academy/page.tsx
+@@ -6,6 +6,7 @@ import { getSeries, getTeachings } from "@/lib/content";
+ import { getActor } from "@/lib/auth/session";
+ import { q } from "@/lib/db";
+ import { periodKey, periodLabel } from "@/lib/academy/periods";
++import { ACADEMY_EMPTY_PROGRESS, ACADEMY_EMPTY_STATE, academyIntro } from "@/lib/academy/copy";
+ 
+ export const metadata: Metadata = {
+   title: "Overcomers Teaching Academy",
+@@ -58,25 +59,37 @@ export default async function AcademyPage() {
+   }));
+   const ungrouped = teachings.filter((teaching) => !teaching.series);
+ 
++  // Nothing about the curriculum is stated unless the database holds it; the copy is
++  // derived from the real counts in `academyIntro()` and tested there.
++  const intro = academyIntro(teachings);
++
+   return (
+     <>
+       <PageHero
+         eyebrow="Teaching Academy"
+         title="Grow in the Word — and be recognised for it."
+-        intro="Six teachings, six marked assessments. Read at your own pace, take the quiz as many times as you need, and watch your monthly participation grow. Every score is calculated on the server."
++        intro={intro}
+         aside={
+           actor ? (
+             <div className="w-full max-w-xs rounded-2xl border border-[color:var(--t-band-rule)] bg-surface p-5">
+               <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[color:var(--t-accent)]">
+                 Your progress
+               </p>
+-              <p className="mt-2 font-display text-3xl text-band-fg">
+-                {completed.size}
+-                <span className="text-lg text-band-muted"> / {teachings.length}</span>
+-              </p>
+-              <div className="mt-3">
+-                <ProgressBar value={overall} />
+-              </div>
++              {teachings.length > 0 ? (
++                <>
++                  <p className="mt-2 font-display text-3xl text-band-fg">
++                    {completed.size}
++                    <span className="text-lg text-band-muted"> / {teachings.length}</span>
++                  </p>
++                  <div className="mt-3">
++                    <ProgressBar value={overall} />
++                  </div>
++                </>
++              ) : (
++                <p className="mt-2 text-[13px] leading-relaxed text-band-muted">
++                  {ACADEMY_EMPTY_PROGRESS}
++                </p>
++              )}
+               <p className="mt-3 text-[11.5px] text-band-muted">
+                 {monthPoints} points in {periodLabel(periodKey(new Date()))}
+               </p>
+@@ -114,19 +127,20 @@ export default async function AcademyPage() {
+         </div>
+ 
+         {/* Provenance.
+-            The six lessons in the curriculum were written for this build to
+-            demonstrate the teaching engine. They are not transcripts of sermons
+-            preached at the Embassy, and they are not the Head Pastor's material.
+-            Saying so plainly is more honest than leaving a visitor to assume these
+-            are church teaching. This is a statement of origin, not a request for
+-            approval. */}
++            Lessons written for this build to demonstrate the teaching engine are not
++            transcripts of sermons preached at the Embassy, and they are not the Head
++            Pastor's material. Saying so plainly is more honest than leaving a visitor
++            to assume these are church teaching. This is a statement of origin, not a
++            request for approval. It is shown only while such lessons exist, and it
++            never states a number — the count comes from the database, not from copy. */}
++        {teachings.length > 0 && (
+         <div className="mt-8 flex flex-col gap-3 rounded-2xl border border-dashed border-rule bg-subtle px-5 py-4 sm:flex-row sm:items-center sm:gap-4">
+           <span className="inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-[color:var(--t-accent)]/40 bg-[color:var(--t-accent)]/10 px-3 py-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[color:var(--t-accent)]">
+             Sample curriculum
+           </span>
+           <p className="text-[12.5px] leading-relaxed text-muted">
+-            These six lessons and their assessments were written to demonstrate the Academy.
+-            They are <strong className="font-semibold text-fg">sample material</strong>, not
++            Lessons marked as sample material were written to demonstrate the Academy. They
++            are <strong className="font-semibold text-fg">sample material</strong>, not
+             official church teaching and not the Head Pastor&rsquo;s material. The church&rsquo;s
+             own sermon summaries are published separately in the{" "}
+             <a href="/sermons" className="font-semibold text-fg underline decoration-rule underline-offset-2">
+@@ -135,7 +149,25 @@ export default async function AcademyPage() {
+             , and are not course material.
+           </p>
+         </div>
++        )}
+ 
++        {teachings.length === 0 ? (
++          <div className="mt-10 rounded-[18px] border border-rule bg-surface p-6 sm:p-8">
++            <p className="eyebrow text-[color:var(--t-accent)]">{ACADEMY_EMPTY_STATE.eyebrow}</p>
++            <h3 className="mt-3 font-display text-xl text-fg">{ACADEMY_EMPTY_STATE.title}</h3>
++            <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
++              {ACADEMY_EMPTY_STATE.body}
++            </p>
++            <div className="mt-5 flex flex-wrap gap-3">
++              <ButtonLink href="/register" variant="ink">
++                Create a free account
++              </ButtonLink>
++              <ButtonLink href="/sermons" variant="outline">
++                Read the sermon library
++              </ButtonLink>
++            </div>
++          </div>
++        ) : (
+         <div className="mt-10 space-y-12">
+           {grouped.map((group) => (
+             <section key={group.name}>
+@@ -178,6 +210,7 @@ export default async function AcademyPage() {
+             </section>
+           )}
+         </div>
++        )}
+ 
+         <div className="mt-16 rounded-2xl border border-rule bg-surface p-7">
+           <div className="grid gap-6 md:grid-cols-3">
+diff --git a/src/app/(site)/branches/page.tsx b/src/app/(site)/branches/page.tsx
+index c80f1a5..4b3f24b 100644
+--- a/src/app/(site)/branches/page.tsx
++++ b/src/app/(site)/branches/page.tsx
+@@ -3,9 +3,13 @@ import { PageHero } from "@/components/site/page-hero";
+ import { BranchMap } from "@/components/site/branch-map";
+ import { AwaitingConfirmation, Badge, ButtonLink, PendingBadge } from "@/components/ui";
+ import { getBranches } from "@/lib/content";
+-import { formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
+-
+-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
++import { CHURCH, dbWeekdayName, formatServiceRange, PENDING_VERIFICATION } from "@/lib/church";
++import {
++  BRANCHES_EMPTY_STATE,
++  BRANCHES_HEADQUARTERS_BADGE,
++  BRANCHES_HEADQUARTERS_CAPTION,
++} from "@/lib/branches";
++import { SUNDAY_VENUE } from "@/lib/confirmed-programmes";
+ 
+ export const metadata: Metadata = {
+   title: "Branches & Locations",
+@@ -20,6 +24,30 @@ export default async function BranchesPage() {
+   const located = branches.filter((branch) => branch.latitude != null && branch.longitude != null);
+   const unlocated = branches.filter((branch) => branch.latitude == null || branch.longitude == null);
+ 
++  /**
++   * The confirmed headquarters, used as the map's single point when no branch row
++   * has been published yet. Its coordinates come from `SUNDAY_VENUE`, which documents
++   * how the supplied Plus Code `JWPW+398` was expanded — they are not estimated here.
++   */
++  const headquartersPoint = {
++    id: "sakumono-headquarters",
++    name: `${CHURCH.name} — Sakumono headquarters`,
++    city: "Sakumono",
++    latitude: SUNDAY_VENUE.latitude,
++    longitude: SUNDAY_VENUE.longitude,
++  };
++
++  const mapPoints =
++    located.length > 0
++      ? located.map((branch) => ({
++          id: branch.id,
++          name: branch.name,
++          city: branch.city,
++          latitude: branch.latitude as number,
++          longitude: branch.longitude as number,
++        }))
++      : [headquartersPoint];
++
+   return (
+     <>
+       <PageHero
+@@ -38,22 +66,18 @@ export default async function BranchesPage() {
+               <p className="mt-1.5 text-[13.5px] text-muted">
+                 {located.length > 0
+                   ? `${located.length} verified location${located.length === 1 ? "" : "s"} on the map`
+-                  : "Further branches are added as the church verifies each address"}
++                  : BRANCHES_HEADQUARTERS_CAPTION}
+               </p>
+             </div>
+-            <Badge tone="neutral">{located.length} of {branches.length} located</Badge>
++            <Badge tone="neutral">
++              {located.length > 0
++                ? `${located.length} of ${branches.length} located`
++                : BRANCHES_HEADQUARTERS_BADGE}
++            </Badge>
+           </div>
+ 
+           <div className="mt-6">
+-            <BranchMap
+-              points={located.map((branch) => ({
+-                id: branch.id,
+-                name: branch.name,
+-                city: branch.city,
+-                latitude: branch.latitude as number,
+-                longitude: branch.longitude as number,
+-              }))}
+-            />
++            <BranchMap points={mapPoints} />
+           </div>
+         </section>
+ 
+@@ -70,6 +94,24 @@ export default async function BranchesPage() {
+           <h2 id="list-heading" className="font-display text-2xl text-fg">
+             All branches
+           </h2>
++          {branches.length === 0 && (
++            <div className="mt-6 rounded-[18px] border border-rule bg-surface p-6 sm:p-8">
++              <p className="eyebrow text-[color:var(--t-accent)]">{BRANCHES_EMPTY_STATE.eyebrow}</p>
++              <h3 className="mt-3 font-display text-xl text-fg">{BRANCHES_EMPTY_STATE.title}</h3>
++              <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
++                {BRANCHES_EMPTY_STATE.body}
++              </p>
++              <div className="mt-5 flex flex-wrap gap-3">
++                <ButtonLink href="/visit" variant="ink">
++                  Plan a visit to Sakumono
++                </ButtonLink>
++                <ButtonLink href="/contact" variant="outline">
++                  Ask about a branch near you
++                </ButtonLink>
++              </div>
++            </div>
++          )}
++
+           <div className="mt-6 grid gap-4 md:grid-cols-2">
+             {branches.map((branch) => (
+               <article key={branch.id} className="card p-6">
+@@ -105,7 +147,10 @@ export default async function BranchesPage() {
+                       {branch.services.map((service) => (
+                         <li key={service.id} className="text-[12.5px] text-muted">
+                           {service.label}
+-                          {service.dayOfWeek != null ? ` · ${DAY_NAMES[service.dayOfWeek]}` : ""} —{" "}
++                          {dbWeekdayName(service.dayOfWeek)
++                            ? ` · ${dbWeekdayName(service.dayOfWeek)}`
++                            : ""}{" "}
++                          —{" "}
+                           {formatServiceRange(service.startTime, service.endTime) ??
+                             "time not supplied"}
+                         </li>
+diff --git a/src/app/(site)/events/[slug]/page.tsx b/src/app/(site)/events/[slug]/page.tsx
+index fe40a64..3b51352 100644
+--- a/src/app/(site)/events/[slug]/page.tsx
++++ b/src/app/(site)/events/[slug]/page.tsx
+@@ -15,7 +15,12 @@ import {
+   upcomingProgrammes,
+ } from "@/lib/confirmed-programmes";
+ import { CHURCH, DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+-import { findProgramme, mergeProgrammes } from "@/lib/programmes";
++import {
++  findProgramme,
++  mergeProgrammes,
++  programmeFromConfirmed,
++  programmeGapNotice,
++} from "@/lib/programmes";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -51,6 +56,10 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+ 
+   if (programme) {
+     const others = upcomingProgrammes().filter((p) => p.slug !== slug);
++    // The same `Programme` shape the listing uses, so the confirmed clock times are
++    // printed by one code path instead of a hand-written sentence per page.
++    const confirmed = programmeFromConfirmed(programme);
++    const notice = programmeGapNotice(confirmed);
+ 
+     return (
+       <>
+@@ -70,12 +79,12 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+               <dl className="mt-6 divide-y divide-[color:var(--t-rule)] border-y border-rule">
+                 {[
+                   { label: "Date", value: programmeDateLong(programme.date) },
+-                  { label: "Time", value: programme.timeNote },
++                  { label: "Time", value: confirmed.timeNote },
+                     {
+                       label: "Venue",
+                       // The church has supplied one venue address. A programme with no
+                       // venue line of its own is held there, not somewhere unknown.
+-                      value: programme.venue ?? SUNDAY_VENUE_FULL,
++                      value: confirmed.venue ?? SUNDAY_VENUE_FULL,
+                     },
+                   { label: "Registration", value: "Not required — simply attend" },
+                 ].map((row) => (
+@@ -111,10 +120,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+               </div>
+ 
+               <div className="mt-8">
+-                <AwaitingConfirmation
+-                  subject="Programme details"
+-                  needs="The order of service and the names of any guest ministers have not been supplied. The date and the venue are confirmed and shown; the start time has not been supplied, so it is not displayed rather than guessed."
+-                />
++                <AwaitingConfirmation subject="Programme details" needs={notice} />
+               </div>
+             </div>
+ 
+@@ -192,7 +198,9 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+ 
+   const media = (await getEventMedia([event.id])).get(event.id) ?? EMPTY_EVENT_MEDIA;
+   const isDirectVideo = (url: string) => /\.(mp4|webm)(\?|#|$)/i.test(url);
+-  const missing = !entry.venue || !entry.startsAt;
++  // Built from what this event is actually missing: a supplied start is never
++  // described as missing, and an unconfirmed closing time is named as such.
++  const notice = programmeGapNotice(entry);
+ 
+   return (
+     <>
+@@ -329,12 +337,7 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
+               </ButtonLink>
+             </div>
+ 
+-            {missing && (
+-              <AwaitingConfirmation
+-                subject="Programme details"
+-                needs="Some details for this programme have not been supplied, so they are shown as not supplied rather than guessed."
+-              />
+-            )}
++            <AwaitingConfirmation subject="Programme details" needs={notice} />
+ 
+             <ButtonLink href="/events" variant="outline" className="w-full">
+               All programmes
+diff --git a/src/app/(site)/events/page.tsx b/src/app/(site)/events/page.tsx
+index 31529df..d647c48 100644
+--- a/src/app/(site)/events/page.tsx
++++ b/src/app/(site)/events/page.tsx
+@@ -11,8 +11,7 @@ import {
+   todayInChurchTime,
+ } from "@/lib/confirmed-programmes";
+ import { mergeProgrammes, nextProgramme } from "@/lib/programmes";
+-import { CHURCH } from "@/lib/church";
+-import { DAY_NAMES, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
++import { CHURCH, weeklyServiceCards } from "@/lib/church";
+ 
+ export const metadata: Metadata = {
+   title: "Events & Programmes",
+@@ -201,15 +200,9 @@ export default async function EventsPage() {
+           </div>
+ 
+           <dl className="mt-9 grid gap-4 sm:grid-cols-2">
+-            {[
+-              ...WEEKLY_SERVICES.map((service) => ({
+-                day: DAY_NAMES[service.dayOfWeek] ?? "",
+-                label: service.name,
+-                time: formatServiceRange(service.start, service.end) ?? "",
+-              })),
+-            ].map((service) => (
++            {weeklyServiceCards().map((service) => (
+               <div
+-                key={service.day}
++                key={service.key}
+                 className="rounded-[18px] border border-[color:var(--t-band-rule)] bg-[color:var(--t-band-soft)]/60 px-6 py-5"
+               >
+                 <dt className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-[color:var(--t-band-accent)]">
+@@ -266,7 +259,7 @@ export default async function EventsPage() {
+         <div className="container-page">
+           <AwaitingConfirmation
+               subject="Guest ministers & programme order"
+-              needs="The order of service and guest ministers have not been supplied, and no start time has been given for the 31st Night Service. Every programme's venue is confirmed and shown; anything not supplied is absent rather than guessed."
++              needs="The order of service and the names of any guest ministers have not been supplied. Each programme shows its confirmed date, start time and venue; a closing time the church has not confirmed is marked as such rather than guessed."
+           />
+         </div>
+       </section>
+diff --git a/src/lib/academy/copy.ts b/src/lib/academy/copy.ts
+new file mode 100644
+index 0000000..a2e5364
+--- /dev/null
++++ b/src/lib/academy/copy.ts
+@@ -0,0 +1,35 @@
++/**
++ * Copy for the Teaching Academy page, built from what the database actually holds.
++ *
++ * The page used to open with a fixed "Six teachings, six marked assessments" and a
++ * banner about "these six lessons". Neither was true: the database held no published
++ * teaching, so a visitor was promised a curriculum that did not exist. Both the
++ * sentence and the empty state are now derived here, where they can be tested without
++ * rendering a page.
++ */
++
++/** The minimum a teaching needs to contribute to the headline count. */
++type CountableTeaching = { quizId: string | null };
++
++/** Shown in place of the curriculum grid while no teaching is published. */
++export const ACADEMY_EMPTY_STATE = {
++  eyebrow: "No teachings published yet",
++  title: "The Academy is open, but no teaching has been published in it yet.",
++  body: "Teachings, their series and their marked assessments appear here as the church publishes them, each one reviewed by the Quiz Administrator first. Until then this page lists nothing rather than a placeholder curriculum. Your progress and points begin with the first teaching you open.",
++} as const;
++
++/** Shown in the progress card when there is nothing yet to make progress through. */
++export const ACADEMY_EMPTY_PROGRESS = "No teachings published yet, so there is nothing to complete.";
++
++/** The page's opening paragraph: the real count, or an honest note that there is none. */
++export function academyIntro(teachings: readonly CountableTeaching[]): string {
++  if (teachings.length === 0) {
++    return "The Academy holds the church's teachings and their marked assessments. No teaching has been published here yet; each one appears as the church publishes it, after review by the Quiz Administrator.";
++  }
++  const count = teachings.length;
++  const assessed = teachings.filter((teaching) => teaching.quizId).length;
++  const plural = count === 1 ? "" : "s";
++  return `${count} teaching${plural}${
++    assessed > 0 ? `, ${assessed} with a marked assessment` : ", reading only for now"
++  }. Read at your own pace, take the quiz as many times as you need, and watch your monthly participation grow. Every score is calculated on the server.`;
++}
+diff --git a/src/lib/assistant/programmes-briefing.test.ts b/src/lib/assistant/programmes-briefing.test.ts
+index de32965..bc13e87 100644
+--- a/src/lib/assistant/programmes-briefing.test.ts
++++ b/src/lib/assistant/programmes-briefing.test.ts
+@@ -66,7 +66,8 @@ test("a confirmed date is briefed alongside published ones", () => {
+         title: "Pastor Appreciation Sunday",
+         date: "2026-12-13",
+         note: "A Sunday set aside to honour the Head Pastor.",
+-        timeNote: "Service time not yet supplied.",
++        start: "08:20",
++        end: "10:30",
+       },
+     ],
+     from: "2026-01-01",
+diff --git a/src/lib/branches.ts b/src/lib/branches.ts
+new file mode 100644
+index 0000000..5c2cd3f
+--- /dev/null
++++ b/src/lib/branches.ts
+@@ -0,0 +1,24 @@
++/**
++ * Copy for the branches page when no branch has been published.
++ *
++ * The page listed "0 of 0 located" and left it at that: a visitor could not tell
++ * whether the church had no branches or whether the site had lost them. The only
++ * location the church has confirmed is the Sakumono headquarters, so the empty state
++ * says exactly that, using the confirmed Plus Code and nothing else.
++ */
++
++import { CHURCH } from "./church";
++import { SUNDAY_VENUE_FULL } from "./confirmed-programmes";
++
++export const BRANCHES_EMPTY_STATE = {
++  eyebrow: "Headquarters only",
++  title: "No additional branches have been published yet.",
++  body: `${CHURCH.name} meets at ${SUNDAY_VENUE_FULL}. That is the only location confirmed for this site. Any further branch appears here, with its address and service times, once the church confirms it — nothing is listed before then.`,
++} as const;
++
++/** The badge beside the map when the only confirmed location is the headquarters. */
++export const BRANCHES_HEADQUARTERS_BADGE = "Headquarters only";
++
++/** The line under the "Map" heading when no branch coordinates have been published. */
++export const BRANCHES_HEADQUARTERS_CAPTION =
++  "Sakumono headquarters — the only location the church has confirmed so far";
+diff --git a/src/lib/church.ts b/src/lib/church.ts
+index 00bb2d5..1cb2efc 100644
+--- a/src/lib/church.ts
++++ b/src/lib/church.ts
+@@ -185,7 +185,7 @@ export const PENDING_VERIFICATION: Record<string, PlaceholderNotice> = {
+   branches: {
+     subject: "Branch locations & GPS",
+     needs:
+-      "Verified street addresses and GPS coordinates for the headquarters and every branch.",
++      "Street addresses and GPS coordinates for any branch beyond the Sakumono headquarters, which is already confirmed and published.",
+   },
+   serviceTimes: {
+     subject: "Branch-level service schedules",
+@@ -321,3 +321,51 @@ export function formatServiceRange(start: string | null, end: string | null): st
+   if (from && to) return `${from} – ${to}`;
+   return from ?? null;
+ }
++
++/**
++ * The weekday name for a weekly service.
++ *
++ * `WEEKLY_SERVICES` numbers the week **1 = Sunday … 7 = Saturday** (see
++ * `WeeklyService.dayOfWeek`), so the array index is `dayOfWeek - 1`.
++ *
++ * This function exists because that was got wrong: `/events` indexed `DAY_NAMES`
++ * with the raw `dayOfWeek` and printed "Monday — Sunday Morning Service". A test
++ * that only checked the stored number could not see it, so the page now asks for
++ * the *label* and the tests assert the label.
++ */
++export function weekdayName(service: Pick<WeeklyService, "dayOfWeek">): string {
++  const index = ((Math.trunc(service.dayOfWeek) - 1) % 7 + 7) % 7;
++  return DAY_NAMES[index];
++}
++
++/**
++ * The weekday name for a `service_times` row.
++ *
++ * Those rows use the **JavaScript convention, 0 = Sunday** (see `seed.ts`), which
++ * is one lower than `WEEKLY_SERVICES`. Keeping the two conventions behind named
++ * functions is what stops the next edit from mixing them up again.
++ */
++export function dbWeekdayName(dayOfWeek: number | null | undefined): string | null {
++  if (dayOfWeek == null || !Number.isFinite(dayOfWeek)) return null;
++  return DAY_NAMES[((Math.trunc(dayOfWeek) % 7) + 7) % 7];
++}
++
++/**
++ * The cards in the "weekly rhythm" block on `/events`: day label, service name and
++ * the confirmed time range, in the order the church lists them.
++ *
++ * The page renders exactly this, so these values are what a visitor sees.
++ */
++export function weeklyServiceCards(): {
++  key: string;
++  day: string;
++  label: string;
++  time: string;
++}[] {
++  return WEEKLY_SERVICES.map((service) => ({
++    key: service.key,
++    day: weekdayName(service),
++    label: service.name,
++    time: formatServiceRange(service.start, service.end) ?? "",
++  }));
++}
+diff --git a/src/lib/confirmed-programmes.ts b/src/lib/confirmed-programmes.ts
+index 144ce66..d70f688 100644
+--- a/src/lib/confirmed-programmes.ts
++++ b/src/lib/confirmed-programmes.ts
+@@ -17,9 +17,10 @@
+  *   1. The brief forbids database writes in this pass. Writing them would also
+  *      make them look like records the church had curated in the admin, when in
+  *      fact they came through the brief.
+- *   2. Nothing may be invented around them. The supplied dates carry no start
+- *      time, end time, venue, guest minister or programme. Those fields stay
+- *      empty and the UI says so, instead of being filled with guesses.
++ *   2. Nothing may be invented around them. Each entry carries only what the
++ *      church confirmed — date, and where confirmed the start and closing time
++ *      and venue. Guest ministers and the order of service are unpublished, so
++ *      those fields stay empty and the UI says so instead of guessing.
+  *
+  * A date is only shown as "upcoming" while it is genuinely in the future; once
+  * it passes it drops out of the upcoming list rather than ageing in place.
+@@ -31,12 +32,20 @@
+ export type ConfirmedProgramme = {
+   slug: string;
+   title: string;
+-  /** Calendar date, ISO. Time of day was not supplied. */
++  /** Calendar date, ISO (`YYYY-MM-DD`), in the church's timezone. */
+   date: string;
+   /** Short, factual description. No theme, speaker or schedule is implied. */
+   note: string;
+-  /** Stated time, or an honest note when the church has not confirmed one. */
+-  timeNote: string;
++  /**
++   * Confirmed start time as 24-hour `HH:MM` on `date`, church time. Omitted when the
++   * church has not confirmed a start — never filled with a plausible guess.
++   */
++  start?: string;
++  /**
++   * Confirmed closing time as `HH:MM`. Omitted when the church has not confirmed one;
++   * the UI then says the closing time is unconfirmed instead of inventing it.
++   */
++  end?: string;
+   /** Stated venue, or undefined when none has been given for this programme. */
+   venue?: string;
+ };
+@@ -124,22 +133,32 @@ export const CONFIRMED_PROGRAMMES: ConfirmedProgramme[] = [
+     title: "Pastor Appreciation Sunday",
+     date: "2026-12-13",
+     note: "A Sunday set aside to honour the Head Pastor and the pastoral team.",
+-    timeNote: "Held during the regular Sunday service, 8:20 AM – 10:30 AM.",
++    // The regular Sunday Morning Service hours, which this Sunday keeps.
++    start: "08:20",
++    end: "10:30",
+   },
+   {
+     slug: "christmas-day-programme-2026-12-25",
+     title: "Christmas Day Programme",
+     date: "2026-12-25",
+     note: "The church gathers on Christmas morning to celebrate the birth of Christ.",
+-    timeNote: "8:20 AM – 10:30 AM, the same hours as the regular Sunday Morning Service.",
++    // Same hours as the regular Sunday Morning Service.
++    start: "08:20",
++    end: "10:30",
+     venue: SUNDAY_VENUE_FULL,
+   },
+   {
+     slug: "31st-night-service-2026-12-31",
+     title: "31st Night Service",
+     date: "2026-12-31",
+-    note: "The church's watch-night service to close the year. Further details to be announced.",
+-    timeNote: "Further details to be announced.",
++    note: "The church's watch-night service to close the year.",
++    /**
++     * Confirmed start, 7:20 PM. The church has **not** confirmed a closing time, so
++     * `end` stays unset: the UI prints "closing time not yet confirmed" rather than
++     * guessing when the watch-night ends. The order of service and any guest
++     * ministers are likewise unpublished.
++     */
++    start: "19:20",
+     venue: SUNDAY_VENUE_FULL,
+   },
+ ];
+diff --git a/src/lib/programme-accuracy.test.ts b/src/lib/programme-accuracy.test.ts
+new file mode 100644
+index 0000000..cd32709
+--- /dev/null
++++ b/src/lib/programme-accuracy.test.ts
+@@ -0,0 +1,290 @@
++/**
++ * Programme and service accuracy.
++ *
++ * Five defects reached production in one release, and each of them survived the old
++ * tests for the same reason: the tests asserted the value that was *stored* rather
++ * than the words a visitor *reads*.
++ *
++ *   • `/events` printed "Monday — Sunday Morning Service": the page indexed the
++ *     weekday array with a 1-based `dayOfWeek`. The old test asserted `1` and `4`.
++ *   • `/branches` carried the same off-by-one behind its own copy of the array.
++ *   • The 31st Night Service had no start time anywhere, while the pages claimed a
++ *     start had not been supplied — including pages that displayed one.
++ *   • The Academy promised "six teachings, six marked assessments" against an empty
++ *     database.
++ *   • `/branches` showed "0 of 0 located" without explaining the confirmed
++ *     Sakumono headquarters.
++ *
++ * So these tests assert the strings that are rendered, through the same functions the
++ * pages call. A regression now has to change the rendered text to pass.
++ */
++
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { readFileSync } from "node:fs";
++
++import {
++  WEEKLY_SERVICES,
++  dbWeekdayName,
++  formatServiceRange,
++  weekdayName,
++  weeklyServiceCards,
++} from "./church";
++import { CONFIRMED_PROGRAMMES, programmeBySlug } from "./confirmed-programmes";
++import {
++  confirmedTimeNote,
++  mergeProgrammes,
++  programmeFromConfirmed,
++  programmeGapNotice,
++} from "./programmes";
++import { ACADEMY_EMPTY_STATE, ACADEMY_EMPTY_PROGRESS, academyIntro } from "./academy/copy";
++import {
++  BRANCHES_EMPTY_STATE,
++  BRANCHES_HEADQUARTERS_BADGE,
++  BRANCHES_HEADQUARTERS_CAPTION,
++} from "./branches";
++
++const THIRTY_FIRST = "31st-night-service-2026-12-31";
++const CHRISTMAS = "christmas-day-programme-2026-12-25";
++const APPRECIATION = "pastor-appreciation-sunday-2026-12-13";
++
++function source(path: string): string {
++  return readFileSync(path, "utf8");
++}
++
++/* ------------------------------------------------- 1. the weekday on /events */
++
++test("/events renders Sunday and Wednesday, never the day after", () => {
++  const cards = weeklyServiceCards();
++
++  // Exactly these two services, in the church's order.
++  assert.deepEqual(
++    cards.map((card) => card.day),
++    ["Sunday", "Wednesday"],
++  );
++  assert.deepEqual(
++    cards.map((card) => `${card.day} — ${card.label}`),
++    ["Sunday — Sunday Morning Service", "Wednesday — Wednesday Midweek Service"],
++  );
++
++  // The exact regression: a 1-based index read into a 0-based array printed these.
++  for (const wrong of ["Monday", "Thursday"]) {
++    assert.ok(
++      !cards.some((card) => card.day === wrong),
++      `no weekly service may render as ${wrong}`,
++    );
++  }
++});
++
++test("each weekday card carries its confirmed time range, unchanged", () => {
++  const [sunday, wednesday] = weeklyServiceCards();
++  assert.equal(sunday.time, "8:20 AM – 10:30 AM");
++  assert.equal(wednesday.time, "7:20 PM – 9:00 PM");
++});
++
++test("the two day-number conventions are separated by name", () => {
++  // `WEEKLY_SERVICES` is 1-based (1 = Sunday); `service_times` rows are 0-based.
++  assert.equal(weekdayName({ dayOfWeek: 1 }), "Sunday");
++  assert.equal(weekdayName({ dayOfWeek: 4 }), "Wednesday");
++  assert.equal(weekdayName({ dayOfWeek: 7 }), "Saturday");
++  assert.equal(weekdayName({ dayOfWeek: 8 }), "Sunday");
++
++  assert.equal(dbWeekdayName(0), "Sunday");
++  assert.equal(dbWeekdayName(3), "Wednesday");
++  assert.equal(dbWeekdayName(6), "Saturday");
++  assert.equal(dbWeekdayName(null), null);
++
++  // Mixing them is precisely what produced "Monday" and "Thursday".
++  assert.notEqual(weekdayName({ dayOfWeek: 1 }), dbWeekdayName(1));
++  assert.notEqual(weekdayName({ dayOfWeek: 4 }), dbWeekdayName(4));
++
++  for (const service of WEEKLY_SERVICES) {
++    assert.notEqual(
++      weekdayName(service),
++      dbWeekdayName(service.dayOfWeek),
++      `${service.name}: the two conventions must stay distinct`,
++    );
++  }
++});
++
++test("the pages call the shared weekday helpers, not a local array", () => {
++  const eventsPage = source("src/app/(site)/events/page.tsx");
++  assert.match(eventsPage, /weeklyServiceCards\(\)/);
++  assert.doesNotMatch(eventsPage, /DAY_NAMES/);
++
++  const branchesPage = source("src/app/(site)/branches/page.tsx");
++  assert.match(branchesPage, /dbWeekdayName\(service\.dayOfWeek\)/);
++  assert.doesNotMatch(branchesPage, /DAY_NAMES/);
++});
++
++/* ------------------------------------- 2. the 31st Night start time, confirmed */
++
++test("the 31st Night Service records the confirmed 7:20 PM start and no closing time", () => {
++  const entry = programmeBySlug(THIRTY_FIRST);
++  assert.ok(entry, "the 31st Night Service must exist in the confirmed overlay");
++  assert.equal(entry.start, "19:20");
++  assert.equal(entry.end, undefined, "the closing time is not confirmed and must stay unset");
++  assert.equal(entry.venue, "JWPW+398, Sakumono, Greater Accra Region, Ghana");
++});
++
++test("the 31st Night time line states the start and calls the closing time unconfirmed", () => {
++  const entry = programmeBySlug(THIRTY_FIRST)!;
++  assert.equal(
++    confirmedTimeNote(entry),
++    "Starts at 7:20 PM. Closing time not yet confirmed.",
++  );
++
++  const programme = programmeFromConfirmed(entry);
++  assert.equal(programme.timeNote, "Starts at 7:20 PM. Closing time not yet confirmed.");
++  assert.equal(programme.startsAt, "2026-12-31T19:20:00.000Z");
++  assert.equal(programme.endsAt, null);
++});
++
++test("the events listing shows the 31st Night start", () => {
++  const list = mergeProgrammes({ events: [], confirmed: CONFIRMED_PROGRAMMES, from: "2026-01-01" });
++  const entry = list.find((programme) => programme.slug === THIRTY_FIRST);
++  assert.ok(entry, "the 31st Night Service must appear in the merged listing");
++  assert.equal(entry.timeNote, "Starts at 7:20 PM. Closing time not yet confirmed.");
++  assert.match(entry.timeNote, /7:20 PM/);
++});
++
++test("no programme claims a start time is missing", () => {
++  const list = mergeProgrammes({ events: [], confirmed: CONFIRMED_PROGRAMMES, from: "2026-01-01" });
++  assert.equal(list.length, CONFIRMED_PROGRAMMES.length);
++  for (const programme of list) {
++    assert.doesNotMatch(
++      programme.timeNote,
++      /to be announced|no start time|start time has not been supplied|time to be confirmed/i,
++      `${programme.slug} must state its confirmed time`,
++    );
++  }
++});
++
++test("every confirmed programme still prints the church's frozen service hours", () => {
++  const appreciation = programmeFromConfirmed(programmeBySlug(APPRECIATION)!);
++  assert.equal(appreciation.timeNote, "8:20 AM – 10:30 AM");
++
++  const christmas = programmeFromConfirmed(programmeBySlug(CHRISTMAS)!);
++  assert.equal(christmas.timeNote, "8:20 AM – 10:30 AM");
++
++  // Sunday 8:20–10:30 and Wednesday 7:20–9:00 must not drift.
++  const sunday = WEEKLY_SERVICES.find((service) => service.key === "sunday-morning")!;
++  const wednesday = WEEKLY_SERVICES.find((service) => service.key === "wednesday-midweek")!;
++  assert.equal(formatServiceRange(sunday.start, sunday.end), "8:20 AM – 10:30 AM");
++  assert.equal(formatServiceRange(wednesday.start, wednesday.end), "7:20 PM – 9:00 PM");
++});
++
++/* ------------------------------- 3. the detail-page notice names real gaps only */
++
++test("a programme with a start and a close is never told its time is missing", () => {
++  const christmas = programmeFromConfirmed(programmeBySlug(CHRISTMAS)!);
++  const notice = programmeGapNotice(christmas);
++
++  assert.doesNotMatch(notice, /start time/i);
++  assert.doesNotMatch(notice, /closing time/i);
++  assert.doesNotMatch(notice, /venue/i);
++  assert.match(notice, /order of service/);
++});
++
++test("a confirmed start with no closing time is described that way", () => {
++  const thirtyFirst = programmeFromConfirmed(programmeBySlug(THIRTY_FIRST)!);
++  const notice = programmeGapNotice(thirtyFirst);
++
++  assert.match(notice, /The closing time has not been confirmed\./);
++  assert.doesNotMatch(notice, /start time has not been supplied/i);
++  assert.doesNotMatch(notice, /venue has not been supplied/i);
++});
++
++test("nothing missing is described as supplied", () => {
++  assert.equal(
++    programmeGapNotice({ startsAt: "2026-12-31T19:20:00.000Z", endsAt: null, venue: "JWPW+398" }),
++    "The order of service and the names of any guest ministers have not been supplied. The closing time has not been confirmed. Those details are left blank rather than guessed.",
++  );
++
++  assert.equal(
++    programmeGapNotice({ startsAt: null, endsAt: null, venue: null }),
++    "The order of service and the names of any guest ministers have not been supplied. The start time has not been supplied. The venue has not been supplied. Those details are left blank rather than guessed.",
++  );
++
++  assert.equal(
++    programmeGapNotice({
++      startsAt: "2026-12-31T19:20:00.000Z",
++      endsAt: "2026-12-31T21:00:00.000Z",
++      venue: "JWPW+398",
++    }),
++    "The order of service and the names of any guest ministers have not been supplied.",
++  );
++});
++
++test("the detail page builds its notice from the programme, not from fixed copy", () => {
++  const page = source("src/app/(site)/events/[slug]/page.tsx");
++  assert.match(page, /programmeGapNotice\(/);
++  assert.doesNotMatch(page, /start time has not been supplied/);
++  assert.doesNotMatch(page, /Further details to be announced/);
++});
++
++test("the events page no longer claims the 31st Night start is missing", () => {
++  const page = source("src/app/(site)/events/page.tsx");
++  assert.doesNotMatch(page, /no start time has been given/);
++  assert.doesNotMatch(page, /to be announced/i);
++});
++
++/* -------------------------------------------------- 4. the Academy empty state */
++
++test("the Academy states a count only when teachings exist", () => {
++  const empty = academyIntro([]);
++  assert.match(empty, /No teaching has been published here yet/);
++  assert.doesNotMatch(empty, /\b(six|6)\b/i);
++
++  const two = academyIntro([{ quizId: "quiz-a" }, { quizId: null }]);
++  assert.match(two, /^2 teachings, 1 with a marked assessment\./);
++
++  const one = academyIntro([{ quizId: null }]);
++  assert.match(one, /^1 teaching, reading only for now\./);
++});
++
++test("the Academy empty state promises nothing that is not there", () => {
++  const copy = `${ACADEMY_EMPTY_STATE.eyebrow} ${ACADEMY_EMPTY_STATE.title} ${ACADEMY_EMPTY_STATE.body}`;
++  assert.match(copy, /No teachings published yet/i);
++  assert.doesNotMatch(copy, /\b(six|6)\b/i);
++  assert.doesNotMatch(copy, /\b(lessons?|assessments?) (are|is) (available|published)\b/i);
++  assert.match(ACADEMY_EMPTY_PROGRESS, /nothing to complete/i);
++});
++
++test("the Academy page keeps the curriculum grid but adds no invented lessons", () => {
++  const page = source("src/app/(site)/academy/page.tsx");
++  assert.match(page, /academyIntro\(teachings\)/);
++  assert.match(page, /ACADEMY_EMPTY_STATE\.body/);
++  // Both retired claims, gone from the page.
++  assert.doesNotMatch(page, /Six teachings/i);
++  assert.doesNotMatch(page, /six marked assessments/i);
++  assert.doesNotMatch(page, /These six lessons/i);
++  // The functionality the page already had is still wired up.
++  assert.match(page, /TeachingCard/);
++  assert.match(page, /grouped\.map/);
++  assert.match(page, /getTeachings\(\)/);
++});
++
++/* -------------------------------------------------- 5. the branches empty state */
++
++test("the branches empty state names the confirmed headquarters", () => {
++  assert.equal(BRANCHES_EMPTY_STATE.eyebrow, "Headquarters only");
++  assert.equal(BRANCHES_EMPTY_STATE.title, "No additional branches have been published yet.");
++  assert.match(BRANCHES_EMPTY_STATE.body, /JWPW\+398, Sakumono, Greater Accra Region, Ghana/);
++  assert.match(BRANCHES_EMPTY_STATE.body, /Overcomers Embassy Church International/);
++  assert.match(BRANCHES_EMPTY_STATE.body, /only location confirmed/i);
++  assert.doesNotMatch(BRANCHES_EMPTY_STATE.body, /\b(six|6)\b/i);
++
++  assert.equal(BRANCHES_HEADQUARTERS_BADGE, "Headquarters only");
++  assert.match(BRANCHES_HEADQUARTERS_CAPTION, /Sakumono headquarters/);
++});
++
++test("the branches page renders that empty state instead of 0 of 0", () => {
++  const page = source("src/app/(site)/branches/page.tsx");
++  assert.match(page, /branches\.length === 0/);
++  assert.match(page, /BRANCHES_EMPTY_STATE\.body/);
++  assert.match(page, /BRANCHES_HEADQUARTERS_BADGE/);
++  // The map still renders, and the branch list still renders when there is data.
++  assert.match(page, /BranchMap points=\{mapPoints\}/);
++  assert.match(page, /branches\.map/);
++});
+diff --git a/src/lib/programmes.test.ts b/src/lib/programmes.test.ts
+index f2f0f1c..9987ebd 100644
+--- a/src/lib/programmes.test.ts
++++ b/src/lib/programmes.test.ts
+@@ -49,7 +49,8 @@ const overlay: ConfirmedProgramme[] = [
+     title: "Pastor Appreciation Sunday",
+     date: "2026-12-13",
+     note: "A Sunday set aside to honour the Head Pastor.",
+-    timeNote: "Service time not yet supplied.",
++    start: "08:20",
++    end: "10:30",
+   },
+ ];
+ 
+diff --git a/src/lib/programmes.ts b/src/lib/programmes.ts
+index cbed8ee..ce2d9b9 100644
+--- a/src/lib/programmes.ts
++++ b/src/lib/programmes.ts
+@@ -34,6 +34,37 @@ import {
+   type ConfirmedProgramme,
+ } from "./confirmed-programmes";
+ import { formatInTimezone } from "./academy/periods";
++import { formatServiceRange, formatServiceTime } from "./church";
++
++/**
++ * Ghana keeps UTC+0 all year and has not observed daylight saving since 1942, so a
++ * church-time clock reading maps to an instant by adding an explicit `+00:00`
++ * offset. Building the date from the civil date and the clock time — rather than
++ * from the server's local time — keeps a confirmed 7:20 PM at 7:20 PM everywhere.
++ */
++const GHANA_UTC_OFFSET = "+00:00";
++
++/** The instant for a confirmed civil date and `HH:MM`, or `null` when no time is set. */
++export function confirmedInstant(date: string, time?: string): string | null {
++  if (!time) return null;
++  const parsed = new Date(`${date}T${time}:00${GHANA_UTC_OFFSET}`);
++  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
++}
++
++/**
++ * The time line for a programme the church confirmed directly.
++ *
++ * Printed from the confirmed clock times, so "7:20 PM" is the church's 7:20 PM and
++ * not a timezone-shifted rendering of it. A confirmed start with no confirmed
++ * closing time is stated exactly like that; no end is inferred from a start.
++ */
++export function confirmedTimeNote(programme: Pick<ConfirmedProgramme, "start" | "end">): string {
++  const start = formatServiceTime(programme.start ?? null);
++  const end = formatServiceTime(programme.end ?? null);
++  if (!start) return "Start time not yet confirmed.";
++  if (end) return formatServiceRange(programme.start ?? null, programme.end ?? null) ?? start;
++  return `Starts at ${start}. Closing time not yet confirmed.`;
++}
+ 
+ /** Where a programme came from. Both are church-approved; they are labelled, not ranked. */
+ export type ProgrammeSource = "published" | "confirmed";
+@@ -90,6 +121,31 @@ export function eventTimeNote(event: Pick<EventRecord, "startsAt" | "endsAt" | "
+   return `${startClock} to ${formatInTimezone(event.endsAt, zone)}, Ghana time.`;
+ }
+ 
++/**
++ * The "details still pending" notice for a programme page, built from what is
++ * actually missing on that programme rather than from a fixed sentence.
++ *
++ * The order of service and any guest ministers are unpublished for every programme
++ * today, so that sentence is always true; the time and venue clauses appear only
++ * when that particular programme is missing them. Nothing missing is described as
++ * supplied, and no end time is suggested for a programme that has a start only.
++ */
++export function programmeGapNotice(
++  programme: Pick<Programme, "startsAt" | "endsAt" | "venue">,
++): string {
++  const gaps: string[] = [];
++  if (!programme.startsAt) gaps.push("The start time has not been supplied.");
++  else if (!programme.endsAt) gaps.push("The closing time has not been confirmed.");
++  if (!programme.venue) gaps.push("The venue has not been supplied.");
++  return [
++    "The order of service and the names of any guest ministers have not been supplied.",
++    ...gaps,
++    gaps.length > 0 ? "Those details are left blank rather than guessed." : "",
++  ]
++    .filter(Boolean)
++    .join(" ");
++}
++
+ /** A published, verified event as a programme. Returns `null` when it cannot be shown honestly. */
+ export function programmeFromEvent(event: EventRecord): Programme | null {
+   if (!event.startsAt) return null;
+@@ -115,9 +171,9 @@ export function programmeFromConfirmed(programme: ConfirmedProgramme): Programme
+     slug: programme.slug,
+     title: programme.title,
+     date: programme.date,
+-    startsAt: null,
+-    endsAt: null,
+-    timeNote: programme.timeNote,
++    startsAt: confirmedInstant(programme.date, programme.start),
++    endsAt: confirmedInstant(programme.date, programme.end),
++    timeNote: confirmedTimeNote(programme),
+     venue: programme.venue?.trim() || null,
+     note: programme.note,
+     source: "confirmed",

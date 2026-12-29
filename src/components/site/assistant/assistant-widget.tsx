@@ -31,7 +31,7 @@ type Message = {
   tone?: "normal" | "notice" | "refusal";
 };
 
-type Status = "idle" | "loading" | "ready" | "sending" | "unconfigured" | "unavailable";
+type Status = "idle" | "ready" | "sending" | "disabled" | "unconfigured" | "unavailable";
 
 const WELCOME =
   "Hello and welcome to Overcomers Embassy Church International. I'm the OECI AI Church Assistant. " +
@@ -62,10 +62,14 @@ export function AssistantWidget() {
   const panelId = useId();
   const titleId = useId();
   const launcherRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const openPanel = useCallback(() => setOpen(true), []);
+  const openPanel = useCallback(() => {
+    if (status === "unavailable") setStatus("idle");
+    setOpen(true);
+  }, [status]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,8 +92,13 @@ export function AssistantWidget() {
     let cancelled = false;
     (async () => {
       try {
-        const response = await fetch("/api/assistant", { headers: { accept: "application/json" } });
+        const response = await fetch("/api/assistant", {
+          headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!response.ok) throw new Error("Cannot check assistant availability");
         const data = (await response.json()) as {
+          enabled?: boolean;
           configured?: boolean;
           starterQuestions?: string[];
         };
@@ -97,7 +106,13 @@ export function AssistantWidget() {
         if (Array.isArray(data.starterQuestions) && data.starterQuestions.length) {
           setStarters(data.starterQuestions.slice(0, 4));
         }
-        setStatus(data.configured ? "ready" : "unconfigured");
+        if (data.enabled === false) {
+          setStatus("disabled");
+        } else if (data.enabled === true && typeof data.configured === "boolean") {
+          setStatus(data.configured ? "ready" : "unconfigured");
+        } else {
+          setStatus("unavailable");
+        }
       } catch {
         if (!cancelled) setStatus("unavailable");
       }
@@ -119,11 +134,14 @@ export function AssistantWidget() {
   }, [open]);
 
   useEffect(() => {
-    if (open) {
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 120);
-      return () => window.clearTimeout(timer);
-    }
+    if (open) closeRef.current?.focus();
   }, [open]);
+
+  useEffect(() => {
+    if (open && status === "ready" && document.activeElement === closeRef.current) {
+      inputRef.current?.focus();
+    }
+  }, [open, status]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -132,7 +150,7 @@ export function AssistantWidget() {
   const send = useCallback(
     async (question: string) => {
       const text = question.trim().slice(0, 600);
-      if (!text || status === "sending") return;
+      if (!text || status !== "ready") return;
 
       const history = [...messages, { id: nextId(), role: "user" as const, text }];
       setMessages(history);
@@ -182,6 +200,11 @@ export function AssistantWidget() {
           return;
         }
 
+        if (data.status === "disabled") {
+          setStatus("disabled");
+          return;
+        }
+
         if (data.status === "unconfigured") {
           setStatus("unconfigured");
           return;
@@ -199,7 +222,7 @@ export function AssistantWidget() {
               "The assistant could not answer just now. Please contact the church office and a person will help you.",
           },
         ]);
-        setStatus("ready");
+        setStatus("unavailable");
       } catch {
         setMessages((current) => [
           ...current,
@@ -217,7 +240,7 @@ export function AssistantWidget() {
     [messages, status],
   );
 
-  const busy = status === "sending" || status === "loading";
+  const busy = status === "sending";
   const conversationStarted = messages.length > 0;
 
   return (
@@ -253,7 +276,7 @@ export function AssistantWidget() {
           <circle cx="12.5" cy="9.6" r="1.15" fill="var(--color-gold)" />
           <circle cx="16" cy="9.6" r="1.15" fill="var(--color-gold)" />
         </svg>
-        <span className="hidden sm:inline">Ask the Church Assistant</span>
+        <span className="hidden sm:inline">Church Assistant</span>
       </button>
 
       {/* Panel */}
@@ -269,7 +292,7 @@ export function AssistantWidget() {
             "sm:inset-auto sm:bottom-24 sm:right-6 sm:top-auto sm:h-[min(640px,calc(100vh-8rem))] sm:w-[400px] sm:rounded-2xl sm:border",
           ].join(" ")}
         >
-          <header className="relative isolate flex items-start gap-3 bg-[color:var(--color-ink,#0a1224)] px-5 py-4 text-white">
+          <header className="relative isolate flex items-start gap-3 bg-[color:var(--t-band)] px-5 py-4 text-band-fg">
             <span className="mt-0.5 text-[color:var(--color-gold)]">
               <LogoMark size={30} decorative />
             </span>
@@ -277,8 +300,8 @@ export function AssistantWidget() {
               <h2 id={titleId} className="font-display text-[15px] leading-tight tracking-[0.01em]">
                 OECI AI Church Assistant
               </h2>
-              <p className="mt-0.5 text-[11.5px] leading-snug text-white/70">
-                Answers from the church&rsquo;s published information
+              <p className="mt-0.5 text-[11.5px] leading-snug text-band-muted">
+                {status === "ready" || busy ? "Answers from the church’s published information" : "Website help and church contact details"}
               </p>
             </div>
             <button
@@ -287,7 +310,8 @@ export function AssistantWidget() {
                 setOpen(false);
                 launcherRef.current?.focus();
               }}
-              className="-mr-1 rounded-full p-2 text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-gold)]"
+              className="-mr-1 rounded-full p-2 text-band-muted transition-colors hover:bg-band-fg/10 hover:text-band-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--color-gold)]"
+              ref={closeRef}
               aria-label="Close the assistant"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden focusable="false">
@@ -297,15 +321,24 @@ export function AssistantWidget() {
           </header>
 
           <div ref={scrollRef} className="flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-            <Bubble role="assistant">
-              {WELCOME}
-            </Bubble>
+            {(status === "ready" || busy) && <Bubble role="assistant">{WELCOME}</Bubble>}
+            {status === "idle" && (
+              <p role="status" className="text-[12px] text-muted">Checking assistant availability…</p>
+            )}
+
+            {status === "disabled" && (
+              <>
+                <Card tone="warn" title="The assistant is turned off">
+                  Automated answers are turned off. Please contact the church office.
+                </Card>
+                <SupportBlock />
+              </>
+            )}
 
             {status === "unconfigured" && (
               <>
                 <Card tone="warn" title="The assistant is not switched on yet">
-                  This deployment has no AI provider key, so there is no assistant to answer you — and I won&rsquo;t
-                  pretend otherwise. The church office below answers the same questions.
+                  Automated answers are not available here. You can ask the church office for help instead.
                 </Card>
                 <SupportBlock />
               </>
@@ -382,43 +415,45 @@ export function AssistantWidget() {
           </div>
 
           <div className="border-t border-[color:var(--t-rule)] bg-[color:var(--t-surface)] px-4 pb-3 pt-3">
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send(draft);
-              }}
-              className="flex items-end gap-2"
-            >
-              <label className="sr-only" htmlFor={`${panelId}-input`}>
-                Your question for the OECI AI Church Assistant
-              </label>
-              <textarea
-                id={`${panelId}-input`}
-                ref={inputRef}
-                value={draft}
-                onChange={(event) => setDraft(event.target.value.slice(0, 600))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void send(draft);
-                  }
+            {(status === "ready" || busy) && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void send(draft);
                 }}
-                rows={1}
-                placeholder="Ask about services, directions, giving…"
-                disabled={busy}
-                className="max-h-24 min-h-[42px] flex-1 resize-none rounded-xl border border-[color:var(--t-rule)] bg-[color:var(--t-canvas)] px-3 py-2.5 text-[13px] text-[color:var(--t-fg)] placeholder:text-[color:var(--t-muted)] focus:border-[color:var(--t-accent)] focus:outline-none focus:ring-1 focus:ring-[color:var(--t-accent)] disabled:opacity-60"
-              />
-              <button
-                type="submit"
-                disabled={busy || !draft.trim()}
-                className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-xl bg-[color:var(--color-gold)] text-[color:var(--color-ink)] transition-opacity disabled:opacity-40"
-                aria-label="Send question"
+                className="flex items-end gap-2"
               >
-                <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden focusable="false">
-                  <path d="M4 12l15-7-5.2 15-2.6-6.2L4 12Z" fill="currentColor" />
-                </svg>
-              </button>
-            </form>
+                <label className="sr-only" htmlFor={`${panelId}-input`}>
+                  Your question for the OECI AI Church Assistant
+                </label>
+                <textarea
+                  id={`${panelId}-input`}
+                  ref={inputRef}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value.slice(0, 600))}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      void send(draft);
+                    }
+                  }}
+                  rows={1}
+                  placeholder="Ask about services, directions, giving…"
+                  disabled={busy}
+                  className="max-h-24 min-h-[42px] flex-1 resize-none rounded-xl border border-[color:var(--t-rule)] bg-[color:var(--t-canvas)] px-3 py-2.5 text-[13px] text-[color:var(--t-fg)] placeholder:text-[color:var(--t-muted)] focus:border-[color:var(--t-accent)] focus:outline-none focus:ring-1 focus:ring-[color:var(--t-accent)] disabled:opacity-60"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !draft.trim()}
+                  className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-xl bg-[color:var(--color-gold)] text-[color:var(--color-ink)] transition-opacity disabled:opacity-40"
+                  aria-label="Send question"
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden focusable="false">
+                    <path d="M4 12l15-7-5.2 15-2.6-6.2L4 12Z" fill="currentColor" />
+                  </svg>
+                </button>
+              </form>
+            )}
 
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[color:var(--t-muted)]">
               <a
@@ -433,7 +468,7 @@ export function AssistantWidget() {
                 {CHURCH.contact.phone}
               </a>
               <Link href="/help#assistant" className="underline underline-offset-2 hover:text-[color:var(--t-fg)]">
-                How this assistant works
+                Help Centre
               </Link>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AttemptRunner } from "@/components/academy/attempt-runner";
 import { getActor } from "@/lib/auth/session";
 import { q, queryOne } from "@/lib/db";
+import { questionsForAttempt } from "@/lib/academy/questions";
 
 export const metadata: Metadata = { title: "Assessment", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -59,7 +60,11 @@ export default async function AttemptPage({ params }: { params: Promise<{ id: st
        FROM attempts a
        JOIN quizzes qz ON qz.id = a.quiz_id
        LEFT JOIN teachings t ON t.id = qz.teaching_id
-      WHERE a.id = $1`,
+      WHERE a.id = $1
+        AND qz.is_published = true
+        AND qz.content_status = 'verified'
+        AND t.is_published = true
+        AND t.content_status = 'verified'`,
     [id],
   );
 
@@ -67,18 +72,12 @@ export default async function AttemptPage({ params }: { params: Promise<{ id: st
   if (attempt.status !== "in_progress") redirect(`/academy/result/${attempt.id}`);
 
   const rows = await q<QuestionRow>(
-    "SELECT id, prompt, type, options, points FROM questions WHERE quiz_id = $1",
+    "SELECT id, prompt, type, options, points FROM questions WHERE quiz_id = $1 AND review_status = 'approved'",
     [attempt.quiz_id],
   );
 
-  const order: string[] = Array.isArray(attempt.question_order)
-    ? (attempt.question_order as string[])
-    : typeof attempt.question_order === "string"
-      ? JSON.parse(attempt.question_order)
-      : [];
-
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const ordered = order.map((questionId) => byId.get(questionId)).filter(Boolean) as QuestionRow[];
+  const ordered = questionsForAttempt(rows, attempt.question_order);
+  if (!ordered || ordered.length === 0) notFound();
 
   return (
     <AttemptRunner

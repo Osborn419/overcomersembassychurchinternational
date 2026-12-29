@@ -32,9 +32,14 @@ the homepage, About, the gallery, ministries and events — not only in the gall
 
 | Asset | Path | Status |
 | --- | --- | --- |
-| Official church mark | `public/brand/oeci-mark.svg` and `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. |
-| Application icons | `public/icons/*` | Derived from the official mark. |
-| Social preview | `public/og-image.jpg` | Typographic artwork. Contains no photograph. |
+| Reference artwork | `public/images/logo/oeci-mark-official.png` | Supplied by the church. The PNG is byte-identical to the file the church provided. Kept untouched as the reference artwork. |
+| Full in-site mark | `src/components/brand/logo.tsx`, `public/brand/oeci-mark.svg`, `public/icons/logo-mark.svg` | Restored byte-for-byte from `origin/main`; no reconstructed two-arc geometry. |
+| Standalone traced symbol | `public/icons/oeci-symbol.svg`, `public/brand/oeci-symbol.svg` (+ `-mono.svg`) | PR #38's original traced square emblem, derived from the restored original path. Transparent, no tile, no frame. Used for site identity only. |
+| Full church logo | `public/brand/oeci-logo.svg` / `.png` | Symbol plus wordmark, for print, email and partner use. Never used as an icon. |
+| Application icons | `public/icons/*`, `public/favicon.ico` | Rendered from PR #38's traced standalone symbol by `npm run brand`; the full lockup and OG artwork are not regenerated. |
+| Social preview | `public/og-image.jpg` | Landscape 1200×630 artwork. Contains no photograph. Never used as an icon. |
+
+See `docs/BRAND-ASSETS.md` for how the three assets are kept separate and how they are regenerated.
 | Pastor portraits | `public/images/people/head-pastor-*.webp` (4 files) | Genuine, church-confirmed. No photographer named. Gated — see below. |
 | Congregation | `public/images/people/congregation-*.webp` (3 files) | Genuine, church-confirmed. Gated — see below. |
 | Teaching | `public/images/people/teaching-pulpit.webp` | Genuine, church-confirmed. Camera watermark preserved. Gated. |

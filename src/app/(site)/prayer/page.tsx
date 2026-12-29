@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import { PageHero } from "@/components/site/page-hero";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { PrayerForm } from "@/components/forms/prayer-form";
 import { getActor } from "@/lib/auth/session";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Prayer Request",
   description:
-    "Share a prayer request confidentially with the pastoral team of Overcomers Embassy Church International.",
-  robots: { index: true, follow: true },
-};
+    "Ask the pastoral team at Overcomers Embassy Church International to pray with you.",
+  path: "/prayer",
+  robots: { index: false, follow: true },
+});
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +20,11 @@ export default async function PrayerPage() {
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Prayer Request", path: "/prayer" }]} />
       <PageHero
         eyebrow="Pastoral care"
         title="Let us pray with you."
-        intro="Nothing is too small and nothing is too heavy. Your request goes directly to the pastoral team — never to a public page."
+        intro="Nothing is too small and nothing is too heavy. You can ask the pastoral team to pray with you."
       />
 
       <div className="container-page grid gap-10 py-16 lg:grid-cols-[1fr_340px]">
@@ -33,10 +37,10 @@ export default async function PrayerPage() {
             <h2 className="font-display text-lg text-fg">How your request is handled</h2>
             <ul className="mt-4 space-y-3">
               {[
-                ["Confidential by default", "Only the pastoral team can read your request. It is never displayed on the website or in the app."],
-                ["You choose the audience", "Keep it between you and the pastoral team, or allow it to be shared privately with the prayer team."],
-                ["No automatic publishing", "Even with consent, nothing is published without a pastor reviewing it first."],
-                ["You can ask us to delete it", "Contact the church office and we will remove it from the system."],
+                ["Pastoral access", "In the staff area, requests are available to users with pastoral access. The especially private option limits that view to the protected Head Pastor account."],
+                ["Your own requests", "If you submit while signed in, you can review your requests in the members’ portal."],
+                ["Separate from testimonies", "Submitting a prayer request does not publish it. Sharing a separate testimony requires consent and church approval."],
+                ["Questions about your information", "You can ask the church office about access, correction or deletion."],
               ].map(([title, body]) => (
                 <li key={title} className="flex gap-2.5">
                   <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />

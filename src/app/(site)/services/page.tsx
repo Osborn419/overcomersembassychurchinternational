@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
+import { publicPageMetadata } from "@/lib/site-metadata";
 import Link from "next/link";
 import { PageHero } from "@/components/site/page-hero";
-import { AwaitingConfirmation, ButtonLink, EmptyState, PendingBadge } from "@/components/ui";
+import { Breadcrumbs } from "@/components/site/breadcrumbs";
 import { getBranches } from "@/lib/content";
-import { DAY_NAMES, PENDING_VERIFICATION, WEEKLY_SERVICES, formatServiceRange } from "@/lib/church";
+import { dayName, formatServiceRange, WEEKLY_SERVICES } from "@/lib/church";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Services & Schedules",
   description:
     "Service times and weekly gatherings at Overcomers Embassy Church International.",
-};
+  path: "/services",
+});
 
 export const revalidate = 300;
 
@@ -21,10 +23,11 @@ export default async function ServicesPage() {
   const confirmed = rows.filter(
     (row) => row.service.startTime && row.branch.contentStatus === "verified",
   );
-  const pending = rows.filter((row) => !row.service.startTime || row.branch.contentStatus !== "verified");
 
   return (
     <>
+      <Breadcrumbs trail={[{ name: "Services & Schedules", path: "/services" }]} />
+
       <PageHero
         eyebrow="Gather with us"
         title="Services & weekly gatherings."
@@ -41,7 +44,7 @@ export default async function ServicesPage() {
             {WEEKLY_SERVICES.map((service) => (
               <div key={service.key} className="rounded-xl border border-rule bg-subtle p-5">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                  {DAY_NAMES[service.dayOfWeek - 1]}
+                  {dayName(service.dayOfWeek)}
                 </p>
                 <h3 className="mt-1 font-display text-lg text-fg">{service.name}</h3>
                 <p className="mt-2 font-display text-2xl text-gold-deep">
@@ -55,94 +58,32 @@ export default async function ServicesPage() {
             ))}
           </div>
         </section>
-        {pending.length > 0 && (
-          <div className="mb-10">
-            <AwaitingConfirmation
-              subject={PENDING_VERIFICATION.serviceTimes.subject}
-              needs={PENDING_VERIFICATION.serviceTimes.needs}
-            />
-          </div>
-        )}
-
-        {confirmed.length === 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
-            {pending.map(({ branch, service }) => (
-              <article key={service.id} className="card p-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                      {branch.name}
-                    </p>
-                    <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
-                  </div>
-                  <PendingBadge label="Time pending" />
-                </div>
-                <dl className="mt-5 grid grid-cols-2 gap-3">
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Day
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {service.dayOfWeek != null ? DAY_NAMES[service.dayOfWeek] : "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Time
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">
-                      {formatServiceRange(service.startTime, service.endTime) ?? "Not supplied"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Timezone
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">{service.timezone}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
-                      Location
-                    </dt>
-                    <dd className="mt-0.5 text-[13px] text-muted">Not supplied</dd>
-                  </div>
-                </dl>
-                {service.description && (
-                  <p className="mt-4 border-t border-rule pt-4 text-[12.5px] leading-relaxed text-muted">
-                    {service.description}
+        {confirmed.length > 0 && (
+          <section className="mt-12" aria-labelledby="branch-gatherings">
+            <h2 id="branch-gatherings" className="font-display text-2xl text-fg">Branch gatherings</h2>
+            <div className="mt-5 grid gap-5 md:grid-cols-2">
+              {confirmed.map(({ branch, service }) => (
+                <article key={service.id} className="card p-6">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
+                    {branch.name}
                   </p>
-                )}
-              </article>
-            ))}
-          </div>
-        ) : (
-          <div className="grid gap-5 md:grid-cols-2">
-            {confirmed.map(({ branch, service }) => (
-              <article key={service.id} className="card p-6">
-                <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted">
-                  {branch.name}
-                </p>
-                <h2 className="mt-1 font-display text-xl text-fg">{service.label}</h2>
-                <p className="mt-3 font-display text-2xl text-gold-deep">
-                  {service.dayOfWeek != null ? `${DAY_NAMES[service.dayOfWeek]}, ` : ""}
-                  {formatServiceRange(service.startTime, service.endTime)}
-                </p>
-                <p className="mt-1 text-[12px] text-muted">{branch.city ?? ""}{branch.city ? ", " : ""}{service.timezone}</p>
-              </article>
-            ))}
-          </div>
+                  <h3 className="mt-1 font-display text-xl text-fg">{service.label}</h3>
+                  <p className="mt-3 font-display text-2xl text-gold-deep">
+                    {service.dayOfWeek != null ? `${dayName(service.dayOfWeek)}, ` : ""}
+                    {formatServiceRange(service.startTime, service.endTime)}
+                  </p>
+                  <p className="mt-1 text-[12px] text-muted">
+                    {branch.city ? `${branch.city} · ` : ""}{service.timezone}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </section>
         )}
 
-        {rows.length === 0 && (
-          <p className="mt-8 text-[13px] leading-relaxed text-muted">
-            Branch-level times have not been supplied yet, so only the headquarters schedule above
-            is published.{" "}
-            <Link href="/visit" className="link-underline text-gold-deep">
-              Plan your visit
-            </Link>
-            .
-          </p>
-        )}
+        <p className="mt-8 text-[13px] leading-relaxed text-muted">
+          <Link href="/visit" className="link-underline text-gold-deep">Plan your visit</Link>.
+        </p>
 
         <div className="mt-14 grid gap-5 md:grid-cols-3">
           {[

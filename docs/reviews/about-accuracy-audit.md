@@ -17,8 +17,8 @@ Head Pastor recording notes in `docs/content/head-pastor-recording-review.md`.
 | Wednesday Midweek Service 7:20 PM – 9:00 PM (Africa/Accra) | Supplied |
 | +233 53 415 5343, the same line answers WhatsApp | Supplied — one number, both channels |
 | overcomersembassychurch@gmail.com | Supplied |
-| “To equip people into ministry” / “To raise global leaders” / “To make the hopeless hope” | Supplied — quoted in his own words |
-| Badge: *awaiting his confirmation* on the third aim | Correct — the phrasing is unresolved, and the page says so |
+| “To equip people into ministry” / “To raise global leaders” / “To bring hope to the hopeless.” | Published; aim 3 uses the wording the church owner authorised |
+| Aim 3's recorded phrase “To make the hopeless hope” | Preserved in `src/lib/vision.ts` for source traceability; no public confirmation badge |
 | “The Word of Faith” — “Where the empowerment will take over by the Word of Faith” | Supplied — kept as spoken, marked as awaiting confirmation |
 | “The recording does not give a separate mission statement, so none is published.” | Accurate |
 | “Not supplied yet — Head Pastor's biography”, with *nothing is invented to fill this space* | Accurate |

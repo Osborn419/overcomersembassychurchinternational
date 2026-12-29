@@ -346,7 +346,7 @@ export function EventMediaManager({
                   src={video.url}
                   controls
                   preload="metadata"
-                  className="w-full rounded-[8px] bg-black"
+                  className="w-full rounded-[8px] bg-band"
                 />
               )}
               <div className="mt-2 flex flex-wrap gap-2">

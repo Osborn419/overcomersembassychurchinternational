@@ -36,12 +36,8 @@ export interface DashboardData {
   assessments: { submittedIn30Days: number } | null;
   /** Null when the actor may not respond to prayer, or has no prayer access. */
   prayer: { open: number } | null;
-  /**
-   * Always `null`. Visitor-request counts are withheld from every role until
-   * the permission catalogue defines a purpose-built key for them; see
-   * `VISITS_PERMISSION_PENDING` below.
-   */
-  visits: null;
+  /** New public visit requests, visible only with visitor-management permission. */
+  visits: { new: number } | null;
   /** Empty when the actor lacks `activity.view`. The query is not executed. */
   recentActivity: {
     id: string;
@@ -57,33 +53,19 @@ export interface DashboardData {
 /**
  * Which permission unlocks which figure.
  *
- * There is deliberately **no key for visitor requests**. The catalogue has no
- * visit-specific permission, and `members.view` governs member records — it is
- * not consent to see people who have only asked to visit, nor the contact
- * details and free-text notes attached to those requests. Mapping one to the
- * other would have been a convenience, not a decision anybody made.
- *
- * So the count is withheld from every role, super admin included, until a
- * purpose-built key (`visits.view`) is designed and approved. This is a
- * privacy-first stopgap, not a permission architecture: restoring the card is
- * a one-line change once the decision exists.
+ * Visitor requests use the existing `visitors.manage` permission, not
+ * `members.view`: a member-directory reader does not automatically receive
+ * contact details or notes for people who have only asked to visit. The count
+ * is a small aggregate and is queried only for roles that can open the register.
  */
 export const DASHBOARD_PERMISSIONS = {
   members: "members.view",
   assessments: "results.view",
   prayer: "prayer.respond",
+  visits: "visitors.manage",
   activity: "activity.view",
   drafts: "teachings.manage",
 } as const satisfies Record<string, PermissionKey>;
-
-/**
- * Permission that would unlock visitor requests, once the catalogue defines it.
- *
- * Kept as a documented constant rather than a permission check so the omission
- * is visible: nothing reads this, and nothing can read `visit_requests` on the
- * dashboard.
- */
-export const VISITS_PERMISSION_PENDING = "visits.view" as const;
 
 async function count(run: AdminQuery, sql: string, params: readonly (string | number)[] = []): Promise<number> {
   const rows = await run<{ total: number }>(sql, params);
@@ -154,9 +136,18 @@ export async function loadDashboardData(
     );
   }
 
-  // Visitor requests are not counted for anybody. See VISITS_PERMISSION_PENDING:
-  // the catalogue needs a purpose-built key before this figure may be restored,
-  // and `members.view` is not it.
+  if (may(DASHBOARD_PERMISSIONS.visits)) {
+    work.push(
+      (async () => {
+        data.visits = {
+          new: await count(
+            run,
+            "SELECT COUNT(*)::int AS total FROM visit_requests WHERE status = 'new'",
+          ),
+        };
+      })(),
+    );
+  }
 
   if (may(DASHBOARD_PERMISSIONS.activity)) {
     work.push(

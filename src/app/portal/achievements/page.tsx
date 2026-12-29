@@ -30,15 +30,15 @@ export default async function AchievementsPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           {achievements.map((achievement) => (
             <article key={achievement.id} className="card overflow-hidden">
-              <div className="relative bg-ink px-5 py-6 text-center text-white">
+              <div className="relative bg-band px-5 py-6 text-center text-band-fg">
                 <div className="grain absolute inset-0" />
                 <div className="relative">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-gold-soft">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-band-accent">
                     {periodLabel(achievement.period ?? "")}
                   </p>
                   <p className="mt-2 font-display text-lg">{achievement.label}</p>
                   {achievement.certificateNo && (
-                    <p className="mt-1 text-[10.5px] tracking-[0.14em] text-white/45">
+                    <p className="mt-1 text-[10.5px] tracking-[0.14em] text-band-muted">
                       {achievement.certificateNo}
                     </p>
                   )}
