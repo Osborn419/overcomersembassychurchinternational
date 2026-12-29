@@ -79,6 +79,21 @@ already have; none requires a purchase.
 Each run creates one release tagged `backup-<timestamp>` holding the encrypted archive
 and its `.sha256`. Delete old releases only after an older restore has been verified.
 
+The archive's filename is decided once per run, from the run's start date:
+`oeci-production-YYYY-MM-DD.dump.enc`, with `oeci-production-YYYY-MM-DD.dump.enc.sha256`
+beside it. That one name is passed *into* the backup engine, and the manifest, the
+checksum sidecar, the uploaded asset, the asset-listing check, the read-back download and
+the cleanup are all derived from the path the engine returned — nothing downstream builds
+a name of its own. `src/lib/backup/publication.ts` is the only module that decides what a
+production archive is called, and it refuses to publish when the name it was given and the
+file on disk disagree.
+
+A run reports success only after the archive has been downloaded again and re-digested. If
+the upload, the asset listing, the size, the digest or the checksum sidecar disagrees, the
+run fails, and a release it created but could not populate is deleted again rather than
+left behind looking like a backup. A release whose assets include something the run did
+not upload is never deleted; the log says so instead.
+
 ### Not offered yet: S3 and SFTP
 
 The workflow's storage input offers **only `github-release`**. S3 and SFTP have the
