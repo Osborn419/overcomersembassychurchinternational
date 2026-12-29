@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Regression tests for archive-driven restore preparation.
 
