@@ -37,6 +37,9 @@ export default async function MinistriesPage() {
                 {ministry.summary && (
                   <p className="mt-2 text-[13.5px] leading-relaxed text-muted">{ministry.summary}</p>
                 )}
+                {ministry.body && (
+                  <p className="mt-3 whitespace-pre-line text-[13px] leading-relaxed text-fg-soft">{ministry.body}</p>
+                )}
                 {(ministry.leaderName || ministry.contactEmail) && (
                   <dl className="mt-4 space-y-2 text-[12.5px]">
                   {ministry.leaderName && (
