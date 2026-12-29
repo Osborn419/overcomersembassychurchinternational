@@ -82,9 +82,14 @@ function log(message: string) {
  * the runner's temporary directory.
  */
 class BackupError extends Error {
-  constructor(readonly exitCode: number, readonly title: string, message: string) {
+  readonly exitCode: number;
+  readonly title: string;
+
+  constructor(exitCode: number, title: string, message: string) {
     super(message);
     this.name = "BackupError";
+    this.exitCode = exitCode;
+    this.title = title;
   }
 }
 
