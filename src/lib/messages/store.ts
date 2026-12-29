@@ -16,7 +16,7 @@
  *      message can be archived and reopened; its text, sender details and
  *      handling history survive.
  */
-import { can, type Actor } from "@/lib/rbac";
+import { can, rolesWithPermission, type Actor } from "@/lib/rbac";
 import { PROVIDER_NOT_CONFIGURED, type EmailTransport } from "./email";
 import { bestEffort, isUniqueViolation } from "./resilience";
 import { recipientsForCategory } from "./routing";
@@ -1067,3 +1067,45 @@ export const CATEGORY_OPTIONS = MESSAGE_CATEGORIES.map((category) => ({
   value: category.key,
   label: category.label,
 }));
+
+/**
+ * Notify active staff who are authorised to handle contact messages.
+ *
+ * Each recipient sees only their own account-scoped alert. The body contains
+ * a reference and an admin link — never the visitor's name, email address,
+ * phone number or message text. The inbox remains the source of truth if this
+ * secondary notification write fails.
+ *
+ * Repeated calls for the same message are harmless in the retry path: the
+ * profile/kind/href existence check prevents a second stored notification.
+ */
+export async function notifyMessageHandlers(
+  db: MessageStore,
+  input: { id: string; reference: string },
+): Promise<number> {
+  const eligibleRoles = rolesWithPermission("messages.manage");
+  if (eligibleRoles.length === 0) return 0;
+
+  const href = "/admin/messages/" + input.id;
+  const body =
+    "A new website contact message is waiting in the administrator inbox. Reference: " +
+    input.reference + ".";
+
+  const rows = await db.query<{ id: string }>(
+    `INSERT INTO notifications (profile_id, kind, title, body, href)
+     SELECT p.id, 'contact_message', 'New contact message', $1, $2
+       FROM profiles p
+      WHERE p.status = 'active'
+        AND p.role = ANY($3::text[])
+        AND NOT EXISTS (
+          SELECT 1
+            FROM notifications n
+           WHERE n.profile_id = p.id
+             AND n.kind = 'contact_message'
+             AND n.href = $2
+        )
+     RETURNING id`,
+    [body, href, eligibleRoles],
+  );
+  return rows.length;
+}
