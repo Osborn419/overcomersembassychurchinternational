@@ -5,6 +5,8 @@ applied list and table list are a recorded baseline **observed read-only on
 2026-12-03**; this rehearsal did not re-read or contact production. Nothing
 was written, migrated or changed there. Re-read the baseline before any real release.
 
+> **Hosted Supabase note (2026-12-29):** migration 014 closes `postgres` and the connected migration identity; it does not alter the reserved `supabase_admin` defaults. The release gate blocks if that role owns an object in `public`. The historical applied/table baseline below still needs fresh verification at release time.
+
 Migrations are applied **in array order** and tracked by **name** in `schema_migrations`.
 The numbers are labels, not a sort key: they must never be renumbered, because the ledger
 records names. `001` does not exist — the ledger starts at `002_core`.
