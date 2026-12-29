@@ -31,9 +31,10 @@ browser as the publishable key — holds full table rights on every public table
 and nothing is filtered by RLS.
 
 This is the original 010-era snapshot, not a current safety certification. A
-later read-only audit confirmed that `supabase_admin` also exists and retains
-broad default ACLs; the hardened runbook therefore treats both `postgres` and
-`supabase_admin` as required creators.
+later read-only audit confirmed that hosted Supabase's reserved `supabase_admin`
+role has broad protected default ACLs. The corrected runbook does not try to join
+that role: it closes application-owned `postgres` defaults and blocks if the
+reserved role owns any object in `public`.
 
 That is the real exposure, and it exists **before** migration 010. Without the
 change in this PR, 010's four new tables would inherit exactly the same default
@@ -222,8 +223,8 @@ the tables exist, then every migration — and proves:
 
 ## 8. Current production sequence
 
-The former PR #22 merge/deploy sequence is superseded and must not be used.
-Follow `docs/runbooks/migration-release-010-014.md` instead:
+The old manual sequence is superseded. PR #22 has already been merged. Follow
+`docs/runbooks/migration-release-010-014.md` for the production release instead:
 
 1. Run a fresh `db:release-check` with the exact capable migration connection;
    any `NO-GO` stops the release.
