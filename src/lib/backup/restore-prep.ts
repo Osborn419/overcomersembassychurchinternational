@@ -14,6 +14,13 @@
 export const REQUIRED_ROLES = ["anon", "authenticated", "service_role"] as const;
 
 /**
+ * Supabase's production pg_dump also contains default-privilege and ownership entries
+ * for its managed administrator role. It is not a client role whose attributes we
+ * compare, but it must exist in the isolated restore target for those entries to replay.
+ */
+export const RESTORE_SUPPORT_ROLES = ["supabase_admin"] as const;
+
+/**
  * NOLOGIN, no password, and the attributes Supabase gives each role: `service_role`
  * bypasses RLS by design, the client roles do not. `anon` and `authenticated` are
  * members of nothing; `authenticator` is not needed because nothing logs in as it here.
@@ -29,6 +36,14 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     CREATE ROLE service_role NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS;
+  END IF;
+  /*
+   * A role referenced by pg_dump's ALTER DEFAULT PRIVILEGES/OWNER entries must exist
+   * in the disposable restore database even though it is not a client-facing role.
+   * This is a local, NOLOGIN placeholder only; it grants no access to production.
+   */
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin') THEN
+    CREATE ROLE supabase_admin NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
   END IF;
 END
 $$;
