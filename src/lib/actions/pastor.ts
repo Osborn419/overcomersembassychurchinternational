@@ -96,7 +96,9 @@ export async function publishApprovedBiographyPackage(
           FOR UPDATE`,
         [keys],
       );
-      const byKey = new Map(existing.map((section) => [section.key, section]));
+      type ExistingSection = (typeof existing)[number];
+      const byKey = new Map<string, ExistingSection>();
+      for (const section of existing) byKey.set(section.key, section);
       const missing = keys.filter((key) => !byKey.has(key));
       if (missing.length > 0) {
         throw new Error(`Biography sections are missing from production: ${missing.join(", ")}. Nothing was published.`);
