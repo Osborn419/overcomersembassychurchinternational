@@ -139,7 +139,7 @@ export function middleware(request: NextRequest) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self' https://api.paystack.co https://checkout.paystack.com",
+    "connect-src 'self' https://api.paystack.co",
     "media-src 'self' https://afgjvlxvcxezjbodyumo.supabase.co",
     "frame-src 'self' https://www.openstreetmap.org https://www.google.com https://checkout.paystack.com",
     "form-action 'self'",
