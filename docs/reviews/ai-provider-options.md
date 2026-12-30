@@ -1,81 +1,59 @@
-# AI Church Assistant — how to switch it on safely and cheaply
+# AI Church Assistant — provider configuration and cost safeguards
 
-Nothing was purchased, no key was created, and the assistant is still **unconfigured** in
-production (`/api/assistant` reports `configured: false` and answers **503** with an honest
-message). This is a recommendation for the church to decide on.
+The public assistant remains disabled until a valid server-side provider key is configured and
+`OECI_PUBLIC_ASSISTANT_ENABLED=1` is set. It must answer only from approved public OECI content;
+it must never query member, giving, attendance, prayer, contact or administrator records.
 
-## What the code already expects
+## Current OECI integration
 
-`src/lib/assistant/provider.ts` speaks two wire formats, so the church is not locked to one vendor:
+The application now supports a first-class Gemini configuration through Google's OpenAI-compatible
+chat-completions endpoint:
 
-| Setting | Meaning |
+| Variable | Value |
 | --- | --- |
-| `OPENAI_API_KEY` + optional `OPENAI_BASE_URL`, `OPENAI_MODEL` | Any OpenAI-compatible chat-completions endpoint |
-| `ANTHROPIC_API_KEY` + optional `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | Anthropic messages |
-| `OECI_ASSISTANT_PROVIDER` | Optional tie-breaker when both keys exist |
+| `OECI_ASSISTANT_PROVIDER` | `gemini` |
+| `GEMINI_API_KEY` | Server-side Gemini API key, never public |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` by default |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` by default |
 
-The key is read only inside the server route, never exposed to the browser, and a test fails if a
-`NEXT_PUBLIC_` variable or a client component ever carries one. Grounding is already in place:
-answers are built from `src/lib/assistant/knowledge.ts` (approved church information only) and
-`policy.ts` refuses private administrator data and out-of-scope requests. When no key is set the
-route fails closed rather than guessing.
+Google's current pricing page lists standard Gemini 3.5 Flash-Lite input and output as free of charge
+on the Free tier. It is subject to account/project eligibility and per-project rate limits. Free-tier
+content may be used to improve Google's products. Requests that hit rate limits or fail eligibility
+must stop and show the human-support fallback; OECI must not silently fall back to paid usage.
+An account with billing enabled may incur charges, so this is not a guarantee of zero cost for every
+Google account. Confirm the project remains on the Free tier and has no billing enabled before
+supplying a key.
 
-## The options, cheapest first
+Sources: Google's [OpenAI compatibility guide](https://ai.google.dev/gemini-api/docs/openai),
+[models list](https://ai.google.dev/gemini-api/docs/models), and
+[pricing page](https://ai.google.dev/gemini-api/docs/pricing), checked 30 December 2026.
 
-| Option | Card needed | Free allowance | Paid rate | Fit for this church |
-| --- | --- | --- | --- | --- |
-| **Google Gemini API, free tier** (e.g. a Flash-Lite model) | No | Free tier on many current models; per-minute and per-day limits are per project and shown in AI Studio | Flash-Lite tier around **$0.25–$0.30 per 1M input / $1.50–$2.50 per 1M output** | **Recommended.** No card, no billing fallback, OpenAI-compatible endpoint available |
-| **Groq, free plan** | No | Small per-minute and per-day request caps (reduced on 14 Dec 2026 to 10 RPM / 100 RPD on free models) | Developer plan per token | Fine for a test, tight for a whole congregation |
-| **OpenAI small model** | Yes | None | Cents per thousand conversations | Only if the church already has an account |
-| **Anthropic Claude (Haiku class)** | Yes | None | Comparable per-token | Only if preferred for answer quality |
+## Other supported providers
 
-Sources: Gemini API pricing and free-tier pages (ai.google.dev, checked December 2026) and Groq's
-free-plan limits (console.groq.com, checked December 2026). Limits change; read them in the
-provider console before switching on.
+| Provider | Variables |
+| --- | --- |
+| OpenAI-compatible | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, `OPENAI_MODEL` |
+| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` |
 
-The Gemini free tier has **no billing fallback**: exceeding the limit returns HTTP 429 and stops.
-That is the behaviour we want for a church — a cap, not a surprise invoice.
+Gemini is selected by `OECI_ASSISTANT_PROVIDER=gemini`; the others can be selected with
+`openai` or `anthropic`. With no key, the API reports itself unconfigured and does not fabricate
+answers.
 
-## Recommended configuration
+## Privacy and guardrails
 
-1. The church (not the developer) creates a Google AI Studio account and a **new project** used only
-   for this website, so usage and keys are isolated from anything else.
-2. Create one API key, restricted to that project, and paste it into Vercel as an **encrypted**
-   environment variable for Production only — never into the repository, a chat, or a screenshot.
-3. Set, in Vercel → Project → Settings → Environment Variables:
+- Only approved public OECI facts are placed in the system context.
+- The public assistant never reads private member, visitor, giving, attendance, contact, prayer,
+  credential or quiz-answer tables.
+- User messages are sent to the selected model provider. Visitors should not enter passwords,
+  wallet PINs, OTPs, payment details, private pastoral details or other sensitive information.
+- Provider keys are server-only. They must never appear in client bundles, public environment
+  variables, repository files, logs or chat.
+- Rate limits and deterministic privacy refusals remain enabled. Provider failures return the
+  church contact fallback rather than invented answers.
 
-   ```
-   OECI_ASSISTANT_PROVIDER = openai
-   OPENAI_API_KEY          = <the Gemini key>
-   OPENAI_BASE_URL         = https://generativelanguage.googleapis.com/v1beta/openai/
-   OPENAI_MODEL            = <a current Flash-Lite model id from AI Studio>
-   ```
+## Activation boundary
 
-   The compatibility endpoint means no code change: the existing OpenAI-format client is used.
-4. Redeploy, then check `/api/assistant` returns `configured: true` and ask it three questions:
-   a service time, the WhatsApp number, and something it cannot answer. The last must be refused,
-   not invented.
-
-## Guardrails to keep
-
-- **Approved information only.** Keep `knowledge.ts` the single source. Any new topic (branch
-  details, giving methods) goes in only after the church confirms it.
-- **No private data.** The assistant must never answer questions about members, giving records,
-  passwords, security settings or other people's registrations. The policy tests already assert
-  this; keep them green.
-- **Spend ceiling.** Free tier is the ceiling; if the church later moves to paid, set a billing
-  budget alert in the provider console and keep the per-day limits low.
-- **Rotation.** If a key is ever pasted anywhere public, revoke it in AI Studio, not just in Vercel.
-- **Turn it off cheaply.** Deleting the env variable returns the site to the honest 503 within one
-  redeploy — the widget then shows the church's contact details instead.
-
-## Cost expectation
-
-A busy Sunday might bring 100–300 short conversations. At roughly 1,500 tokens each, that is
-0.15–0.45M tokens per day — inside a free tier's daily allowance, and still only a dollar or two
-a month if it ever moved to the paid Flash-Lite rate.
-
-## Decision needed from the church
-
-Who holds the Google account, and which model id to use. Until that decision is made, the
-assistant stays visibly unconfigured, which is the safe state.
+An authorised OECI account owner must confirm provider eligibility and the zero-billing posture,
+then place the provider key in Vercel as a server-only encrypted Production variable. The public
+assistant stays disabled until the real provider connection has been smoke-tested. No key is
+stored in this repository or supplied in chat.
