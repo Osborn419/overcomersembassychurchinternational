@@ -586,6 +586,13 @@ test("CSP frame-ancestors defaults to 'self' and never ships preview hosts", asy
   );
 });
 
+test("Paystack popup sources are explicitly allow-listed by the CSP", async () => {
+  const fs = await import("node:fs/promises");
+  const source = await fs.readFile(new URL("../middleware.ts", import.meta.url), "utf8");
+  assert.ok(source.includes("https://js.paystack.co"));
+  assert.ok(source.includes("https://api.paystack.co"));
+  assert.ok(source.includes("https://checkout.paystack.com"));
+});
 test("security headers include clickjacking protection that agrees with CSP", async () => {
   const fs = await import("node:fs/promises");
   const config = await fs.readFile(new URL("../../next.config.ts", import.meta.url), "utf8");
