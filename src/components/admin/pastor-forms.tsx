@@ -10,6 +10,7 @@ import { Badge, Notice } from "@/components/ui";
 import {
   advanceBiographySection,
   moveBiographySection,
+  publishApprovedBiographyPackage,
   restoreBiographyRevision,
   saveBiographySection,
   unpublishBiographySection,
@@ -18,6 +19,7 @@ import {
 } from "@/lib/actions/pastor";
 import { BIO_KINDS, BIO_STATES, type BioState } from "@/lib/pastor/state";
 import type { Fact, Revision, Section } from "@/lib/pastor/store";
+import { FIRST_PUBLICATION_PACKAGE } from "@/lib/pastor/first-publication-package";
 
 function SmallForm({
   action,
@@ -251,3 +253,64 @@ export function NewSectionToggle() {
 }
 
 export { Check };
+
+
+/**
+ * One-time first publication. This is only rendered for the Super Admin/Head
+ * Pastor. The full copy is shown here so the confirmation applies to the exact
+ * wording that the server action will publish.
+ */
+export function PublishBiographyPackageForm() {
+  const [state, formAction, pending] = useActionState<PastorState | null, FormData>(
+    publishApprovedBiographyPackage,
+    null,
+  );
+
+  return (
+    <section className="card space-y-4 p-5">
+      <div>
+        <h2 className="text-[13px] font-semibold text-fg">First publication — review the complete biography</h2>
+        <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
+          The following eight sections will appear on the public Head Pastor page. The proposed mission
+          and vision records are not part of this package; the church’s three recorded vision aims remain
+          on the public About page.
+        </p>
+      </div>
+
+      <ol className="space-y-3">
+        {FIRST_PUBLICATION_PACKAGE.map((section) => (
+          <li key={section.key} className="rounded-xl border border-rule p-3">
+            <h3 className="text-[12px] font-semibold text-fg">{section.heading}</h3>
+            <p className="mt-1 whitespace-pre-line text-[11.5px] leading-relaxed text-muted">
+              {section.body}
+            </p>
+          </li>
+        ))}
+      </ol>
+
+      <form action={formAction} className="space-y-3 border-t border-rule pt-4">
+        <label className="flex items-start gap-2 text-[11.5px] leading-relaxed text-fg">
+          <input
+            type="checkbox"
+            name="confirmed"
+            value="yes"
+            required
+            className="mt-0.5 h-4 w-4"
+          />
+          <span>
+            I confirm that Prophet Robert has reviewed and approved the exact biography wording shown
+            above for first publication.
+          </span>
+        </label>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={pending}>
+          {pending ? "Publishing…" : "Approve and publish the biography"}
+        </button>
+        {state?.message && (
+          <p role="status" className={state.ok ? "text-[11.5px] text-ok-fg" : "text-[11.5px] text-danger-fg"}>
+            {state.message}
+          </p>
+        )}
+      </form>
+    </section>
+  );
+}
