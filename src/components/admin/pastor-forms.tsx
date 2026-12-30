@@ -55,15 +55,19 @@ export function SectionEditor({
   section?: Section;
   facts: Fact[];
 }) {
+  const isPublished = section?.state === "published";
+
   return (
     <FormShell
       action={saveBiographySection}
-      submitLabel={section ? "Save draft" : "Create draft"}
+      submitLabel={isPublished ? "Save live changes" : section ? "Save section" : "Create section"}
       pendingLabel="Saving…"
       footnote={
-        section
-          ? "Saving a change to approved wording returns the section to draft: approval belongs to an exact revision."
-          : "A new section starts as supplied — it is invisible until verified, approved and published."
+        isPublished
+          ? "Changes are published immediately. The previous wording is kept in revision history and the editor is recorded in the audit log."
+          : section
+            ? "This section is not public yet. Changes remain private until verification and the Head Pastor's first-publication approval."
+            : "A new section starts as supplied and remains private until verification and first-publication approval."
       }
     >
       {(state) => (

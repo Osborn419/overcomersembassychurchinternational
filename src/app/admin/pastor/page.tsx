@@ -20,14 +20,14 @@ export default async function BiographyAdminPage() {
       <header>
         <h1 className="font-display text-2xl text-fg">Head Pastor biography</h1>
         <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-muted">
-          Prophet Robert Darko Frimpong&rsquo;s biography, built from the facts the church supplied.
-          Drafting, verification, approval and publication are four separate states, and only published
-          wording appears on <Link href="/about/pastor" className="text-accent">/about/pastor</Link>.
+          Manage Prophet Robert Darko Frimpong&rsquo;s public biography. Published sections can be
+          edited by authorised Content Admins and changes go live immediately; first publication still
+          requires the Head Pastor&rsquo;s approval. Only published wording appears on <Link href="/about/pastor" className="text-accent">/about/pastor</Link>.
         </p>
       </header>
 
       <section className="card grid gap-6 p-5 sm:grid-cols-4">
-        <Stat value={counts.total} label="Sections drafted" />
+        <Stat value={counts.total} label="Biography sections" />
         <Stat value={counts.awaitingApproval} label="Awaiting verification or approval" />
         <Stat value={counts.published} label="Published" />
         <Stat value={counts.blocked} label="Facts still blocked" hint="A section citing one cannot be published." />
@@ -40,8 +40,8 @@ export default async function BiographyAdminPage() {
 
       {!canApprove && (
         <Notice tone="warning">
-          You can draft, order and verify sections. Approving and publishing need the biography approval
-          permission, which only the Super Admin holds.
+          You can create, edit and order sections, verify their fact references, and update wording that
+          is already published. First publication and unpublishing require the Super Admin&rsquo;s approval.
         </Notice>
       )}
 
