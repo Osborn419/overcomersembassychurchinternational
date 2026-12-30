@@ -234,6 +234,7 @@ test("assistant route enforces disabled flag, unconfigured 503, refusal, rate li
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
   resetRateLimit("assistant:test-client");
