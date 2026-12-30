@@ -5,11 +5,12 @@
  *
  * Two permissions, split deliberately:
  *
- *   • `biography.manage` — write, edit, reorder, verify against the facts, and
- *     restore an earlier revision. Held by the content and media administrators.
- *   • `biography.approve` — approve the exact wording and publish or unpublish it.
- *     Held by the Super Admin alone, because the Head Pastor is the only person who
- *     can approve a biography of himself.
+ *   • `biography.manage` — create and edit sections, verify fact references, reorder,
+ *     restore revisions and maintain wording that is already published. Held by the
+ *     Content Administrator and Super Admin.
+ *   • `biography.approve` — approve the exact wording for first publication and
+ *     unpublish it. Held by the Super Admin alone, because the Head Pastor is the only
+ *     person who can approve the first public version of his biography.
  *
  * The state machine is enforced here, not in the interface: a hand-crafted POST that
  * jumps straight from `supplied` to `published` is refused.
@@ -360,7 +361,7 @@ export async function restoreBiographyRevision(
             AND blocked = false AND publishable = true`,
         [revision.factRefs],
       );
-      if (eligible.length !== new Set(revision.factRefs).size) {
+      if (revision.factRefs.length === 0 || eligible.length !== new Set(revision.factRefs).size) {
         return {
           ok: false,
           message: "This revision cites facts that are no longer cleared for publication, so it cannot replace the live wording.",
