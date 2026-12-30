@@ -74,8 +74,10 @@ export function providerConfig(): ProviderConfig | null {
   const anthropicKey = env("ANTHROPIC_API_KEY");
   const timeoutMs = resolveTimeoutMs();
 
+  // When several credentials exist, default preference is OpenAI-compatible,
+  // then Gemini, then Anthropic. An explicit setting always takes precedence.
   const wantGemini =
-    requested === "gemini" || (!requested && !!geminiKey && !openaiKey && !anthropicKey);
+    requested === "gemini" || (!requested && !!geminiKey && !openaiKey);
   const wantAnthropic =
     requested === "anthropic" || (!requested && !openaiKey && !geminiKey && !!anthropicKey);
   const wantOpenAI = requested === "openai" || (!requested && !!openaiKey);
