@@ -3,8 +3,8 @@
  *
  * This package contains only facts already in the production fact register as
  * verified, unblocked and publishable. It deliberately omits personal details
- * whose institution, dates, consent or wording has not been supplied, and it
- * does not turn the proposed mission statement into an official church policy.
+ * whose institution, dates, or publication consent have not been supplied. The
+ * Head Pastor has approved the formal vision and mission statements below.
  *
  * The Super Admin reviews this exact copy and confirms the Head Pastor's approval
  * before the one-time publication action writes it to the public biography.
@@ -82,7 +82,7 @@ export const FIRST_PUBLICATION_PACKAGE: readonly FirstPublicationSection[] = [
     sortOrder: 70,
     factRefs: ["BF-29", "BF-31"],
     body:
-      "To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations.\\n\\nThis vision is expressed through three core aims: to equip people into ministry, to raise global leaders, and to bring hope to the hopeless.",
+      "To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations.\n\nThis vision is expressed through three core aims: to equip people into ministry, to raise global leaders, and to bring hope to the hopeless.",
   },
   {
     key: "mission",
