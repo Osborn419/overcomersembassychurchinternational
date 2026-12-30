@@ -51,8 +51,12 @@ export interface CreateTransactionInput {
 }
 
 export interface CreateTransactionResult {
+  /** Hosted URL remains for provider adapters that require a redirect. */
   checkoutUrl: string;
   providerReference: string | null;
+  /** Paystack Popup V2 access code; the browser uses it without leaving OECI. */
+  accessCode?: string | null;
+  checkoutMode?: "popup" | "redirect";
 }
 
 export interface VerifyInput {
