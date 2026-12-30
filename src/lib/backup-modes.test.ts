@@ -157,7 +157,7 @@ test("the production path still demands verified TLS on 5432", () => {
   for (const line of DOC.split("\n")) {
     if (!line.includes(":6543")) continue;
     assert.ok(
-      line.includes("Transaction pooler"),
+      /transaction pool(?:er|ing)/i.test(line),
       `a connection string targets port 6543: ${line.trim()}`,
     );
   }

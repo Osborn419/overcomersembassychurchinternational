@@ -91,15 +91,21 @@ async function guard(): Promise<void> {
   if (blocked) {
     // Read-only verification: is every migration already recorded?
     const driver = await getDriver();
-    const applied = new Set(
-      (
-        await driver
-          .query<{ name: string }>(
-            "SELECT name FROM schema_migrations",
-          )
-          .catch(() => [] as { name: string }[])
-      ).map((row) => row.name),
-    );
+    const appliedRows = await driver
+      .query<{ name: string }>("SELECT name FROM schema_migrations")
+      .catch((error: unknown) => {
+        // Only a genuinely absent ledger means "no migrations recorded".
+        // Connection failures (including Supavisor capacity errors) must retain
+        // their real cause instead of masquerading as a schema with 20 missing
+        // migrations.
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === "42P01") return [] as { name: string }[];
+        throw error;
+      });
+    const applied = new Set(appliedRows.map((row) => row.name));
     const missing = MIGRATIONS.filter((step) => !applied.has(step.name));
     if (missing.length > 0) {
       throw new Error(

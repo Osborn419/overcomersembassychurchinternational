@@ -1293,6 +1293,7 @@ than invented.
 | --- | --- | --- |
 | `DATABASE_URL` | **yes** | Managed PostgreSQL (Supabase). Its absence is a hard failure — see below |
 | `DB_DRIVER` | optional | `postgres` is inferred from `DATABASE_URL` |
+| `DB_POOLER_MODE` | **yes** in Vercel Production | `transaction` selects Supabase shared transaction pooling (6543) without changing the stored secret URL |
 | `DB_SSL_NO_VERIFY` | **never** | Honoured only on a local container. **Ignored on any deployment** and logged as refused |
 | `DB_SSL_CA` | optional | PEM of a private CA (Supabase's `prod-ca-2021.crt`). **Adds** a trusted root; never disables verification |
 | `NEXT_PUBLIC_SITE_URL` | **yes** | Canonical origin for metadata, sitemap and robots |
@@ -1373,23 +1374,35 @@ serving a throwaway database.
 
 ### Managed PostgreSQL and the Supabase pooler
 
-Supabase exposes three connection strings, distinguishable by host and port:
+Supabase exposes three connection methods, distinguishable by host and port:
 
 | Mode | Host / port | Backend connection held for |
 | --- | --- | --- |
 | Direct | `db.PROJECTREF.supabase.co:5432` | The client's session, no pooler |
-| Session pooler | `...pooler.supabase.com:5432` | The client's session — **use this** |
-| Transaction pooler | `...pooler.supabase.com:6543` | One transaction only |
+| Shared session pooler | `...pooler.supabase.com:5432` | The client's session |
+| Shared transaction pooler | `...pooler.supabase.com:6543` | One transaction only |
 
-**This application requires the session pooler on 5432.** `withTransaction()` reserves a
-single client and issues `BEGIN`, the statements, then `COMMIT`/`ROLLBACK` on it. Under
-transaction pooling the backend connection is reassigned between statements, so the
-`BEGIN` and its `COMMIT` can execute on different backends: the unit is no longer atomic
-and a `ROLLBACK` may silently leave writes in place. Session pooling keeps one backend for
-the client's lifetime, which is what the transaction handling depends on.
+**The Vercel production runtime uses the shared transaction pooler on port 6543.** Vercel
+functions are short-lived and can scale out into many separate instances. Session mode has a
+client limit tied to the database-role pool size; production reached that limit of 15. Transaction
+mode is Supabase's recommended shared-pooler mode for serverless functions.
 
-The direct string is unsuitable for a hosted runtime because each instance opens several
-connections without a pooler to multiplex them.
+The production environment uses `DB_POOLER_MODE=transaction`. The application keeps the existing
+secret `DATABASE_URL` unchanged and changes only its port from 5432 to 6543 at runtime. The
+setting is scoped to Vercel Production; leave it unset for local development, migration scripts,
+backup/restore and other operator tools. Those tools should use a direct or session connection as
+appropriate for their PostgreSQL-native operations.
+
+Transaction pooling assigns one backend connection for the duration of each database transaction.
+The application's `withTransaction()` reserves one `pg` client and runs `BEGIN`, all statements,
+then `COMMIT` or `ROLLBACK` on that client, so the transaction remains atomic. The request path
+does not depend on persistent session state or named prepared statements. Do not add session-level
+features such as `LISTEN/NOTIFY`, persistent `SET` state or named prepared statements to that path
+without revisiting the pooler mode.
+
+The application keeps `PG_POOL_MAX=1` in Production, limiting each warm Vercel function instance
+to one client connection. The direct endpoint is not used by the hosted runtime because each
+serverless instance would otherwise open its own independent database connections.
 
 ### Database TLS and the Supabase CA
 
