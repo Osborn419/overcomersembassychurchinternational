@@ -4,7 +4,7 @@ import { BIOGRAPHY_FACTS } from "./source";
 import { FIRST_PUBLICATION_FACT_CODES, FIRST_PUBLICATION_PACKAGE } from "./first-publication-package";
 
 test("the first-publication package contains complete, readable biography sections", () => {
-  assert.equal(FIRST_PUBLICATION_PACKAGE.length, 8);
+  assert.equal(FIRST_PUBLICATION_PACKAGE.length, 7);
   for (const section of FIRST_PUBLICATION_PACKAGE) {
     assert.ok(section.heading.length >= 3, `${section.key} needs a public heading`);
     assert.ok(section.body.trim().length >= 80, `${section.key} needs a complete paragraph`);
