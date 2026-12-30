@@ -101,6 +101,16 @@ export function canPublishSection(current: BioState): boolean {
 }
 
 /**
+ * An authorised Content Admin may maintain wording that is already public.
+ * Editing a live section therefore keeps it live; editing anything not yet
+ * published returns it to the supplied state and keeps the first-publication
+ * approval workflow intact.
+ */
+export function stateAfterEdit(current: BioState): BioState {
+  return current === "published" ? "published" : "supplied";
+}
+
+/**
  * A section may not be published while it cites a fact the register marks blocked
  * (an unnamed institution, a missing date, a third party who has not agreed to be
  * named). This is the check that stops a well-meaning editor publishing a claim the
