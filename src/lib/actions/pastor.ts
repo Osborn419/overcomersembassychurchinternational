@@ -28,6 +28,7 @@ import {
   isBioState,
   publishBlockedReason,
   sectionKeyFrom,
+  stateAfterEdit,
   validateSectionInput,
 } from "@/lib/pastor/state";
 import { getSectionByKey, getRevision } from "@/lib/pastor/store";
@@ -105,7 +106,25 @@ export async function saveBiographySection(
     const section = await getSectionByKey(key);
     if (!section) return { ok: false, message: "Section not found." };
 
-    const changed = section.heading !== heading || section.body !== body || section.kind !== kind;
+    const changed = section.heading !== heading || section.body !== body || section.kind !== kind ||
+      JSON.stringify(section.factRefs) !== JSON.stringify(factRefs);
+    // A live edit can only cite facts that are verified, unblocked and explicitly
+    // marked publishable. New or unapproved wording cannot inherit live status.
+    if (changed && section.state === "published") {
+      const eligible = await q<{ code: string }>(
+        `SELECT code FROM pastor_biography_facts
+          WHERE code = ANY($1::text[]) AND state = 'verified'
+            AND blocked = false AND publishable = true`,
+        [factRefs],
+      );
+      if (eligible.length !== new Set(factRefs).size) {
+        return {
+          ok: false,
+          message: "A live biography edit can cite only verified, unblocked and publishable facts. Remove or resolve the ineligible facts before saving.",
+        };
+      }
+    }
+
     // Snapshot what is being replaced, so an approved version can always be restored.
     const nextRevision = section.revision + 1;
     if (changed) {
@@ -117,32 +136,38 @@ export async function saveBiographySection(
       );
     }
 
-    const state = changed && section.state !== "supplied" ? "supplied" : section.state;
+    const state = changed ? stateAfterEdit(section.state) : section.state;
     await q(
       `UPDATE pastor_biography_sections
           SET heading = $2, body = $3, kind = $4, fact_refs = $5, state = $6, revision = $7,
               approved_by = CASE WHEN $6 IN ('supplied','verified') THEN NULL ELSE approved_by END,
               approved_at = CASE WHEN $6 IN ('supplied','verified') THEN NULL ELSE approved_at END,
-              published_at = CASE WHEN $6 = 'published' THEN published_at ELSE NULL END,
+              published_at = CASE WHEN $6 = 'published' AND $7 > revision THEN now() WHEN $6 = 'published' THEN published_at ELSE NULL END,
               updated_by = $8, updated_at = now()
         WHERE id = $1`,
       [section.id, heading, body, kind, factRefs, state, changed ? nextRevision : section.revision, actor.id],
     );
 
     await recordActivity(actor, {
-      action: "biography.section_saved",
+      action: changed && section.state === "published"
+        ? "biography.section_updated_live"
+        : "biography.section_saved",
       entityType: "pastor_biography_section",
       entityId: section.id,
       summary: changed
-        ? `Biography section “${heading}” edited; approval reset to ${state}`
+        ? section.state === "published"
+          ? `Live biography section “${heading}” updated immediately (revision ${nextRevision})`
+          : `Biography section “${heading}” edited; state reset to ${state}`
         : `Biography section “${heading}” saved without change`,
     });
     revalidateBiography();
     return {
       ok: true,
-      message: changed && section.state !== "supplied"
-        ? "Saved. Because the wording changed, it must be verified and approved again."
-        : "Saved.",
+      message: changed && section.state === "published"
+        ? "Saved and published. The change is live now, and the previous wording remains in revision history."
+        : changed && section.state !== "supplied"
+          ? "Saved. Because this section was not yet published, the wording must be verified and approved before it goes live."
+          : "Saved.",
     };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
@@ -299,9 +324,9 @@ export async function moveBiographySection(
 }
 
 /**
- * Restore an earlier revision. The restored text arrives as a draft: it becomes
- * public again only through verification and approval, so a restore cannot silently
- * republish wording that was withdrawn.
+ * Restore an earlier revision. If the section is already live, restore it as a
+ * live edit after checking its facts. Otherwise it returns to supplied and must
+ * complete the normal first-publication approval path.
  */
 export async function restoreBiographyRevision(
   _prev: PastorState | null,
@@ -327,6 +352,22 @@ export async function restoreBiographyRevision(
     );
     if (!section) return { ok: false, message: "Section not found." };
 
+    const restoredState = stateAfterEdit(section.state as import("@/lib/pastor/state").BioState);
+    if (restoredState === "published") {
+      const eligible = await q<{ code: string }>(
+        `SELECT code FROM pastor_biography_facts
+          WHERE code = ANY($1::text[]) AND state = 'verified'
+            AND blocked = false AND publishable = true`,
+        [revision.factRefs],
+      );
+      if (eligible.length !== new Set(revision.factRefs).size) {
+        return {
+          ok: false,
+          message: "This revision cites facts that are no longer cleared for publication, so it cannot replace the live wording.",
+        };
+      }
+    }
+
     // Keep the current text in the history before overwriting it.
     await q(
       `INSERT INTO pastor_biography_revisions (section_id, revision, heading, body, state, fact_refs, note, created_by)
@@ -345,19 +386,31 @@ export async function restoreBiographyRevision(
 
     await q(
       `UPDATE pastor_biography_sections
-          SET heading = $2, body = $3, fact_refs = $4, state = 'supplied', revision = $5,
-              approved_by = NULL, approved_at = NULL, published_at = NULL, updated_by = $6, updated_at = now()
+          SET heading = $2, body = $3, fact_refs = $4, state = $7, revision = $5,
+              approved_by = CASE WHEN $7 = 'published' THEN approved_by ELSE NULL END,
+              approved_at = CASE WHEN $7 = 'published' THEN approved_at ELSE NULL END,
+              published_at = CASE WHEN $7 = 'published' THEN now() ELSE NULL END,
+              updated_by = $6, updated_at = now()
         WHERE id = $1`,
-      [section.id, revision.heading, revision.body, revision.factRefs, section.revision + 1, actor.id],
+      [section.id, revision.heading, revision.body, revision.factRefs, section.revision + 1, actor.id, restoredState],
     );
     await recordActivity(actor, {
-      action: "biography.revision_restored",
+      action: restoredState === "published"
+        ? "biography.revision_restored_live"
+        : "biography.revision_restored",
       entityType: "pastor_biography_section",
       entityId: section.id,
-      summary: `Revision ${revision.revision} restored as a draft; approval reset`,
+      summary: restoredState === "published"
+        ? `Revision ${revision.revision} restored to the live biography`
+        : `Revision ${revision.revision} restored as supplied; first-publication approval remains required`,
     });
     revalidateBiography();
-    return { ok: true, message: `Revision ${revision.revision} restored as a draft. It needs verifying and approving again.` };
+    return {
+      ok: true,
+      message: restoredState === "published"
+        ? `Revision ${revision.revision} restored and published immediately.`
+        : `Revision ${revision.revision} restored. It needs verifying and approval before first publication.`,
+    };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }
