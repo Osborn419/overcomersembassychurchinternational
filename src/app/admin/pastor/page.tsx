@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/guards";
 import { Badge, EmptyState, Notice, Stat } from "@/components/ui";
-import { AdvanceSectionForm, FactControls, MoveSectionForm, NewSectionToggle, StateLegend } from "@/components/admin/pastor-forms";
+import { AdvanceSectionForm, FactControls, MoveSectionForm, NewSectionToggle, PublishBiographyPackageForm, StateLegend } from "@/components/admin/pastor-forms";
 import { biographyCounts, listFacts, listSections } from "@/lib/pastor/store";
 import { stateLabel } from "@/lib/pastor/state";
 import { can } from "@/lib/rbac";
@@ -43,6 +43,10 @@ export default async function BiographyAdminPage() {
           You can create, edit and order sections, verify their fact references, and update wording that
           is already published. First publication and unpublishing require the Super Admin&rsquo;s approval.
         </Notice>
+      )}
+
+      {canApprove && counts.published === 0 && (
+        <PublishBiographyPackageForm />
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
