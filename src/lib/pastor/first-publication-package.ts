@@ -35,9 +35,9 @@ export const FIRST_PUBLICATION_PACKAGE: readonly FirstPublicationSection[] = [
     kind: "chapter",
     heading: "Early life",
     sortOrder: 20,
-    factRefs: ["BF-03", "BF-04"],
+    factRefs: ["BF-03", "BF-04", "BF-06"],
     body:
-      "He was born in Dansoman, Ghana, and was raised by both parents.",
+      "He was born in Dansoman, Ghana, and was raised by both parents. He has described his early academic performance as average.",
   },
   {
     key: "education",
