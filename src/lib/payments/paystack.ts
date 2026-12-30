@@ -3,9 +3,9 @@
  * is still the church's to confirm; nothing here enables live checkout).
  *
  * Docs basis (checked 2026-12-28):
- *   • Initialize: POST https://api.paystack.co/transaction with amount in
- *     subunits (pesewas for GHS), our unique `reference`, hosted checkout URL
- *     returned in data.authorization_url.
+ *   • Initialize: POST https://api.paystack.co/transaction/initialize with
+ *     amount in subunits (pesewas for GHS), our unique `reference`, and Popup V2
+ *     `access_code` alongside the hosted fallback URL.
  *   • Verify: GET /transaction/verify/:reference — data.status is the
  *     transaction result (success/failed/abandoned/ongoing…); the top-level
  *     `status:true` only means the API call worked.
