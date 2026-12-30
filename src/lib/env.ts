@@ -20,8 +20,58 @@ function readEnv(key: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * Resolve the application runtime's Supabase pooler mode.
+ *
+ * Production runs in Vercel serverless functions, so it may opt into the shared
+ * transaction pooler with DB_POOLER_MODE=transaction. Keep the DATABASE_URL
+ * secret itself unchanged: this transforms only the well-known Supabase shared
+ * pooler port, and refuses ambiguous or unrelated connection strings.
+ *
+ * The default is deliberately unchanged for local tools and migration scripts.
+ */
+export function resolveDatabasePoolerUrl(
+  rawUrl: string,
+  mode = readEnv("DB_POOLER_MODE"),
+): string {
+  const selected = mode?.trim().toLowerCase();
+  if (!selected) return rawUrl;
+  if (selected !== "transaction") {
+    throw new Error(
+      `Unsupported DB_POOLER_MODE="${selected}". The only supported explicit mode is "transaction".`,
+    );
+  }
+
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("DB_POOLER_MODE=transaction requires a valid Supabase connection URL.");
+  }
+
+  if (
+    (url.protocol !== "postgres:" && url.protocol !== "postgresql:") ||
+    !url.hostname.endsWith(".pooler.supabase.com")
+  ) {
+    throw new Error(
+      "DB_POOLER_MODE=transaction requires a Supabase shared-pooler hostname; no connection was opened.",
+    );
+  }
+
+  if (url.port === "6543") return rawUrl;
+  if (url.port !== "5432") {
+    throw new Error(
+      `DB_POOLER_MODE=transaction expected shared session-pooler port 5432 or transaction port 6543; received "${url.port || "default"}".`,
+    );
+  }
+
+  url.port = "6543";
+  return url.toString();
+}
+
 export function databaseUrl(): string | undefined {
-  return readEnv("DATABASE_URL") ?? readEnv("POSTGRES_URL");
+  const raw = readEnv("DATABASE_URL") ?? readEnv("POSTGRES_URL");
+  return raw ? resolveDatabasePoolerUrl(raw) : undefined;
 }
 
 export function dbDriver(): DbDriver {
