@@ -214,4 +214,5 @@ test("approval and publication are refused to anyone without the approve permiss
   assert.match(source, /biography\.section_updated_live/, "live edits must have a distinct audit action");
   assert.match(source, /stateAfterEdit\(section\.state as/, "restoring a live section must keep it live too");
   assert.match(source, /revision\.factRefs\.length === 0/, "restoring live text must retain fact references");
+  assert.match(source, /revision\.state !== "published"/, "restoring to live must refuse a revision that was never published");
 });
