@@ -271,9 +271,7 @@ export function PublishBiographyPackageForm() {
       <div>
         <h2 className="text-[13px] font-semibold text-fg">First publication — review the complete biography</h2>
         <p className="mt-1 text-[11.5px] leading-relaxed text-muted">
-          The following seven sections will appear on the public Head Pastor page. The proposed mission
-          and vision records are not part of this package; the church’s three recorded vision aims remain
-          on the public About page.
+          The following nine sections will appear on the public Head Pastor page, including the Head Pastor-approved vision and mission. The three recorded vision aims are shown as the core aims supporting the formal vision.
         </p>
       </div>
 
