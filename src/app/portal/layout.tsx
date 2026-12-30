@@ -27,7 +27,7 @@ export default async function PortalLayout({ children }: { children: React.React
     { href: "/portal/announcements", label: "Announcements", icon: "bell" },
     { href: "/portal/notifications", label: "Notifications", icon: "mail", badge: unread },
     { href: "/portal/attendance", label: "My attendance", icon: "users" },
-    { href: "/portal/giving", label: "My giving", icon: "heart" },
+    { href: "/portal/giving", label: "My giving", icon: "activity" },
     { href: "/portal/prayer", label: "Prayer requests", icon: "heart" },
     { href: "/portal/profile", label: "Profile & privacy", icon: "user" },
   ];
