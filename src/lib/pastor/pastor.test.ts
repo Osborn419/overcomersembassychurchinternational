@@ -21,6 +21,7 @@ import {
   publishBlockedReason,
   publicSections,
   sectionKeyFrom,
+  stateAfterEdit,
   validateSectionInput,
   type SectionLike,
 } from "./state";
@@ -56,6 +57,14 @@ test("each step has its own permission gate", () => {
   assert.equal(canApprove("supplied"), false);
   assert.equal(canPublishSection("approved"), true);
   assert.equal(canPublishSection("verified"), false);
+});
+
+
+test("editing a live biography section keeps it published while unpublished content stays private", () => {
+  assert.equal(stateAfterEdit("published"), "published");
+  assert.equal(stateAfterEdit("approved"), "supplied");
+  assert.equal(stateAfterEdit("verified"), "supplied");
+  assert.equal(stateAfterEdit("supplied"), "supplied");
 });
 
 test("only published wording is public", () => {
@@ -199,5 +208,8 @@ test("approval and publication are refused to anyone without the approve permiss
     /guard\(target === "verified" \? "biography\.manage" : "biography\.approve"\)/,
     "the advance action must split editorial verification from approval",
   );
-  assert.match(source, /publishBlockedReason\(/, "publication must consult the blocked-facts rule");
+  assert.match(source, /publishBlockedReason\(/, "first publication must consult the blocked-facts rule");
+  assert.match(source, /stateAfterEdit\(section\.state\)/, "saving a live section must preserve its published state");
+  assert.match(source, /biography\.section_updated_live/, "live edits must have a distinct audit action");
+  assert.match(source, /stateAfterEdit\(section\.state as/, "restoring a live section must keep it live too");
 });
