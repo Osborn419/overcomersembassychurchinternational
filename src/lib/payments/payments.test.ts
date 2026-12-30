@@ -115,10 +115,14 @@ test("providerStatus mirrors the config and never claims live checkout in test m
 
 /* ----------------------------------------------------------------- Paystack */
 
-test("Paystack initialization sends pesewas, our reference and hosted channels", async () => {
+test("Paystack initialization sends pesewas, our reference and returns Popup V2 access code", async () => {
   const { fetchImpl, calls } = fakeFetch(() => ({
     status: true,
-    data: { authorization_url: "https://checkout.paystack.test/abc", reference: "OECI-PAY-1" },
+    data: {
+      authorization_url: "https://checkout.paystack.test/abc",
+      access_code: "popup-access-code",
+      reference: "OECI-PAY-1",
+    },
   }));
   const adapter = createPaystackAdapter({ secretKey: "sk_test_a", fetchImpl });
   const result = await adapter.createTransaction({
@@ -133,7 +137,9 @@ test("Paystack initialization sends pesewas, our reference and hosted channels",
     webhookUrl: "https://church.test/api/payments/webhook/paystack",
   });
   assert.equal(result.checkoutUrl, "https://checkout.paystack.test/abc");
-  assert.equal(calls[0]?.url, "https://api.paystack.co/transaction");
+  assert.equal(result.accessCode, "popup-access-code");
+  assert.equal(result.checkoutMode, "popup");
+  assert.equal(calls[0]?.url, "https://api.paystack.co/transaction/initialize");
   const body = calls[0]?.body as Record<string, unknown>;
   assert.equal(body.amount, 15_050, "amount is integer pesewas");
   assert.equal(body.reference, "OECI-PAY-1");
