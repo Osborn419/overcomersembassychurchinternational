@@ -60,6 +60,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       checkoutUrl: result.checkoutUrl,
+      accessCode: result.accessCode,
+      checkoutMode: result.checkoutMode,
       reference: result.reference,
       mode: result.mode,
     });
