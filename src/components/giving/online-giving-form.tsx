@@ -42,7 +42,7 @@ export function OnlineGivingForm({
   const [donorPhone, setDonorPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [paystackReady, setPaystackReady] = useState(false);
+  const [paystackReady, setPaystackReady] = useState(mode === "mock");
   const [startedReference, setStartedReference] = useState<string | null>(null);
 
   async function submit(event: React.FormEvent) {
@@ -101,11 +101,13 @@ export function OnlineGivingForm({
 
   return (
     <>
-      <Script
-        src="https://js.paystack.co/v2/inline.js"
-        strategy="afterInteractive"
-        onReady={() => setPaystackReady(true)}
-      />
+      {mode !== "mock" && (
+        <Script
+          src="https://js.paystack.co/v2/inline.js"
+          strategy="afterInteractive"
+          onReady={() => setPaystackReady(true)}
+        />
+      )}
       <form onSubmit={submit} className="card space-y-4 p-5" aria-busy={busy || undefined}>
       {mode !== "live" && (
         <Notice tone="warning" title="Test mode — sandbox">
