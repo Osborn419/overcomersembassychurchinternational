@@ -4,7 +4,7 @@ import { BIOGRAPHY_FACTS } from "./source";
 import { FIRST_PUBLICATION_FACT_CODES, FIRST_PUBLICATION_PACKAGE } from "./first-publication-package";
 
 test("the first-publication package contains complete, readable biography sections", () => {
-  assert.equal(FIRST_PUBLICATION_PACKAGE.length, 7);
+  assert.equal(FIRST_PUBLICATION_PACKAGE.length, 9);
   for (const section of FIRST_PUBLICATION_PACKAGE) {
     assert.ok(section.heading.length >= 3, `${section.key} needs a public heading`);
     assert.ok(section.body.trim().length >= 80, `${section.key} needs a complete paragraph`);
@@ -30,10 +30,19 @@ test("the package excludes private or unresolved personal details", () => {
   }
 });
 
-test("the package does not invent a formal vision or mission statement", () => {
-  assert.ok(FIRST_PUBLICATION_PACKAGE.every((section) => section.kind !== "vision" && section.kind !== "mission"));
-  assert.ok(FIRST_PUBLICATION_PACKAGE.some((section) => section.kind === "emphasis"));
-  assert.ok(FIRST_PUBLICATION_PACKAGE.some((section) => section.kind === "aspiration"));
+test("the Head Pastor-approved vision and mission are included as formal statements", () => {
+  const vision = FIRST_PUBLICATION_PACKAGE.find((section) => section.key === "vision");
+  const mission = FIRST_PUBLICATION_PACKAGE.find((section) => section.key === "mission");
+  assert.ok(vision);
+  assert.ok(mission);
+  assert.equal(vision.kind, "vision");
+  assert.equal(mission.kind, "mission");
+  assert.ok(vision.factRefs.includes("BF-29"));
+  assert.ok(vision.factRefs.includes("BF-31"));
+  assert.ok(mission.factRefs.includes("BF-30"));
+  assert.match(vision.body, /^To restore hope to the hopeless/);
+  assert.match(vision.body, /equip people into ministry, to raise global leaders, and to bring hope to the hopeless/);
+  assert.match(mission.body, /^To teach the Word of God, equip people for ministry, raise global leaders/);
 });
 
 test("the long-term expansion section labels branches and institutions as future aspirations", () => {
