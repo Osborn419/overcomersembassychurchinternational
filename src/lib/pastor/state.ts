@@ -8,9 +8,11 @@
  *
  *   supplied → verified → approved → published
  *
- * Nothing skips a step, nothing moves backwards except deliberately (an edit drops
- * the section to `supplied`, and unpublishing returns it to `approved`), and only
- * `published` sections are ever rendered on the public site.
+ * First publication never skips a step. Once a section is live, an authorised
+ * Content Admin may maintain it in place; that edit is versioned and audited without
+ * taking the biography offline. A change to an unapproved section returns it to
+ * `supplied`, and unpublishing returns it to `approved`. Only `published`
+ * sections are ever rendered on the public site.
  */
 
 export const BIO_STATES = [
