@@ -72,6 +72,57 @@ test("OpenAI-compatible adapter sends system role separately and extracts text",
   assert.equal(text, "Sunday service starts at 8:20 AM.");
 });
 
+test("Gemini provider config uses the free-tier Flash-Lite model and OpenAI-compatible endpoint", () => {
+  const saved = { ...process.env };
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  process.env.GEMINI_API_KEY = "gemini-test-key-not-a-real-secret";
+  process.env.OECI_ASSISTANT_PROVIDER = "gemini";
+  delete process.env.GEMINI_MODEL;
+  delete process.env.GEMINI_BASE_URL;
+  try {
+    const config = providerConfig();
+    assert.equal(config?.kind, "gemini");
+    assert.equal(config?.model, "gemini-3.5-flash-lite");
+    assert.equal(config?.baseUrl, "https://generativelanguage.googleapis.com/v1beta/openai");
+    const status = providerStatus();
+    assert.equal(status.configured, true);
+    assert.equal(status.provider, "gemini");
+    assert.doesNotMatch(JSON.stringify(status), /gemini-test-key/);
+  } finally {
+    process.env = saved;
+  }
+});
+
+test("Gemini uses the OpenAI-compatible transport without exposing its key", async () => {
+  let capturedUrl = "";
+  let capturedAuthorization = "";
+  const adapter = createProviderAdapter(
+    {
+      kind: "gemini",
+      apiKey: "gemini-test-secret",
+      model: "gemini-3.5-flash-lite",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      timeoutMs: 10_000,
+    },
+    (async (url, init) => {
+      capturedUrl = String(url);
+      capturedAuthorization = String((init?.headers as Record<string, string>)?.authorization ?? "");
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "Sunday service is at 8:20 AM." } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch,
+  );
+  const answer = await adapter.complete({
+    system: "Use only published OECI facts.",
+    messages: [{ role: "user", content: "What time is service?" }],
+  });
+  assert.equal(capturedUrl, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+  assert.equal(capturedAuthorization, "Bearer gemini-test-secret");
+  assert.equal(answer, "Sunday service is at 8:20 AM.");
+});
+
 test("Anthropic adapter sends system separately and extracts text blocks", async () => {
   let capturedUrl = "";
   let capturedHeaders: Record<string, string> = {};
@@ -166,6 +217,7 @@ test("askModel throws unavailable when no provider key is configured", async () 
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   try {
     assert.equal(providerStatus().configured, false);
