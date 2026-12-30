@@ -22,6 +22,7 @@ import { actionErrorMessage } from "@/lib/auth/guards";
 import { recordActivity } from "@/lib/audit";
 import { type PermissionKey, requirePermission } from "@/lib/rbac";
 import {
+  type BioState,
   canApprove,
   canPublishSection,
   canVerify,
@@ -368,7 +369,7 @@ export async function restoreBiographyRevision(
     );
     if (!section) return { ok: false, message: "Section not found." };
 
-    const restoredState = stateAfterEdit(section.state as import("@/lib/pastor/state").BioState);
+    const restoredState = stateAfterEdit(section.state as BioState);
     if (restoredState === "published") {
       const eligible = await q<{ code: string }>(
         `SELECT code FROM pastor_biography_facts
