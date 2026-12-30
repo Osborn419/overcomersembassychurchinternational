@@ -369,6 +369,13 @@ export async function restoreBiographyRevision(
     );
     if (!section) return { ok: false, message: "Section not found." };
 
+    if (section.state === "published" && revision.state !== "published") {
+      return {
+        ok: false,
+        message: "That revision was never published. Choose a previously published revision to restore live, or save this wording through the first-publication approval process.",
+      };
+    }
+
     const restoredState = stateAfterEdit(section.state as BioState);
     if (restoredState === "published") {
       const eligible = await q<{ code: string }>(
