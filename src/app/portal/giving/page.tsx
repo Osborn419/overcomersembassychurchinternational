@@ -39,7 +39,19 @@ function statusTone(status: string): "success" | "pending" | "warn" | "neutral" 
 }
 
 function statusText(status: string): string {
-  return status.replace(/_/g, " ");
+  const labels: Record<string, string> = {
+    succeeded: "Paid",
+    verified: "Verified",
+    pending: "Pending",
+    processing: "Processing",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    expired: "Expired",
+    needs_review: "Being checked",
+    refunded: "Refunded",
+    partially_refunded: "Partially refunded",
+  };
+  return labels[status] ?? "Recorded";
 }
 
 /**
@@ -91,8 +103,8 @@ export default async function MyGivingPage() {
       </header>
 
       <section className="card grid gap-5 p-5 sm:grid-cols-3">
-        <Stat value={formatGhs(confirmed)} label="Confirmed giving" />
-        <Stat value={rows.length} label="Linked records" />
+        <Stat value={formatGhs(confirmed)} label="Confirmed in latest 50" />
+        <Stat value={rows.length} label="Records shown" />
         <Stat value={awaiting} label="Awaiting confirmation" />
       </section>
 
