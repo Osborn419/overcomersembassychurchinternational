@@ -177,6 +177,7 @@ test("every biography action checks a permission on the server", async () => {
   assert.match(source.trimStart(), /^"use server";/);
   const expected: Record<string, string[]> = {
     saveBiographySection: ['"biography.manage"'],
+    publishApprovedBiographyPackage: ['"biography.approve"'],
     advanceBiographySection: ['"biography.manage"', '"biography.approve"'],
     unpublishBiographySection: ['"biography.approve"'],
     moveBiographySection: ['"biography.manage"'],
@@ -215,4 +216,8 @@ test("approval and publication are refused to anyone without the approve permiss
   assert.match(source, /stateAfterEdit\(section\.state as/, "restoring a live section must keep it live too");
   assert.match(source, /revision\.factRefs\.length === 0/, "restoring live text must retain fact references");
   assert.match(source, /revision\.state !== "published"/, "restoring to live must refuse a revision that was never published");
+  assert.match(source, /text\(formData, "confirmed"\) !== "yes"/, "first publication must require an explicit Head Pastor approval confirmation");
+  assert.match(source, /FIRST_PUBLICATION_PACKAGE/, "first publication must use the displayed and tested copy");
+  assert.match(source, /transaction\(async \(tx\)/, "first publication changes and its audit entry must be atomic");
+  assert.match(source, /biography\.package_published/, "first publication must be written to the audit log");
 });
