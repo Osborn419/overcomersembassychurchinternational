@@ -24,8 +24,9 @@ test("the package contains only fact-register items that are not marked blocked"
 });
 
 test("the package excludes private or unresolved personal details", () => {
+  const included = new Set<string>(FIRST_PUBLICATION_FACT_CODES);
   for (const code of ["BF-02", "BF-12", "BF-13", "BF-14", "BF-17", "BF-21"]) {
-    assert.ok(!FIRST_PUBLICATION_FACT_CODES.includes(code), `${code} must not enter the first public biography`);
+    assert.ok(!included.has(code), `${code} must not enter the first public biography`);
   }
 });
 
