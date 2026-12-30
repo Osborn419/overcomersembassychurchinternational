@@ -221,6 +221,21 @@ export async function advanceBiographySection(
       );
       const reason = publishBlockedReason(section.factRefs, blocked.map((row) => row.code));
       if (reason) return { ok: false, message: reason };
+
+      const eligible = await q<{ code: string }>(
+        `SELECT code FROM pastor_biography_facts
+          WHERE code = ANY($1::text[]) AND state = 'verified'
+            AND blocked = false AND publishable = true`,
+        [section.factRefs],
+      );
+      if (section.factRefs.length === 0 || eligible.length !== new Set(section.factRefs).size) {
+        const cleared = new Set(eligible.map((row) => row.code));
+        const unresolved = section.factRefs.filter((code) => !cleared.has(code));
+        return {
+          ok: false,
+          message: `Resolve these fact references before publication: ${unresolved.join(", ") || "add at least one verified fact reference"}. Only verified, unblocked and publishable facts may appear.`,
+        };
+      }
     }
 
     await q(
