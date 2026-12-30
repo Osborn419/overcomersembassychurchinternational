@@ -53,18 +53,9 @@ export const FIRST_PUBLICATION_PACKAGE: readonly FirstPublicationSection[] = [
     kind: "chapter",
     heading: "Preparation for ministry",
     sortOrder: 40,
-    factRefs: ["BF-15", "BF-16", "BF-18"],
+    factRefs: ["BF-15", "BF-16", "BF-18", "BF-22", "BF-24"],
     body:
-      "Before establishing OECI, he worked in the banking sector and served in assistant pastoral roles. He also received ministerial guidance and encouragement as he prepared to establish the church.",
-  },
-  {
-    key: "church-journey",
-    kind: "chapter",
-    heading: "The church’s journey",
-    sortOrder: 50,
-    factRefs: ["BF-22", "BF-24"],
-    body:
-      "OECI’s journey has included a period in rented premises and the later securing of land for the continued development of its present place of worship.",
+      "Before establishing OECI, he worked in the banking sector and served in assistant pastoral roles. He also received ministerial guidance and encouragement as he prepared to establish the church. OECI’s journey has included a period in rented premises and the later securing of land for the continued development of its present place of worship.",
   },
   {
     key: "ministry-emphasis",
