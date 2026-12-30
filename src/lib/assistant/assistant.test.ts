@@ -222,6 +222,7 @@ test("with no key the assistant reports itself unconfigured and names the variab
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   try {
     const status = providerStatus();
