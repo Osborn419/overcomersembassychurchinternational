@@ -85,7 +85,7 @@ export function providerConfig(): ProviderConfig | null {
       kind: "gemini",
       apiKey: geminiKey,
       model: env("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
-      baseUrl: (env("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\\/$/, ""),
+      baseUrl: (env("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/$/, ""),
       timeoutMs,
     };
   }
