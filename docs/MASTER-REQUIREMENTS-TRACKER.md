@@ -93,7 +93,7 @@ The full flow, including who reads what and the exact tests, is documented in
 | ID | Requirement | Status | Evidence | Remaining | Approvals |
 |---|---|---|---|---|---|
 | PASTOR-1 | Head Pastor's name, title and approved portraits on `/about` and the homepage | **Live** | `src/lib/church.ts`, `src/lib/portraits.ts`, `PastorVisual` | — | Done |
-| PASTOR-2 | Written biography, calling, ministry history, personal quotes | **Blocked** | `/about` carries an honest "awaiting confirmation" panel; the assistant is told to say it was not supplied | **No biography has been fabricated.** The church must supply and approve wording | Head Pastor sign-off |
+| PASTOR-2 | Written biography, calling, ministry history, personal quotes | **Partial — first publication awaits Head Pastor sign-off** | Nine structured sections and a facts register are in production; `/about/pastor` renders published sections only. Content Admins can edit already-published sections live, with revision history and audit records. | The Head Pastor must approve the exact first-publication wording; facts not marked verified, unblocked and publishable cannot be published | Head Pastor sign-off |
 | PASTOR-3 | Head Pastor oversight of recognition/leaderboard publication | **Live** | `recognition.ts`, `governance.ts`, tests | — | Done |
 
 ### 3.4 Services, directions and visits
@@ -359,28 +359,29 @@ to any production-facing view.
 
 ---
 
-## 11. Head Pastor biography — implemented, awaiting the Head Pastor's approval
+## 11. Head Pastor biography — editor built; first publication awaits approval
 
-**Status: built end to end; publication is gated by design.** The biography is no longer "awaited". The
-source material supplied earlier (`docs/reviews/biography/SUPPLIED-FACTS.md`, 31 facts BF-01…BF-31) is
-now a database-backed register with a real workflow, a public page and an editor.
+**Production status:** the admin editor and the public page are built, but no full biography section has
+yet been published. The production database currently has nine section records, all still in the
+`supplied` state. The public page therefore shows the approved leadership identity/profile only, not
+the full biography. This is an explicit content-approval gate, not a missing page implementation.
 
 | Requirement | Status | Where | Notes |
 |---|---|---|---|
-| Complete structured biography from the supplied material | **Drafted** (10 sections) | `src/lib/pastor/source.ts`, seeded by `npm run seed:biography` | Written only from supplied facts. No date of birth, no exam grades, no unnamed institution, no third-party name in the prose. His testimony is reported in the third person — no quotation has been written for him. |
+| Complete structured biography from the supplied material | **Prepared for review** (9 production sections) | `src/lib/pastor/source.ts`, `pastor_biography_sections` | Draft wording is based on church-supplied facts. It is not treated as approved public copy. Personal details and testimony must remain within the fact and consent rules in `docs/reviews/biography/SUPPLIED-FACTS.md`. |
 | Dedicated public page | **Built** | `/about/pastor` | Renders published sections only; `noindex` until something is published; Person JSON-LD; linked from `/about` and listed in the sitemap. |
-| Biography editing and section ordering | **Built** | `/admin/pastor`, `/admin/pastor/[key]` | Heading, kind, wording, facts each section relies on; move up/down swaps with the neighbour rather than trusting a typed order. |
-| Draft → verified → approved → published workflow | **Built** | `src/lib/pastor/state.ts`, `src/lib/actions/pastor.ts` | One step at a time, enforced on the server. Verification needs `biography.manage`; approval and publication need `biography.approve`, which only the Super Admin holds. |
-| Revision history and restore | **Built** | `pastor_biography_revisions` (migration 013) | A snapshot is written before every edit and before a restore. Restoring returns the section to `supplied`, so withdrawn wording cannot be silently re-published. |
-| Personal facts kept separate from approved wording | **Built** | `pastor_biography_facts` | Each fact carries its own state, a block flag and a publication note. A section citing a blocked fact **cannot be published** — the refusal names the facts. |
-| Vision, mission, ministry emphasis workflows | **Built** | Sections of kind `vision`, `mission`, `emphasis`, `aspiration`, `testimony` | The proposed vision and mission statements are drafts that say they are proposed. Reconciliation with the recorded aims (BF-31) is recorded as an outstanding decision. |
-| SEO | **Built** | `/about/pastor` metadata | Title, description, canonical, OpenGraph, Person structured data; indexed only once wording is published. |
+| Biography editing and section ordering | **Built** | `/admin/pastor`, `/admin/pastor/[key]` | Content Admins have `biography.manage`. Headings, wording, kinds and fact references can be edited; sections can be reordered. |
+| Edit already-published wording | **Implemented in this release** | `src/lib/actions/pastor.ts`, `src/components/admin/pastor-forms.tsx` | A Content Admin can update a published section and keep it live. Each change snapshots the previous wording and records a separate audit action. Live edits must cite verified, unblocked and publishable facts. |
+| First publication workflow | **Built; first-publication approval remains required** | `src/lib/pastor/state.ts`, `src/lib/actions/pastor.ts` | Sections move through supplied → verified → approved → published. Verification uses `biography.manage`; first-publication approval and unpublishing use `biography.approve`, held by the Super Admin/Head Pastor. |
+| Revision history and restore | **Built** | `pastor_biography_revisions` (migration 013) | All edits are snapshotted. Restoring a live section is an immediate, audited live update only when its fact references remain eligible; restoring an unpublished section keeps it private. |
+| Personal facts kept separate from approved wording | **Built** | `pastor_biography_facts` | Publication requires every cited fact to be verified, unblocked and marked publishable. Facts that do not meet all three conditions cannot be used in a live section. |
+| Vision, mission, ministry emphasis workflows | **Built** | Sections of kind `vision`, `mission`, `emphasis`, `aspiration`, `testimony` | Proposed vision and mission remain proposals until the Head Pastor approves the exact public wording and reconciles them with the recorded aims (BF-31). |
+| SEO | **Built** | `/about/pastor` metadata | Title, description, canonical, OpenGraph and Person structured data; indexed only once wording is published. |
 
-**What is deliberately not done:** nothing is published in production. The Head Pastor must approve the
-exact wording; until he does, `/about/pastor` says the biography is in review and offers the office as
-a route to ask. In this preview database seven sections have been walked through the workflow so the
-page can be seen working; the three that cite blocked facts (education, the call, the founding) remain
-in draft, which is the rule doing its job.
+**What remains:** the Head Pastor must review and approve the exact first-publication wording. The admin
+editing request does not itself mean that personal facts, testimonies or proposed church statements have
+been approved. Once the first approved sections are live, authorised Content Admins can maintain them
+without turning each edit into an unpublished draft.
 
 ---
 
