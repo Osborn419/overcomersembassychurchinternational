@@ -6,15 +6,15 @@
  * `NEXT_PUBLIC_` variable here and no key in any client component —
  * `src/lib/assistant/assistant.test.ts` enforces both.
  *
- * Two wire formats are supported behind one `AIProviderAdapter` interface:
- *   • OpenAI-compatible chat completions  (OPENAI_API_KEY, optionally OPENAI_BASE_URL
- *     for Azure, OpenRouter, Groq, Together or Gemini's compatibility endpoint)
+ * Three provider choices are supported behind one `AIProviderAdapter` interface:
+ *   • Gemini chat completions             (GEMINI_API_KEY; OpenAI-compatible endpoint)
+ *   • OpenAI-compatible chat completions  (OPENAI_API_KEY, optionally OPENAI_BASE_URL)
  *   • Anthropic messages                  (ANTHROPIC_API_KEY)
  *
  * If neither key is present, `providerStatus()` reports `configured: false`
  * truthfully. This module never fabricates or simulates a model response.
  */
-export type ProviderKind = "openai" | "anthropic";
+export type ProviderKind = "openai" | "anthropic" | "gemini";
 
 export type ProviderConfig = {
   kind: ProviderKind;
@@ -69,13 +69,26 @@ export function resolveTimeoutMs(): number {
  */
 export function providerConfig(): ProviderConfig | null {
   const requested = env("OECI_ASSISTANT_PROVIDER")?.toLowerCase();
+  const geminiKey = env("GEMINI_API_KEY");
   const openaiKey = env("OPENAI_API_KEY");
   const anthropicKey = env("ANTHROPIC_API_KEY");
   const timeoutMs = resolveTimeoutMs();
 
-  const wantAnthropic = requested === "anthropic" || (!requested && !openaiKey && !!anthropicKey);
+  const wantGemini =
+    requested === "gemini" || (!requested && !!geminiKey && !openaiKey && !anthropicKey);
+  const wantAnthropic =
+    requested === "anthropic" || (!requested && !openaiKey && !geminiKey && !!anthropicKey);
   const wantOpenAI = requested === "openai" || (!requested && !!openaiKey);
 
+  if (wantGemini && geminiKey) {
+    return {
+      kind: "gemini",
+      apiKey: geminiKey,
+      model: env("GEMINI_MODEL") ?? "gemini-3.5-flash-lite",
+      baseUrl: (env("GEMINI_BASE_URL") ?? "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\\/$/, ""),
+      timeoutMs,
+    };
+  }
   if (wantAnthropic && anthropicKey) {
     return {
       kind: "anthropic",
@@ -102,11 +115,13 @@ export function providerStatus(): ProviderState {
   if (config) return { configured: true, provider: config.kind, model: config.model };
   const requested = env("OECI_ASSISTANT_PROVIDER")?.toLowerCase();
   const missing =
-    requested === "anthropic"
-      ? "ANTHROPIC_API_KEY"
-      : requested === "openai"
-        ? "OPENAI_API_KEY"
-        : "OPENAI_API_KEY or ANTHROPIC_API_KEY";
+    requested === "gemini"
+      ? "GEMINI_API_KEY"
+      : requested === "anthropic"
+        ? "ANTHROPIC_API_KEY"
+        : requested === "openai"
+          ? "OPENAI_API_KEY"
+          : "GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY";
   return { configured: false, reason: "missing_api_key", missing };
 }
 
@@ -193,9 +208,9 @@ export function createProviderAdapter(
 ): AIProviderAdapter {
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  if (config.kind === "openai") {
+  if (config.kind !== "anthropic") {
     return {
-      kind: "openai",
+      kind: config.kind,
       model: config.model,
       async complete(input: ModelRequest): Promise<string> {
         const maxTokens = Math.min(12_000, Math.max(520, Math.floor(input.maxTokens ?? 520)));
