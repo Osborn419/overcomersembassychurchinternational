@@ -15,6 +15,7 @@ import {
   AssistantError,
   createProviderAdapter,
   providerErrorStatus,
+  providerConfig,
   providerStatus,
   resolveTimeoutMs,
 } from "./provider";
