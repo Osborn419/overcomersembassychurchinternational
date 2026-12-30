@@ -61,7 +61,7 @@ export const FIRST_PUBLICATION_PACKAGE: readonly FirstPublicationSection[] = [
     key: "ministry-emphasis",
     kind: "emphasis",
     heading: "Ministry emphasis",
-    sortOrder: 60,
+    sortOrder: 50,
     factRefs: ["BF-26"],
     body:
       "His ministry emphasises teaching the Word of God, equipping people for ministry, raising global leaders, empowering individuals and restoring hope.",
@@ -70,16 +70,34 @@ export const FIRST_PUBLICATION_PACKAGE: readonly FirstPublicationSection[] = [
     key: "future-aspirations",
     kind: "aspiration",
     heading: "Looking ahead",
-    sortOrder: 70,
+    sortOrder: 60,
     factRefs: ["BF-27", "BF-28"],
     body:
       "His long-term aspirations for OECI include establishing branches in different nations and serving communities through institutions such as schools and essential services. These are future aspirations, not claims that those branches or institutions already exist.",
   },
   {
+    key: "vision",
+    kind: "vision",
+    heading: "Vision",
+    sortOrder: 70,
+    factRefs: ["BF-29", "BF-31"],
+    body:
+      "To restore hope to the hopeless, transform lives through the Word of God, and raise empowered leaders who impact the nations.\\n\\nThis vision is expressed through three core aims: to equip people into ministry, to raise global leaders, and to bring hope to the hopeless.",
+  },
+  {
+    key: "mission",
+    kind: "mission",
+    heading: "Mission",
+    sortOrder: 80,
+    factRefs: ["BF-30"],
+    body:
+      "To teach the Word of God, equip people for ministry, raise global leaders, and empower individuals and communities to overcome challenges and fulfil their God-given potential.",
+  },
+  {
     key: "his-account",
     kind: "testimony",
     heading: "His personal account",
-    sortOrder: 80,
+    sortOrder: 90,
     factRefs: ["BF-19", "BF-20"],
     body:
       "In his personal account of his calling, Prophet Robert describes a season of intensive prayer and fasting as formative in his spiritual development. He also recounts experiences involving a white dove and a prophetic encounter as part of recognising God’s call on his life. This is presented as his personal testimony.",
