@@ -209,7 +209,9 @@ test("approval and publication are refused to anyone without the approve permiss
     "the advance action must split editorial verification from approval",
   );
   assert.match(source, /publishBlockedReason\(/, "first publication must consult the blocked-facts rule");
+  assert.match(source, /state = 'verified'[\s\S]*blocked = false AND publishable = true/, "first publication must require verified, unblocked and publishable facts");
   assert.match(source, /stateAfterEdit\(section\.state\)/, "saving a live section must preserve its published state");
   assert.match(source, /biography\.section_updated_live/, "live edits must have a distinct audit action");
   assert.match(source, /stateAfterEdit\(section\.state as/, "restoring a live section must keep it live too");
+  assert.match(source, /revision\.factRefs\.length === 0/, "restoring live text must retain fact references");
 });
