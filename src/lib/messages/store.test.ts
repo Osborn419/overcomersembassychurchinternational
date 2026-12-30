@@ -17,6 +17,7 @@ import {
   ForbiddenError,
   permissionsForRole,
   requirePermission,
+  rolesWithPermission,
   type Actor,
   type RoleKey,
 } from "@/lib/rbac";
@@ -40,6 +41,7 @@ import {
   markRead,
   messageCounts,
   notificationsFor,
+  notifyMessageHandlers,
   requestDeliveryRetry,
   recordWriteFailure,
   resolveWriteFailures,
@@ -970,4 +972,68 @@ test("a failure that cannot itself be recorded still saves the message", async (
   assert.ok(!logged[0]!.includes(sample.fullName), "no sender name in the log");
   assert.ok(!logged[0]!.includes(sample.email), "no email address in the log");
   assert.ok(!logged[0]!.includes(sample.message), "no message content in the log");
+});
+
+test("new contact messages alert only active message handlers, without copying private content", async (t) => {
+  const { db, close } = await transientDb();
+  t.after(close);
+
+  const eligibleRoles = rolesWithPermission("messages.manage");
+  const expectedProfileIds: string[] = [];
+  for (const role of eligibleRoles) {
+    expectedProfileIds.push(await addProfile(db, {
+      email: role + "@alerts.example.test",
+      fullName: role + " fixture",
+      role,
+      status: "active",
+    }));
+  }
+
+  // A normal member and a suspended administrator must not receive staff alerts.
+  const memberId = await addProfile(db, {
+    email: "member@alerts.example.test",
+    fullName: "Member fixture",
+    role: "member",
+    status: "active",
+  });
+  const suspendedId = await addProfile(db, {
+    email: "suspended@alerts.example.test",
+    fullName: "Suspended fixture",
+    role: "content_admin",
+    status: "suspended",
+  });
+
+  const messageId = "11111111-1111-4111-8111-111111111111";
+  const reference = "AAAAAAAAAAAAAAAAAAAA";
+  const firstCount = await notifyMessageHandlers(db, { id: messageId, reference });
+  assert.equal(firstCount, eligibleRoles.length);
+
+  const alerts = await db.query<{
+    profile_id: string;
+    kind: string;
+    title: string;
+    body: string | null;
+    href: string | null;
+  }>(
+    `SELECT profile_id, kind, title, body, href
+       FROM notifications
+      WHERE kind = 'contact_message'
+      ORDER BY profile_id`,
+  );
+  assert.equal(alerts.length, eligibleRoles.length);
+  assert.deepEqual(
+    new Set(alerts.map((alert) => alert.profile_id)),
+    new Set(expectedProfileIds),
+  );
+  assert.ok(alerts.every((alert) => alert.title === "New contact message"));
+  assert.ok(alerts.every((alert) => alert.body?.includes(reference)));
+  assert.ok(alerts.every((alert) => alert.href === "/admin/messages/" + messageId));
+  assert.ok(alerts.every((alert) => !alert.body?.includes(sample.fullName)));
+  assert.ok(alerts.every((alert) => !alert.body?.includes(sample.email)));
+  assert.ok(alerts.every((alert) => !alert.body?.includes(sample.message)));
+  assert.ok(!alerts.some((alert) => alert.profile_id === memberId));
+  assert.ok(!alerts.some((alert) => alert.profile_id === suspendedId));
+
+  const retryCount = await notifyMessageHandlers(db, { id: messageId, reference });
+  assert.equal(retryCount, 0, "a repeated call does not add another alert");
 });
