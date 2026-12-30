@@ -213,9 +213,25 @@ expect_page "/services" \
   "8:20" \
   "7:20" \
   "Africa/Accra"
-expect_page "/sermons" \
-  "No live stream is running" \
-  "No recording has been supplied yet"
+# The recording library is content-driven: it can legitimately be empty
+# before the Media Team publishes a recording, or contain one or more verified
+# recordings afterwards. Do not make either state fail the production smoke.
+sermons_body="$workdir/sermons"
+sermons_headers="$workdir/sermons-headers"
+sermons_code="$(request "/sermons" "$sermons_body" "$sermons_headers")"
+if [ "$sermons_code" != "200" ]; then
+  report_fail "/sermons answered HTTP ${sermons_code:-none} instead of 200"
+elif grep -qi 'log in to vercel\\|protected deployment' "$sermons_body"; then
+  report_fail "/sermons was served behind the Vercel login wall, not to the public"
+elif ! grep -qF "No live stream is running" "$sermons_body" || ! grep -qF "Recording library" "$sermons_body"; then
+  report_fail "/sermons is missing its live-stream status or recording-library section"
+elif grep -qF "No recording has been supplied yet" "$sermons_body"; then
+  report_pass "/sermons is public and correctly reports an empty recording library"
+elif grep -Eqi '[0-9]+ verified recordings? available' "$sermons_body" && grep -qF "Watch and listen" "$sermons_body"; then
+  report_pass "/sermons is public and lists verified recording(s)"
+else
+  report_fail "/sermons has neither the approved empty-library notice nor a verified-recording count"
+fi
 expect_page "/events" \
   "Events"
 expect_page "/branches" \
