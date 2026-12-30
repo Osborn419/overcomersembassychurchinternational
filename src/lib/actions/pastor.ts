@@ -16,8 +16,8 @@
  * jumps straight from `supplied` to `published` is refused.
  */
 import { revalidatePath } from "next/cache";
-import { q, queryOne } from "@/lib/db";
-import { getActor } from "@/lib/auth/session";
+import { q, queryOne, transaction } from "@/lib/db";
+import { getActor, requestContext } from "@/lib/auth/session";
 import { actionErrorMessage } from "@/lib/auth/guards";
 import { recordActivity } from "@/lib/audit";
 import { type PermissionKey, requirePermission } from "@/lib/rbac";
@@ -34,6 +34,7 @@ import {
   validateSectionInput,
 } from "@/lib/pastor/state";
 import { getSectionByKey, getRevision } from "@/lib/pastor/store";
+import { FIRST_PUBLICATION_PACKAGE, FIRST_PUBLICATION_FACT_CODES } from "@/lib/pastor/first-publication-package";
 
 export interface PastorState {
   ok: boolean;
@@ -53,6 +54,157 @@ function revalidateBiography() {
   revalidatePath("/about/pastor");
   revalidatePath("/about");
   revalidatePath("/sitemap.xml");
+}
+
+
+/**
+ * First publication of the approved biography package.
+ *
+ * Only the Super Admin/Head Pastor can run this action. The admin page presents
+ * the exact package text and requires an explicit confirmation checkbox. All
+ * section updates, revision snapshots and the publication audit entry happen in
+ * one database transaction. The separate proposed vision/mission records are
+ * intentionally excluded from this biography package.
+ */
+export async function publishApprovedBiographyPackage(
+  _prev: PastorState | null,
+  formData: FormData,
+): Promise<PastorState> {
+  try {
+    const actor = await guard("biography.approve");
+    if (text(formData, "confirmed") !== "yes") {
+      return { ok: false, message: "Confirm that the Head Pastor has approved the exact wording shown before publishing." };
+    }
+
+    const context = await requestContext();
+    const result = await transaction(async (tx) => {
+      const keys = FIRST_PUBLICATION_PACKAGE.map((section) => section.key);
+      const existing = await tx.query<{
+        id: string;
+        key: string;
+        heading: string;
+        body: string;
+        kind: string;
+        state: string;
+        factRefs: string[];
+        revision: number;
+      }>(
+        `SELECT id, key, heading, body, kind, state,
+                fact_refs AS "factRefs", revision
+           FROM pastor_biography_sections
+          WHERE key = ANY($1::text[])
+          FOR UPDATE`,
+        [keys],
+      );
+      const byKey = new Map(existing.map((section) => [section.key, section]));
+      const missing = keys.filter((key) => !byKey.has(key));
+      if (missing.length > 0) {
+        throw new Error(`Biography sections are missing from production: ${missing.join(", ")}. Nothing was published.`);
+      }
+
+      const alreadyPublished = existing.filter((section) => section.state === "published");
+      if (alreadyPublished.length > 0) {
+        const matches = FIRST_PUBLICATION_PACKAGE.every((entry) => {
+          const section = byKey.get(entry.key);
+          return section?.state === "published" &&
+            section.heading === entry.heading &&
+            section.body === entry.body &&
+            section.kind === entry.kind &&
+            JSON.stringify(section.factRefs ?? []) === JSON.stringify([...entry.factRefs]);
+        });
+        if (matches) return { alreadyPublished: true, publishedCount: 0 };
+        throw new Error("Some biography sections have already been published or edited. Review the public version before using first publication again. Nothing was changed.");
+      }
+
+      const eligible = await tx.query<{ code: string }>(
+        `SELECT code FROM pastor_biography_facts
+          WHERE code = ANY($1::text[])
+            AND state = 'verified'
+            AND blocked = false
+            AND publishable = true
+          FOR SHARE`,
+        [[...FIRST_PUBLICATION_FACT_CODES]],
+      );
+      const eligibleCodes = new Set(eligible.map((row) => row.code));
+      const unresolved = [...FIRST_PUBLICATION_FACT_CODES].filter((code) => !eligibleCodes.has(code));
+      if (unresolved.length > 0) {
+        throw new Error(`These facts are not cleared for public use: ${unresolved.join(", ")}. Nothing was published.`);
+      }
+
+      const publishedAt = new Date().toISOString();
+      for (const entry of FIRST_PUBLICATION_PACKAGE) {
+        const section = byKey.get(entry.key)!;
+        const nextRevision = section.revision + 1;
+        await tx.query(
+          `INSERT INTO pastor_biography_revisions
+             (section_id, revision, heading, body, state, fact_refs, note, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (section_id, revision) DO NOTHING`,
+          [
+            section.id,
+            nextRevision,
+            section.heading,
+            section.body,
+            section.state,
+            section.factRefs,
+            "Snapshot before Head Pastor-approved first publication",
+            actor.id,
+          ],
+        );
+        await tx.query(
+          `UPDATE pastor_biography_sections
+              SET heading = $2, body = $3, kind = $4, sort_order = $5,
+                  fact_refs = $6, state = 'published', revision = $7,
+                  approved_by = $8, approved_at = $9, published_at = $9,
+                  approval_note = $10, updated_by = $8, updated_at = now()
+            WHERE id = $1`,
+          [
+            section.id,
+            entry.heading,
+            entry.body,
+            entry.kind,
+            entry.sortOrder,
+            [...entry.factRefs],
+            nextRevision,
+            actor.id,
+            publishedAt,
+            "Head Pastor-approved wording confirmed at first publication by the Super Admin.",
+          ],
+        );
+      }
+
+      await tx.query(
+        `INSERT INTO activity_log
+           (actor_id, actor_email, action, entity_type, entity_id, summary, metadata, ip_hash, user_agent)
+         VALUES ($1, $2, 'biography.package_published', 'pastor_biography_package',
+                 NULL, $3, $4, $5, $6)`,
+        [
+          actor.id,
+          actor.email,
+          `Head Pastor biography first-published (${FIRST_PUBLICATION_PACKAGE.length} sections)`,
+          {
+            sectionKeys: keys,
+            factCodes: [...FIRST_PUBLICATION_FACT_CODES],
+            approvedBy: actor.id,
+          },
+          context.ipHash,
+          context.userAgent,
+        ],
+      );
+
+      return { alreadyPublished: false, publishedCount: FIRST_PUBLICATION_PACKAGE.length };
+    });
+
+    revalidateBiography();
+    return {
+      ok: true,
+      message: result.alreadyPublished
+        ? "The approved biography package is already published."
+        : `Published ${result.publishedCount} biography sections. The previous wording is retained in revision history, and the approval is recorded in the audit log.`,
+    };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
 }
 
 /**
