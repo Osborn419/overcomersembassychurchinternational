@@ -202,20 +202,44 @@ test("markdown the model adds anyway is flattened to plain text", () => {
   assert.doesNotMatch(result.answer, /\*\*|##/);
 });
 
-test("the public assistant requires its own explicit enable flag", () => {
-  const saved = process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+test("the public assistant requires Cloudflare terms and Free-plan approval gates", () => {
+  const saved = {
+    enabled: process.env.OECI_PUBLIC_ASSISTANT_ENABLED,
+    provider: process.env.OECI_ASSISTANT_PROVIDER,
+    terms: process.env.OECI_AI_PROVIDER_TERMS_APPROVED,
+    free: process.env.OECI_FREE_TIER_CONFIRMED,
+  };
   try {
     delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
-    assert.equal(isPublicAssistantEnabled(), false);
-
-    process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "true";
+    delete process.env.OECI_ASSISTANT_PROVIDER;
+    delete process.env.OECI_AI_PROVIDER_TERMS_APPROVED;
+    delete process.env.OECI_FREE_TIER_CONFIRMED;
     assert.equal(isPublicAssistantEnabled(), false);
 
     process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
+    assert.equal(isPublicAssistantEnabled(), false);
+
+    process.env.OECI_ASSISTANT_PROVIDER = "openai";
+    process.env.OECI_AI_PROVIDER_TERMS_APPROVED = "1";
+    process.env.OECI_FREE_TIER_CONFIRMED = "1";
+    assert.equal(isPublicAssistantEnabled(), false, "paid providers must not pass the OECI gate");
+
+    process.env.OECI_ASSISTANT_PROVIDER = "cloudflare";
+    delete process.env.OECI_FREE_TIER_CONFIRMED;
+    assert.equal(isPublicAssistantEnabled(), false, "Free-plan confirmation is still required");
+
+    process.env.OECI_FREE_TIER_CONFIRMED = "1";
     assert.equal(isPublicAssistantEnabled(), true);
   } finally {
-    if (saved === undefined) delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
-    else process.env.OECI_PUBLIC_ASSISTANT_ENABLED = saved;
+    for (const [key, value] of [
+      ["OECI_PUBLIC_ASSISTANT_ENABLED", saved.enabled],
+      ["OECI_ASSISTANT_PROVIDER", saved.provider],
+      ["OECI_AI_PROVIDER_TERMS_APPROVED", saved.terms],
+      ["OECI_FREE_TIER_CONFIRMED", saved.free],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 test("with no key the assistant reports itself unconfigured and names the variable", () => {
@@ -240,7 +264,7 @@ test("with no key the assistant reports itself unconfigured and names the variab
 test("a key is read only on the server and never echoed by the status endpoint", () => {
   const saved = { ...process.env };
   process.env.OPENAI_API_KEY = "sk-test-not-a-real-key";
-  delete process.env.OECI_ASSISTANT_PROVIDER;
+  process.env.OECI_ASSISTANT_PROVIDER = "openai";
   try {
     const status = providerStatus();
     assert.equal(status.configured, true);
