@@ -282,7 +282,7 @@ test("a key is read only on the server and never echoed by the status endpoint",
 test("no client component imports the provider, and no key is exposed to the browser", () => {
   const widget = readFileSync(join(ROOT, "src/components/site/assistant/assistant-widget.tsx"), "utf8");
   assert.doesNotMatch(widget, /lib\/assistant\/provider/);
-  assert.doesNotMatch(widget, /OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY/);
+  assert.doesNotMatch(widget, /OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
   assert.match(widget, /fetch\("\/api\/assistant"/);
 
   const route = readFileSync(join(ROOT, "src/app/api/assistant/route.ts"), "utf8");
