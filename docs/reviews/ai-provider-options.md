@@ -1,81 +1,71 @@
-# AI Church Assistant — how to switch it on safely and cheaply
+# OECI AI Church Assistant — Cloudflare Free-plan implementation
 
-Nothing was purchased, no key was created, and the assistant is still **unconfigured** in
-production (`/api/assistant` reports `configured: false` and answers **503** with an honest
-message). This is a recommendation for the church to decide on.
+## Current decision
 
-## What the code already expects
+OECI has set a strict **zero paid services** requirement. Do not configure OpenAI or Anthropic API keys, add a payment method, enable billing, upgrade to a paid plan, or use a paid fallback. Gemini must not be configured for the public OECI website because Google's current API terms restrict its use in a website, application or service likely to be accessed by under-18s.
 
-`src/lib/assistant/provider.ts` speaks two wire formats, so the church is not locked to one vendor:
+Cloudflare Workers AI is the only provider prepared for the public assistant, and only on the Workers Free plan. The code does not automatically select or fall back to another provider.
 
-| Setting | Meaning |
-| --- | --- |
-| `OPENAI_API_KEY` + optional `OPENAI_BASE_URL`, `OPENAI_MODEL` | Any OpenAI-compatible chat-completions endpoint |
-| `ANTHROPIC_API_KEY` + optional `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | Anthropic messages |
-| `OECI_ASSISTANT_PROVIDER` | Optional tie-breaker when both keys exist |
+## Free plan and quota
 
-The key is read only inside the server route, never exposed to the browser, and a test fails if a
-`NEXT_PUBLIC_` variable or a client component ever carries one. Grounding is already in place:
-answers are built from `src/lib/assistant/knowledge.ts` (approved church information only) and
-`policy.ts` refuses private administrator data and out-of-scope requests. When no key is set the
-route fails closed rather than guessing.
+Cloudflare's published Workers AI allowance is **10,000 Neurons per day** on Workers Free. On that plan, operations that exceed the allocation fail. The Workers Paid plan charges for use beyond the same free daily allocation, so OECI must remain on Workers Free and must not add paid billing or upgrade. Some models require a paid plan; they are not allowed for OECI.
 
-## The options, cheapest first
+The configured default model is `@cf/google/gemma-4-26b-a4b-it`. Cloudflare's model documentation lists it for Workers AI, and Cloudflare's model availability announcement lists it among models available on Workers Free. Its model-page token prices are accounting rates; the Free plan allowance is measured in Neurons, not a separate unlimited free token allotment.
 
-| Option | Card needed | Free allowance | Paid rate | Fit for this church |
-| --- | --- | --- | --- | --- |
-| **Google Gemini API, free tier** (e.g. a Flash-Lite model) | No | Free tier on many current models; per-minute and per-day limits are per project and shown in AI Studio | Flash-Lite tier around **$0.25–$0.30 per 1M input / $1.50–$2.50 per 1M output** | **Recommended.** No card, no billing fallback, OpenAI-compatible endpoint available |
-| **Groq, free plan** | No | Small per-minute and per-day request caps (reduced on 14 Dec 2026 to 10 RPM / 100 RPD on free models) | Developer plan per token | Fine for a test, tight for a whole congregation |
-| **OpenAI small model** | Yes | None | Cents per thousand conversations | Only if the church already has an account |
-| **Anthropic Claude (Haiku class)** | Yes | None | Comparable per-token | Only if preferred for answer quality |
+Cloudflare quota exhaustion returns a rate-limit response. OECI's provider adapter maps that response to a stop and does not retry against OpenAI, Gemini, Anthropic, or any other service. The existing assistant request limits and 520-token maximum output remain in place.
 
-Sources: Gemini API pricing and free-tier pages (ai.google.dev, checked December 2026) and Groq's
-free-plan limits (console.groq.com, checked December 2026). Limits change; read them in the
-provider console before switching on.
+## Data handling
 
-The Gemini free tier has **no billing fallback**: exceeding the limit returns HTTP 429 and stops.
-That is the behaviour we want for a church — a cap, not a surprise invoice.
+Cloudflare states that, for standard inference requests that do not use stateful features, inputs and outputs are not retained once they are no longer needed to process the request and deliver the response. Cloudflare also says Workers AI Customer Content is not used to train its models.
 
-## Recommended configuration
+Do not enable AI Gateway prompt/response logging, application logging of user prompts, caching of prompt contents, Workers AI stateful storage, or other stateful features for this integration. The OECI assistant must continue sending only the visitor's question and approved public church context; it must never query member, visitor, giving, attendance, prayer, contact, quiz-answer, credential or administrator data.
 
-1. The church (not the developer) creates a Google AI Studio account and a **new project** used only
-   for this website, so usage and keys are isolated from anything else.
-2. Create one API key, restricted to that project, and paste it into Vercel as an **encrypted**
-   environment variable for Production only — never into the repository, a chat, or a screenshot.
-3. Set, in Vercel → Project → Settings → Environment Variables:
+## End-user, privacy and age considerations
 
-   ```
-   OECI_ASSISTANT_PROVIDER = openai
-   OPENAI_API_KEY          = <the Gemini key>
-   OPENAI_BASE_URL         = https://generativelanguage.googleapis.com/v1beta/openai/
-   OPENAI_MODEL            = <a current Flash-Lite model id from AI Studio>
-   ```
+Cloudflare's current Privacy Policy (effective November 4, 2025) expressly excludes customer-owned domains, websites, APIs, applications and networks from that policy. It says customers are responsible for their own policies and compliance for End Users interacting with their services. Its statement that Cloudflare Websites and Services are not intended for people under 18 is in the section describing Cloudflare-operated websites and services; it is not, by itself, a blanket age prohibition on a customer-built website using Workers AI.
 
-   The compatibility endpoint means no code change: the existing OpenAI-format client is used.
-4. Redeploy, then check `/api/assistant` returns `configured: true` and ask it three questions:
-   a service time, the WhatsApp number, and something it cannot answer. The last must be refused,
-   not invented.
+Cloudflare's AI Services Acceptable Use Policy does apply to customers and people they allow to use AI Services, including End Users. It requires customer responsibility for intended use, transparency, notices, lawful basis for personal data processing and compliance with applicable law. The published AI Policy does not state a categorical minimum age for End Users of customer-built applications.
 
-## Guardrails to keep
+Accordingly, the previous interpretation that OECI must obtain a written under-16 exception from Cloudflare was too restrictive and is removed. OECI must still meet all applicable legal requirements for its audience, use an age-appropriate notice, avoid collecting or forwarding sensitive personal information, and maintain human escalation. A warning is not a waiver of privacy law or a substitute for any consent that may be legally required.
 
-- **Approved information only.** Keep `knowledge.ts` the single source. Any new topic (branch
-  details, giving methods) goes in only after the church confirms it.
-- **No private data.** The assistant must never answer questions about members, giving records,
-  passwords, security settings or other people's registrations. The policy tests already assert
-  this; keep them green.
-- **Spend ceiling.** Free tier is the ceiling; if the church later moves to paid, set a billing
-  budget alert in the provider console and keep the per-day limits low.
-- **Rotation.** If a key is ever pasted anywhere public, revoke it in AI Studio, not just in Vercel.
-- **Turn it off cheaply.** Deleting the env variable returns the site to the honest 503 within one
-  redeploy — the widget then shows the church's contact details instead.
+Cloudflare has announced a revised Privacy Policy effective January 15, 2027. Re-check the version in force when the assistant is launched and during ongoing operation.
 
-## Cost expectation
 
-A busy Sunday might bring 100–300 short conversations. At roughly 1,500 tokens each, that is
-0.15–0.45M tokens per day — inside a free tier's daily allowance, and still only a dollar or two
-a month if it ever moved to the paid Flash-Lite rate.
+## Implementation added to the review branch
 
-## Decision needed from the church
+- Added a Cloudflare Workers AI adapter using the documented OpenAI-compatible `/v1/chat/completions` endpoint.
+- The account ID is validated as a 32-character hexadecimal value and used only on the server.
+- The API token is read only from the server environment and is never included in status responses or client bundles.
+- The default model is `@cf/google/gemma-4-26b-a4b-it`; the output is capped at 520 tokens and `rejectIfBusy` is requested.
+- HTTP 429 (including the documented exhausted-free-allocation response) stops the request. No provider fallback exists.
+- Provider choice must be explicit. Credentials for another provider cannot be selected accidentally.
+- The public assistant is disabled unless all four values are set:
+  - `OECI_ASSISTANT_PROVIDER=cloudflare`
+  - `OECI_AI_PROVIDER_TERMS_APPROVED=1`
+  - `OECI_FREE_TIER_CONFIRMED=1`
+  - `OECI_PUBLIC_ASSISTANT_ENABLED=1`
 
-Who holds the Google account, and which model id to use. Until that decision is made, the
-assistant stays visibly unconfigured, which is the safe state.
+The last three flags must not be set until an authorised church account holder has reviewed the applicable Cloudflare AI terms, confirmed the Workers Free plan with no paid billing, and the church approves the visitor notice and safeguards. No credentials have been added to this branch or to Vercel.
+
+## Remaining safeguards before public activation
+
+1. Have an authorised adult church account owner manage the Cloudflare account on the Workers Free plan. Confirm the selected model is available on Free, and do not add a payment method, enable paid billing, or upgrade.
+2. Review the Cloudflare AI Services Acceptable Use Policy and the current self-serve agreement; record the church's approval of the chosen model and service configuration.
+3. Publish an age-appropriate AI notice and an accurate privacy explanation for visitors.
+4. Minimise data. Tell visitors not to submit names, phone numbers, payment information, private pastoral details, health details, passwords, PINs, OTPs or other personal/sensitive material.
+5. Add and test age-appropriate input and output safety checks, a reporting path and a clear human escalation path.
+6. Add a deployment smoke test and verify that quota exhaustion returns a human-support fallback with no alternate provider call.
+7. Complete the review-branch CI checks. Production requires a separate approval.
+
+## Official sources checked 31 December 2026
+
+- [Workers AI pricing and Free-plan daily allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+- [Gemma 4 model card](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/)
+- [Workers AI model availability for Workers Free](https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/)
+- [OpenAI-compatible Workers AI endpoint](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+- [Workers AI error codes, including exhausted free allocation](https://developers.cloudflare.com/workers-ai/platform/errors/)
+- [Workers AI data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+- [Current Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/)
+- [Updated Privacy Policy effective January 15, 2027](https://www.cloudflare.com/privacypolicy-update/)
+- [Cloudflare AI Services Acceptable Use Policy](https://www.cloudflare.com/service-specific-terms-other-terms/)
+- [Cloudflare announcement of the January 15, 2027 terms changes](https://blog.cloudflare.com/terms-and-privacy-policy-update/)

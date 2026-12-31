@@ -29,7 +29,7 @@ import { listPublishedSections } from "@/lib/pastor/store";
 import { previewContentMode } from "@/lib/preview-mode";
 import { mergeProgrammes, type Programme } from "@/lib/programmes";
 import { ASSISTANT_LINKS, STARTER_QUESTIONS, type PublishedKnowledge } from "@/lib/assistant/knowledge";
-import { askModel, providerErrorStatus, providerStatus } from "@/lib/assistant/provider";
+import { AssistantError, askModel, providerErrorStatus, providerStatus } from "@/lib/assistant/provider";
 import { rateLimit } from "@/lib/ratelimit";
 import { isPublicAssistantEnabled } from "@/lib/assistant/feature";
 
@@ -257,6 +257,15 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     const mapped = providerErrorStatus(error);
+    // Diagnostic is intentionally metadata-only: never log prompts, account IDs,
+    // credentials, raw provider responses, or stack traces.
+    console.error("[oeci-assistant] provider request failed", {
+      provider: status.configured ? status.provider : "unconfigured",
+      model: status.configured ? status.model : undefined,
+      code: mapped.code,
+      providerHttpStatus: error instanceof AssistantError ? error.status ?? null : null,
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
     // No stack traces, no provider payloads, no key material in the response.
     return NextResponse.json(
       {

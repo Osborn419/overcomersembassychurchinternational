@@ -187,11 +187,19 @@ test("public audit regressions on an isolated database", async (t) => {
           assert.doesNotMatch(disabled, /Screenshot to follow|Planned:|Use the reset link|Type your question in the box|Choose whether it is public or portal-only/i);
           process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
           assert.match(await render(HelpPage()), /Automated answers are not available here/);
-          process.env.OPENAI_API_KEY = "fixture-for-availability-test";
+          process.env.OECI_ASSISTANT_PROVIDER = "cloudflare";
+          process.env.OECI_AI_PROVIDER_TERMS_APPROVED = "1";
+          process.env.OECI_FREE_TIER_CONFIRMED = "1";
+          process.env.CLOUDFLARE_ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
+          process.env.CLOUDFLARE_API_TOKEN = "fixture-for-availability-test";
           const ready = await render(HelpPage());
           assert.match(ready, /Use the assistant button to ask about published church information/);
           assert.doesNotMatch(ready, /fixture-for-availability-test/);
-          delete process.env.OPENAI_API_KEY;
+          delete process.env.CLOUDFLARE_API_TOKEN;
+          delete process.env.CLOUDFLARE_ACCOUNT_ID;
+          delete process.env.OECI_FREE_TIER_CONFIRMED;
+          delete process.env.OECI_AI_PROVIDER_TERMS_APPROVED;
+          delete process.env.OECI_ASSISTANT_PROVIDER;
           delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
         });
 
