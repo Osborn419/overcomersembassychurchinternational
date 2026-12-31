@@ -104,7 +104,7 @@ export function providerConfig(): ProviderConfig | null {
     return {
       kind: "openai",
       apiKey: openaiKey,
-      model: env("OPENAI_MODEL") ?? "gpt-4o-mini",
+      model: env("OPENAI_MODEL") ?? "gpt-6-luna",
       baseUrl: (env("OPENAI_BASE_URL") ?? "https://api.openai.com/v1").replace(/\/$/, ""),
       timeoutMs,
     };
@@ -223,11 +223,19 @@ export function createProviderAdapter(
           {
             model: config.model,
             messages: [{ role: "system", content: input.system }, ...history],
-            temperature: 0.2,
-            max_tokens: maxTokens,
-            top_p: 0.9,
-            presence_penalty: 0,
-            frequency_penalty: 0.2,
+            ...(config.kind === "openai"
+              ? {
+                  max_completion_tokens: maxTokens,
+                  store: false,
+                  ...(config.model.startsWith("gpt-6") ? { reasoning_effort: "none" } : {}),
+                }
+              : {
+                  temperature: 0.2,
+                  max_tokens: maxTokens,
+                  top_p: 0.9,
+                  presence_penalty: 0,
+                  frequency_penalty: 0.2,
+                }),
           },
           timeoutMs,
           fetchImpl,
