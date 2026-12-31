@@ -304,7 +304,7 @@ export default function HelpPage() {
           </p>
           <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
             The assistant is automated, may make mistakes and is not a private pastoral or emergency
-            channel. Questions may be processed by Cloudflare Workers AI.{" "}
+            channel. Questions may be processed by the AI provider configured by the church; Cloudflare Workers AI is the planned provider.{" "}
             <Link href="/legal/privacy#ai-assistant" className="link-underline text-fg">
               Read the AI privacy notice and safe-use rules.
             </Link>
