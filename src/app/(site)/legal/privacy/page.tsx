@@ -73,16 +73,18 @@ export default function PrivacyPage() {
             <h2>AI Church Assistant</h2>
             <p>
               When the OECI AI Church Assistant is enabled and you choose to use it, the text of
-              your question and a short portion of the recent conversation are sent to Cloudflare
-              Workers AI so it can generate a reply. The assistant uses approved public OECI
-              information as context. It does not need your member profile and is not connected to
-              private member, visitor, giving, attendance, prayer-request, contact-inbox or
-              administrator records.
+              your question and a short portion of the recent conversation are sent to the AI
+              provider configured by the church so it can generate a reply. The planned provider
+              for OECI is Cloudflare Workers AI. The assistant uses approved public OECI information
+              as context. It does not need your member profile and is not connected to private
+              member, visitor, giving, attendance, prayer-request, contact-inbox or administrator
+              records.
             </p>
             <p>
               The conversation is held temporarily in the page while it is open. The assistant
-              does not save the conversation to your member profile or browser local storage. The
-              AI provider processes the request to provide the response; see{" "}
+              does not save the conversation to your member profile or browser local storage. If
+              the provider changes, this notice must be updated. The AI provider processes the
+              request to provide the response; see{" "}
               <a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" target="_blank" rel="noopener noreferrer">
                 Cloudflare Workers AI data usage
               </a>{" "}
@@ -93,7 +95,8 @@ export default function PrivacyPage() {
               dates of birth, payment details, passwords, PINs, one-time codes, private prayer or
               pastoral matters, health information, or anyone else's personal information. The
               assistant is automated, may make mistakes, and is not a private pastoral, counselling
-              or emergency service. For personal support, contact the church office directly.
+              or emergency service. Younger visitors should speak with a parent, guardian or trusted
+              adult about personal matters. For personal support, contact the church office directly.
             </p>
             <p>
               The assistant checks for some obvious personal details and may stop a message before
