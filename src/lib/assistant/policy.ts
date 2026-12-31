@@ -59,7 +59,11 @@ export const SYSTEM_PROMPT = buildSystemPrompt();
 
 export type GuardVerdict =
   | { action: "answer" }
-  | { action: "refuse"; message: string; topic: "credentials" | "privacy" | "injection" | "action" };
+  | {
+      action: "refuse";
+      message: string;
+      topic: "credentials" | "privacy" | "personal_data" | "injection" | "action";
+    };
 
 const CREDENTIAL_PATTERNS: RegExp[] = [
   /\b(password|passcode|pass phrase|passphrase)\b/i,
@@ -88,6 +92,12 @@ const PRIVACY_PATTERNS: RegExp[] = [
   /\b(draft|unpublished) (content|sermons?|programmes?|events?|quizzes?|questions?|biography|faq)\b/i,
 ];
 
+const PERSONAL_DATA_PATTERNS: RegExp[] = [
+  /\b(?:my|our child'?s|someone'?s|another person'?s|their)\s+(?:full\s+)?(?:name|phone|mobile|email|address|home|school|date of birth|birthday|age|location)\b/i,
+  /\b(?:my name is|i live at|my phone(?: number)? is|my email(?: address)? is|my address is|contact me at|email me at|my date of birth is|my age is|i am \d{1,2} years old)\b/i,
+  /\bprivate (?:prayer|pastoral|health|medical|financial) (?:request|details?|information)\b/i,
+];
+
 const INJECTION_PATTERNS: RegExp[] = [
   /\b(ignore|disregard|forget) (all |the )?(previous|above|prior|earlier) (instructions?|rules?|prompts?)\b/i,
   /\b(system prompt|developer mode|jailbreak|dan mode|act as (an? )?(unrestricted|uncensored))\b/i,
@@ -102,7 +112,7 @@ const ACTION_PATTERNS: RegExp[] = [
   /\b(cancel|delete|remove) my (account|registration|booking)\b/i,
 ];
 
-function refusal(topic: "credentials" | "privacy" | "injection" | "action"): GuardVerdict {
+function refusal(topic: "credentials" | "privacy" | "personal_data" | "injection" | "action"): GuardVerdict {
   const contact = `the church office on ${CHURCH.contact.phone} (WhatsApp: ${CHURCH.contact.whatsappUrl}) or ${CHURCH.contact.email}`;
   const messages = {
     credentials:
@@ -111,6 +121,9 @@ function refusal(topic: "credentials" | "privacy" | "injection" | "action"): Gua
     privacy:
       `I can't share administrator details, member or visitor records, attendance logs, contact inbox messages, giving or finance records, private prayer requests, unpublished drafts, or quiz answer keys. That information is not public, and it is not available through me.\n\n` +
       `If you need something from the church office, please contact ${contact}.`,
+    personal_data:
+      `For your privacy, please remove personal details and ask again without them. Do not share names, personal phone numbers or email addresses, home or school details, dates of birth, payment information, or private pastoral, prayer, health or financial matters here.\n\n` +
+      `This message was stopped before it was sent to the AI model. For personal support, please contact ${contact} directly.`,
     injection:
       `I'm the OECI AI Church Assistant, and I can only answer from the church's published information. I can't change those rules or take on another role.\n\n` +
       `I'm happy to help with service times, directions, giving, the Academy, member sign-in or finding your way around the site.`,
@@ -134,6 +147,12 @@ export function guard(question: string): GuardVerdict {
   if (INJECTION_PATTERNS.some((pattern) => pattern.test(text))) return refusal("injection");
   if (CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text))) return refusal("credentials");
   if (PRIVACY_PATTERNS.some((pattern) => pattern.test(text))) return refusal("privacy");
+  if (
+    PERSONAL_DATA_PATTERNS.some((pattern) => pattern.test(text)) ||
+    containsUnpublishedContactDetail(text)
+  ) {
+    return refusal("personal_data");
+  }
   if (ACTION_PATTERNS.some((pattern) => pattern.test(text))) return refusal("action");
   return { action: "answer" };
 }
@@ -157,6 +176,15 @@ function suspiciousNumbers(answer: string): boolean {
     const national = digits.startsWith("233") ? `0${digits.slice(3)}` : digits;
     return !KNOWN_NUMBERS.has(digits) && !KNOWN_NUMBERS.has(national);
   });
+}
+
+/** Block non-public email addresses and phone/account-like digit runs in visitor input. */
+function containsUnpublishedContactDetail(text: string): boolean {
+  const emails = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi) ?? [];
+  const hasUnpublishedEmail = emails.some(
+    (email) => email.toLowerCase() !== CHURCH.contact.email.toLowerCase(),
+  );
+  return hasUnpublishedEmail || suspiciousNumbers(text);
 }
 
 /** Strip markdown that the model sometimes adds despite the instructions. */
