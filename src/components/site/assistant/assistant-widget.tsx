@@ -445,9 +445,11 @@ export function AssistantWidget() {
                   </span>
                 </label>
                 <p className="mt-2 pl-6 text-[11px] leading-relaxed text-[color:var(--t-muted)]">
-                  Questions are processed by Cloudflare Workers AI. Do not share names, phone numbers,
-                  email addresses, home or school details, payment information, passwords, PINs, OTPs,
-                  private prayer matters or health details.{" "}
+                  When enabled, questions and recent chat context are sent to the AI provider configured
+                  by the church; Cloudflare Workers AI is the planned provider. Do not share names, phone
+                  numbers, email addresses, home or school details, payment information, passwords, PINs,
+                  OTPs, private prayer matters or health details. Young visitors should speak with a
+                  parent, guardian or trusted adult about personal matters instead of entering them here.{" "}
                   <Link href="/legal/privacy#ai-assistant" className="font-semibold underline underline-offset-2 hover:text-[color:var(--t-fg)]">
                     Read the AI privacy notice
                   </Link>.
