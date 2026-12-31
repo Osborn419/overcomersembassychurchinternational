@@ -49,7 +49,7 @@ test("OpenAI-compatible adapter sends system role separately and extracts text",
     {
       kind: "openai",
       apiKey: "test-key-never-logged",
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       baseUrl: "https://mock.invalid/v1",
       timeoutMs: 10_000,
     },
@@ -70,6 +70,10 @@ test("OpenAI-compatible adapter sends system role separately and extracts text",
 
   assert.equal(capturedUrl, "https://mock.invalid/v1/chat/completions");
   assert.equal((capturedBody.messages as { role: string }[])[0]?.role, "system");
+  assert.equal(capturedBody.max_completion_tokens, 520);
+  assert.equal(capturedBody.reasoning_effort, "none");
+  assert.equal(capturedBody.store, false);
+  assert.equal("max_tokens" in capturedBody, false);
   assert.equal(text, "Sunday service starts at 8:20 AM.");
 });
 
