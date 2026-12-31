@@ -77,6 +77,22 @@ test("OpenAI-compatible adapter sends system role separately and extracts text",
   assert.equal(text, "Sunday service starts at 8:20 AM.");
 });
 
+test("a configured paid API key is ignored unless its provider is explicitly selected", () => {
+  const saved = { ...process.env };
+  process.env.OPENAI_API_KEY = "sk-test-never-selected";
+  delete process.env.OECI_ASSISTANT_PROVIDER;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  try {
+    assert.equal(providerConfig(), null);
+    assert.equal(providerStatus().configured, false);
+  } finally {
+    process.env = saved;
+  }
+});
+
 test("Cloudflare provider config requires explicit selection and server-only credentials", () => {
   const saved = { ...process.env };
   for (const key of [
