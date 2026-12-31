@@ -1,59 +1,73 @@
-# AI Church Assistant — provider configuration and cost safeguards
+# OECI AI Church Assistant — provider decision and activation gates
 
-The public assistant remains disabled until a valid server-side provider key is configured and
-`OECI_PUBLIC_ASSISTANT_ENABLED=1` is set. It must answer only from approved public OECI content;
-it must never query member, giving, attendance, prayer, contact or administrator records.
+## Decision
 
-## Current OECI integration
+Use the OpenAI API as the provider to evaluate for OECI's public church assistant. Do not activate
+Gemini on the public website: Google's current Gemini API terms restrict use as part of a website,
+application or service likely to be accessed by people under 18. OECI is a public church website
+that may be visited by children and teenagers.
 
-The application now supports a first-class Gemini configuration through Google's OpenAI-compatible
-chat-completions endpoint:
+OpenAI publishes specific guidance for API applications serving under-18 users. This makes it a
+more suitable candidate, but it is not permission to launch without safeguards. OpenAI's business
+terms require the customer to obtain and maintain necessary end-user consents and do not permit
+minors to use OpenAI Services without parent or guardian consent.
 
-| Variable | Value |
-| --- | --- |
-| `OECI_ASSISTANT_PROVIDER` | `gemini` |
-| `GEMINI_API_KEY` | Server-side Gemini API key, never public |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` by default |
-| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` by default |
+## Model and cost
 
-Google's current pricing page lists standard Gemini 3.5 Flash-Lite input and output as free of charge
-on the Free tier. It is subject to account/project eligibility and per-project rate limits. Free-tier
-content may be used to improve Google's products. Requests that hit rate limits or fail eligibility
-must stop and show the human-support fallback; OECI must not silently fall back to paid usage.
-An account with billing enabled may incur charges, so this is not a guarantee of zero cost for every
-Google account. Confirm the project remains on the Free tier and has no billing enabled before
-supplying a key.
+The selected model for evaluation is `gpt-6-luna`, using the existing server-side Chat Completions
+adapter. OpenAI currently lists standard rates of **US$0.10 per 1 million input tokens** and
+**US$0.50 per 1 million output tokens**. The model's API rate-limit table shows no Free tier;
+the service is usage-billed. These prices can change and are not a church-approved budget.
 
-Sources: Google's [OpenAI compatibility guide](https://ai.google.dev/gemini-api/docs/openai),
-[models list](https://ai.google.dev/gemini-api/docs/models), and
-[pricing page](https://ai.google.dev/gemini-api/docs/pricing), checked 30 December 2026.
+The adapter explicitly sends `store: false`, uses `max_completion_tokens`, and sets
+`reasoning_effort: "none"` for GPT-6 requests. This prevents application-level storage of the
+completion through the Chat Completions store feature. It does **not** disable standard abuse
+monitoring retention.
 
-## Other supported providers
+## Privacy and youth-safety requirements
 
-| Provider | Variables |
-| --- | --- |
-| OpenAI-compatible | `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, `OPENAI_MODEL` |
-| Anthropic | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` |
+OpenAI says API content is not used to train or improve its models unless the customer opts in.
+However, by default, abuse-monitoring logs may contain prompts and responses and can be retained
+for up to 30 days. Zero Data Retention requires prior approval by OpenAI; it is not available simply
+by setting a code or environment variable.
 
-Gemini is selected by `OECI_ASSISTANT_PROVIDER=gemini`; the others can be selected with
-`openai` or `anthropic`. With no key, the API reports itself unconfigured and does not fabricate
-answers.
+Before public activation, OECI must:
+- Publish an age-appropriate AI notice and an updated privacy explanation.
+- Obtain and maintain parental or guardian consent where required for minors.
+- Prevent the assistant from requesting or accepting personal, financial, pastoral, medical,
+  credential, or other sensitive information. It must continue to use approved public OECI facts
+  only and never query private member, visitor, giving, attendance, prayer, contact, or administrator
+  records.
+- Add and test age-appropriate input and output safety filters, a way to report concerning replies,
+  and a clear human escalation path to church staff.
+- Ensure no personal data from children under 13 or the applicable age of digital consent is sent
+  to the API unless the organisation has implemented the required Zero Data Retention controls.
+- Have an authorised adult OECI account owner accept the provider terms, manage the API key, and
+  approve a hard spend limit. The key must remain a server-side encrypted Vercel environment
+  variable and must never be pasted into chat or committed to Git.
 
-## Privacy and guardrails
+The current assistant already grounds answers in approved public content, refuses known requests
+for private records and credentials, rate-limits requests, sanitises answers and falls back to human
+contact when the provider is unavailable. Those controls are useful but do not replace the additional
+youth, consent, privacy and reporting requirements above.
 
-- Only approved public OECI facts are placed in the system context.
-- The public assistant never reads private member, visitor, giving, attendance, contact, prayer,
-  credential or quiz-answer tables.
-- User messages are sent to the selected model provider. Visitors should not enter passwords,
-  wallet PINs, OTPs, payment details, private pastoral details or other sensitive information.
-- Provider keys are server-only. They must never appear in client bundles, public environment
-  variables, repository files, logs or chat.
-- Rate limits and deterministic privacy refusals remain enabled. Provider failures return the
-  church contact fallback rather than invented answers.
+## Activation state
 
-## Activation boundary
+The assistant remains off until all gates are met:
+1. The church's authorised adult account owner accepts the OpenAI API terms and approves billing.
+2. The church adopts the required consent, privacy, safety-filter and escalation arrangements.
+3. The server-side `OPENAI_API_KEY` and `OECI_ASSISTANT_PROVIDER=openai` are configured in Vercel.
+4. A provider smoke test, privacy checks and youth-safety tests pass.
+5. The production deployment is separately approved.
 
-An authorised OECI account owner must confirm provider eligibility and the zero-billing posture,
-then place the provider key in Vercel as a server-only encrypted Production variable. The public
-assistant stays disabled until the real provider connection has been smoke-tested. No key is
-stored in this repository or supplied in chat.
+`OECI_PUBLIC_ASSISTANT_ENABLED=1` must not be set before these conditions are satisfied. Without
+the feature flag and a configured key, the API remains disabled/unconfigured and does not simulate
+AI answers.
+
+## Official sources checked 31 December 2026
+
+- Google Gemini API Terms: https://aistudio.google.com/docs/terms
+- OpenAI under-18 API guidance: https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance
+- OpenAI Services Agreement: https://openai.com/policies/services-agreement/
+- GPT-6 Luna model and pricing: https://developers.openai.com/api/docs/models/gpt-6-luna
+- OpenAI API data controls: https://developers.openai.com/api/docs/guides/your-data
