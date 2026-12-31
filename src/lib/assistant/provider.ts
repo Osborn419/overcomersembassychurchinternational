@@ -6,15 +6,14 @@
  * `NEXT_PUBLIC_` variable here and no key in any client component —
  * `src/lib/assistant/assistant.test.ts` enforces both.
  *
- * Three provider choices are supported behind one `AIProviderAdapter` interface:
- *   • Gemini chat completions             (GEMINI_API_KEY; OpenAI-compatible endpoint)
- *   • OpenAI-compatible chat completions  (OPENAI_API_KEY, optionally OPENAI_BASE_URL)
- *   • Anthropic messages                  (ANTHROPIC_API_KEY)
+ * Four server-side provider adapters exist behind one interface. OECI's public
+ * feature gate currently permits only Cloudflare Workers AI on a confirmed Free
+ * plan. Paid alternatives remain unavailable to the public assistant.
  *
  * If neither key is present, `providerStatus()` reports `configured: false`
  * truthfully. This module never fabricates or simulates a model response.
  */
-export type ProviderKind = "openai" | "anthropic" | "gemini";
+export type ProviderKind = "openai" | "anthropic" | "gemini" | "cloudflare";
 
 export type ProviderConfig = {
   kind: ProviderKind;
@@ -72,15 +71,31 @@ export function providerConfig(): ProviderConfig | null {
   const geminiKey = env("GEMINI_API_KEY");
   const openaiKey = env("OPENAI_API_KEY");
   const anthropicKey = env("ANTHROPIC_API_KEY");
+  const cloudflareToken = env("CLOUDFLARE_API_TOKEN");
+  const cloudflareAccountId = env("CLOUDFLARE_ACCOUNT_ID");
   const timeoutMs = resolveTimeoutMs();
 
-  // When several credentials exist, default preference is OpenAI-compatible,
-  // then Gemini, then Anthropic. An explicit setting always takes precedence.
-  const wantGemini =
-    requested === "gemini" || (!requested && !!geminiKey && !openaiKey);
-  const wantAnthropic =
-    requested === "anthropic" || (!requested && !openaiKey && !geminiKey && !!anthropicKey);
-  const wantOpenAI = requested === "openai" || (!requested && !!openaiKey);
+  // Provider selection is always explicit. In particular, never fall back from
+  // a missing Cloudflare Free-plan key to a paid provider.
+  const wantGemini = requested === "gemini";
+  const wantAnthropic = requested === "anthropic";
+  const wantOpenAI = requested === "openai";
+  const wantCloudflare = requested === "cloudflare";
+
+  if (
+    wantCloudflare &&
+    cloudflareToken &&
+    cloudflareAccountId &&
+    /^[a-f0-9]{32}$/i.test(cloudflareAccountId)
+  ) {
+    return {
+      kind: "cloudflare",
+      apiKey: cloudflareToken,
+      model: env("CLOUDFLARE_MODEL") ?? "@cf/google/gemma-4-26b-a4b-it",
+      baseUrl: `https://api.cloudflare.com/client/v4/accounts/${cloudflareAccountId}/ai/v1`,
+      timeoutMs,
+    };
+  }
 
   if (wantGemini && geminiKey) {
     return {
@@ -117,13 +132,21 @@ export function providerStatus(): ProviderState {
   if (config) return { configured: true, provider: config.kind, model: config.model };
   const requested = env("OECI_ASSISTANT_PROVIDER")?.toLowerCase();
   const missing =
-    requested === "gemini"
-      ? "GEMINI_API_KEY"
-      : requested === "anthropic"
-        ? "ANTHROPIC_API_KEY"
-        : requested === "openai"
-          ? "OPENAI_API_KEY"
-          : "GEMINI_API_KEY, OPENAI_API_KEY or ANTHROPIC_API_KEY";
+    requested === "cloudflare"
+      ? [
+          !env("CLOUDFLARE_ACCOUNT_ID") ||
+          !/^[a-f0-9]{32}$/i.test(env("CLOUDFLARE_ACCOUNT_ID") ?? "")
+            ? "CLOUDFLARE_ACCOUNT_ID (32-character hexadecimal account ID)"
+            : null,
+          !env("CLOUDFLARE_API_TOKEN") ? "CLOUDFLARE_API_TOKEN" : null,
+        ].filter(Boolean).join(", ")
+      : requested === "gemini"
+        ? "GEMINI_API_KEY"
+        : requested === "anthropic"
+          ? "ANTHROPIC_API_KEY"
+          : requested === "openai"
+            ? "OPENAI_API_KEY"
+            : "OECI_ASSISTANT_PROVIDER must be explicitly set; public OECI currently permits cloudflare only";
   return { configured: false, reason: "missing_api_key", missing };
 }
 
@@ -229,13 +252,20 @@ export function createProviderAdapter(
                   store: false,
                   ...(config.model.startsWith("gpt-6") ? { reasoning_effort: "none" } : {}),
                 }
-              : {
-                  temperature: 0.2,
-                  max_tokens: maxTokens,
-                  top_p: 0.9,
-                  presence_penalty: 0,
-                  frequency_penalty: 0.2,
-                }),
+              : config.kind === "cloudflare"
+                ? {
+                    max_tokens: Math.min(maxTokens, 520),
+                    temperature: 0.2,
+                    top_p: 0.9,
+                    options: { rejectIfBusy: true },
+                  }
+                : {
+                    temperature: 0.2,
+                    max_tokens: maxTokens,
+                    top_p: 0.9,
+                    presence_penalty: 0,
+                    frequency_penalty: 0.2,
+                  }),
           },
           timeoutMs,
           fetchImpl,
