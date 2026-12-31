@@ -181,19 +181,25 @@ export function AssistantWidget() {
           message?: string;
           links?: AssistantLink[];
           retryAfterSeconds?: number;
+          refused?: string;
         };
 
         if (response.ok && data.status === "ok" && data.answer) {
-          setMessages((current) => [
-            ...current,
-            {
-              id: nextId(),
-              role: "assistant",
-              text: data.answer!,
-              links: data.links,
-              tone: data.answer!.startsWith("I can't") || data.answer!.startsWith("I want to be careful") ? "refusal" : "normal",
-            },
-          ]);
+          const reply: Message = {
+            id: nextId(),
+            role: "assistant",
+            text: data.answer,
+            links: data.links,
+            tone: data.refused
+              ? "refusal"
+              : data.answer.startsWith("I can't") || data.answer.startsWith("I want to be careful")
+                ? "refusal"
+                : "normal",
+          };
+
+          // A refused message can contain personal or sensitive details. Do not
+          // keep that prompt in the in-memory history or send it again later.
+          setMessages(data.refused ? [reply] : (current) => [...current, reply]);
           setStatus("ready");
           return;
         }
