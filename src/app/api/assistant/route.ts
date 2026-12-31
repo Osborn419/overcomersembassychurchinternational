@@ -204,9 +204,13 @@ export async function POST(request: Request) {
     );
   }
 
-  // Deterministic guard: refuses without touching the network, so it works even
-  // when the provider is down or unconfigured.
-  const verdict = guard(last.content);
+  // Check every submitted user turn, not just the latest one. A previously
+  // refused personal-data message must not be forwarded again in later context.
+  const verdict = [...messages]
+    .reverse()
+    .filter((message) => message.role === "user")
+    .map((message) => guard(message.content))
+    .find((result) => result.action === "refuse") ?? { action: "answer" as const };
   if (verdict.action === "refuse") {
     return NextResponse.json(
       {
