@@ -69,6 +69,39 @@ export default function PrivacyPage() {
             with the pastoral team rather than sharing details online.
           </p>
 
+          <section id="ai-assistant" className="scroll-mt-24">
+            <h2>AI Church Assistant</h2>
+            <p>
+              When the OECI AI Church Assistant is enabled and you choose to use it, the text of
+              your question and a short portion of the recent conversation are sent to Cloudflare
+              Workers AI so it can generate a reply. The assistant uses approved public OECI
+              information as context. It does not need your member profile and is not connected to
+              private member, visitor, giving, attendance, prayer-request, contact-inbox or
+              administrator records.
+            </p>
+            <p>
+              The conversation is held temporarily in the page while it is open. The assistant
+              does not save the conversation to your member profile or browser local storage. The
+              AI provider processes the request to provide the response; see{" "}
+              <a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" target="_blank" rel="noopener noreferrer">
+                Cloudflare Workers AI data usage
+              </a>{" "}
+              for the provider's current data-handling explanation.
+            </p>
+            <p>
+              Do not enter names, personal phone numbers or email addresses, home or school details,
+              dates of birth, payment details, passwords, PINs, one-time codes, private prayer or
+              pastoral matters, health information, or anyone else's personal information. The
+              assistant is automated, may make mistakes, and is not a private pastoral, counselling
+              or emergency service. For personal support, contact the church office directly.
+            </p>
+            <p>
+              The assistant checks for some obvious personal details and may stop a message before
+              it is sent to the AI provider. Automated checks cannot detect every kind of personal
+              information, so do not rely on those checks to protect information you choose to type.
+            </p>
+          </section>
+
           <h2>Your rights</h2>
           <p>
             You may ask to see, correct or delete your personal information, or withdraw consent for
