@@ -427,33 +427,38 @@ export function AssistantWidget() {
           </div>
 
           <div className="border-t border-[color:var(--t-rule)] bg-[color:var(--t-surface)] px-4 pb-3 pt-3">
-            {(status === "ready" || busy) && (
+            {(status === "ready" || busy) && !safeUseAcknowledged && (
               <div className="mb-3 rounded-xl border border-[color:var(--t-rule)] bg-[color:var(--t-subtle)] p-3">
-                <label htmlFor={`${panelId}-safe-use`} className="flex cursor-pointer items-start gap-2.5 text-[11.5px] leading-relaxed text-[color:var(--t-fg-soft)]">
-                  <input
-                    id={`${panelId}-safe-use`}
-                    type="checkbox"
-                    checked={safeUseAcknowledged}
-                    onChange={(event) => setSafeUseAcknowledged(event.target.checked)}
-                    disabled={busy}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[color:var(--t-accent)]"
-                  />
-                  <span>
-                    <span className="font-semibold text-[color:var(--t-fg)]">Before you chat:</span>{" "}
-                    I understand this is an AI helper, not a private message to a pastor. I will not
-                    enter personal or sensitive information about myself or anyone else.
-                  </span>
-                </label>
-                <p className="mt-2 pl-6 text-[11px] leading-relaxed text-[color:var(--t-muted)]">
-                  When enabled, questions and recent chat context are sent to the AI provider configured
-                  by the church; Cloudflare Workers AI is the planned provider. Do not share names, phone
-                  numbers, email addresses, home or school details, payment information, passwords, PINs,
-                  OTPs, private prayer matters or health details. Young visitors should speak with a
-                  parent, guardian or trusted adult about personal matters instead of entering them here.{" "}
+                <p className="text-[11.5px] leading-relaxed text-[color:var(--t-fg-soft)]">
+                  <span className="font-semibold text-[color:var(--t-fg)]">Before you chat:</span>{" "}
+                  This is an AI helper, not a private message to a pastor. Do not enter personal or
+                  sensitive information about yourself or anyone else.
+                </p>
+                <p className="mt-2 text-[11px] leading-relaxed text-[color:var(--t-muted)]">
+                  Questions and recent chat context are sent to the AI provider configured by the church.
+                  Do not share names, contact details, home or school details, payment information,
+                  passwords, PINs, OTPs, private prayer matters or health details. Young visitors should
+                  speak with a parent, guardian or trusted adult about personal matters.{" "}
                   <Link href="/legal/privacy#ai-assistant" className="font-semibold underline underline-offset-2 hover:text-[color:var(--t-fg)]">
                     Read the AI privacy notice
                   </Link>.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setSafeUseAcknowledged(true)}
+                  disabled={busy}
+                  className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-full bg-[color:var(--color-gold)] px-4 py-2 text-[12px] font-semibold text-[color:var(--color-ink)] transition-opacity disabled:opacity-50"
+                >
+                  I understand — continue to chat
+                </button>
+              </div>
+            )}
+            {(status === "ready" || busy) && safeUseAcknowledged && (
+              <div className="mb-2 flex items-center justify-between gap-3 text-[10.5px] leading-relaxed text-[color:var(--t-muted)]">
+                <span>Safe-use notice acknowledged. Do not enter personal or sensitive information.</span>
+                <Link href="/legal/privacy#ai-assistant" className="shrink-0 font-semibold underline underline-offset-2">
+                  Privacy notice
+                </Link>
               </div>
             )}
             {(status === "ready" || busy) && safeUseAcknowledged && (
