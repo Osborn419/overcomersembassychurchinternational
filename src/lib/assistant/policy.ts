@@ -180,7 +180,7 @@ function suspiciousNumbers(answer: string): boolean {
 
 /** Block non-public email addresses and phone/account-like digit runs in visitor input. */
 function containsUnpublishedContactDetail(text: string): boolean {
-  const emails = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi) ?? [];
+  const emails = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? [];
   const hasUnpublishedEmail = emails.some(
     (email) => email.toLowerCase() !== CHURCH.contact.email.toLowerCase(),
   );
