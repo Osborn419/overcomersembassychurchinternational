@@ -28,6 +28,11 @@ export default async function GivingPage() {
    * the manual Mobile Money accounts below remain the way to give.
    */
   const payments = paymentConfig();
+  // Only render a public checkout when the configured provider supports the
+  // on-page experience OECI promises. Hosted redirects are deliberately not
+  // offered to donors from this page.
+  const onPageCheckoutAvailable =
+    payments.enabled && (payments.provider === "paystack" || payments.provider === "mock");
   let onlineCategories: { value: string; label: string }[] = [];
   if (payments.enabled && payments.mode !== "disabled") {
     const { q } = await import("@/lib/db");
@@ -87,7 +92,7 @@ export default async function GivingPage() {
             ]}
           />
 
-          {payments.enabled && onlineCategories.length > 0 && (
+          {onPageCheckoutAvailable && onlineCategories.length > 0 && (
             <div className="mt-10" id="online">
               <h2 className="font-display text-xl text-fg">Give online</h2>
               <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-muted">

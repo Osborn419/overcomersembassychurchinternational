@@ -73,7 +73,13 @@ test("no source file calls the Data API or reads a client key", () => {
 test("the content security policy does not let the browser reach the Data API", () => {
   const middleware = readFileSync(join(ROOT, "src", "middleware.ts"), "utf8");
 
-  assert.match(middleware, /"connect-src 'self'"/, "connect-src must be 'self'");
+  const connectSrc = middleware.match(/"connect-src ([^"]+)"/)?.[1];
+  assert.ok(connectSrc, "connect-src directive must exist");
+  assert.deepEqual(
+    connectSrc.split(/\s+/),
+    ["'self'", "https://api.paystack.co"],
+    "connect-src may reach only OECI and Paystack's transaction API",
+  );
 
   /* The only Supabase entry allowed anywhere in the policy is media-src, which is
      Storage (audio and video), not PostgREST. */

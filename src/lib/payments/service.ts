@@ -438,6 +438,8 @@ export function createPaymentService(deps: PaymentServiceDeps) {
 
       const base = deps.baseUrl.replace(/\/$/, "");
       let checkoutUrl: string;
+      let accessCode: string | null = null;
+      let checkoutMode: "popup" | "redirect" = "redirect";
       try {
         const result = await deps.adapter.createTransaction({
           ourReference,
@@ -451,6 +453,8 @@ export function createPaymentService(deps: PaymentServiceDeps) {
           webhookUrl: `${base}/api/payments/webhook/${deps.config.provider}`,
         });
         checkoutUrl = result.checkoutUrl;
+        accessCode = result.accessCode ?? null;
+        checkoutMode = result.checkoutMode ?? "redirect";
         if (result.providerReference) {
           await deps.query.query(
             `UPDATE payment_transactions SET provider_reference = $2, updated_at = now() WHERE id = $1`,
@@ -480,6 +484,8 @@ export function createPaymentService(deps: PaymentServiceDeps) {
       return {
         reference: ourReference,
         checkoutUrl,
+        accessCode,
+        checkoutMode,
         paymentStatus: "pending" as const,
         mode: deps.config.mode,
       };

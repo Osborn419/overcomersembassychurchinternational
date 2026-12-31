@@ -202,33 +202,60 @@ test("markdown the model adds anyway is flattened to plain text", () => {
   assert.doesNotMatch(result.answer, /\*\*|##/);
 });
 
-test("the public assistant requires its own explicit enable flag", () => {
-  const saved = process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
+test("the public assistant requires Cloudflare terms and Free-plan approval gates", () => {
+  const saved = {
+    enabled: process.env.OECI_PUBLIC_ASSISTANT_ENABLED,
+    provider: process.env.OECI_ASSISTANT_PROVIDER,
+    terms: process.env.OECI_AI_PROVIDER_TERMS_APPROVED,
+    free: process.env.OECI_FREE_TIER_CONFIRMED,
+  };
   try {
     delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
-    assert.equal(isPublicAssistantEnabled(), false);
-
-    process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "true";
+    delete process.env.OECI_ASSISTANT_PROVIDER;
+    delete process.env.OECI_AI_PROVIDER_TERMS_APPROVED;
+    delete process.env.OECI_FREE_TIER_CONFIRMED;
     assert.equal(isPublicAssistantEnabled(), false);
 
     process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
+    assert.equal(isPublicAssistantEnabled(), false);
+
+    process.env.OECI_ASSISTANT_PROVIDER = "openai";
+    process.env.OECI_AI_PROVIDER_TERMS_APPROVED = "1";
+    process.env.OECI_FREE_TIER_CONFIRMED = "1";
+    assert.equal(isPublicAssistantEnabled(), false, "paid providers must not pass the OECI gate");
+
+    process.env.OECI_ASSISTANT_PROVIDER = "cloudflare";
+    delete process.env.OECI_FREE_TIER_CONFIRMED;
+    assert.equal(isPublicAssistantEnabled(), false, "Free-plan confirmation is still required");
+
+    process.env.OECI_FREE_TIER_CONFIRMED = "1";
     assert.equal(isPublicAssistantEnabled(), true);
   } finally {
-    if (saved === undefined) delete process.env.OECI_PUBLIC_ASSISTANT_ENABLED;
-    else process.env.OECI_PUBLIC_ASSISTANT_ENABLED = saved;
+    for (const [key, value] of [
+      ["OECI_PUBLIC_ASSISTANT_ENABLED", saved.enabled],
+      ["OECI_ASSISTANT_PROVIDER", saved.provider],
+      ["OECI_AI_PROVIDER_TERMS_APPROVED", saved.terms],
+      ["OECI_FREE_TIER_CONFIRMED", saved.free],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
-test("with no key the assistant reports itself unconfigured and names the variable", () => {
+test("with no provider selection the assistant reports itself unconfigured", () => {
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   try {
     const status = providerStatus();
     assert.equal(status.configured, false);
     if (!status.configured) {
       assert.equal(status.reason, "missing_api_key");
-      assert.match(status.missing, /OPENAI_API_KEY/);
+      assert.match(status.missing, /OECI_ASSISTANT_PROVIDER/);
     }
     assert.equal(providerConfig(), null);
   } finally {
@@ -239,14 +266,14 @@ test("with no key the assistant reports itself unconfigured and names the variab
 test("a key is read only on the server and never echoed by the status endpoint", () => {
   const saved = { ...process.env };
   process.env.OPENAI_API_KEY = "sk-test-not-a-real-key";
-  delete process.env.OECI_ASSISTANT_PROVIDER;
+  process.env.OECI_ASSISTANT_PROVIDER = "openai";
   try {
     const status = providerStatus();
     assert.equal(status.configured, true);
     assert.doesNotMatch(JSON.stringify(status), /sk-test/);
     const config = providerConfig();
     assert.equal(config?.kind, "openai");
-    assert.equal(config?.model, "gpt-4o-mini");
+    assert.equal(config?.model, "gpt-6-luna");
   } finally {
     process.env = saved;
   }
@@ -255,7 +282,7 @@ test("a key is read only on the server and never echoed by the status endpoint",
 test("no client component imports the provider, and no key is exposed to the browser", () => {
   const widget = readFileSync(join(ROOT, "src/components/site/assistant/assistant-widget.tsx"), "utf8");
   assert.doesNotMatch(widget, /lib\/assistant\/provider/);
-  assert.doesNotMatch(widget, /OPENAI_API_KEY|ANTHROPIC_API_KEY/);
+  assert.doesNotMatch(widget, /OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID/);
   assert.match(widget, /fetch\("\/api\/assistant"/);
 
   const route = readFileSync(join(ROOT, "src/app/api/assistant/route.ts"), "utf8");

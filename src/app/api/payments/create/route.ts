@@ -10,8 +10,9 @@ export const dynamic = "force-dynamic";
 /**
  * POST /api/payments/create
  *
- * Server-creates a payment for the configured provider and returns the
- * hosted-checkout URL. The amount is parsed here into integer pesewas —
+ * Server-creates a payment for the configured provider and returns only the
+ * browser-safe checkout handoff (Paystack Popup access code or local sandbox
+ * URL). The amount is parsed here into integer pesewas —
  * anything the browser sends beyond amount/category/donor details is ignored.
  * When no provider is configured the endpoint answers 503 with an honest
  * message; the giving page does not render the form in that state, this is a
@@ -60,6 +61,8 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       checkoutUrl: result.checkoutUrl,
+      accessCode: result.accessCode,
+      checkoutMode: result.checkoutMode,
       reference: result.reference,
       mode: result.mode,
     });

@@ -3,9 +3,9 @@
  * is still the church's to confirm; nothing here enables live checkout).
  *
  * Docs basis (checked 2026-12-28):
- *   • Initialize: POST https://api.paystack.co/transaction with amount in
- *     subunits (pesewas for GHS), our unique `reference`, hosted checkout URL
- *     returned in data.authorization_url.
+ *   • Initialize: POST https://api.paystack.co/transaction/initialize with
+ *     amount in subunits (pesewas for GHS), our unique `reference`, and Popup V2
+ *     `access_code` alongside the hosted fallback URL.
  *   • Verify: GET /transaction/verify/:reference — data.status is the
  *     transaction result (success/failed/abandoned/ongoing…); the top-level
  *     `status:true` only means the API call worked.
@@ -67,7 +67,7 @@ export function createPaystackAdapter(options: PaystackOptions): PaymentProvider
     name: "paystack",
 
     async createTransaction(input: CreateTransactionInput): Promise<CreateTransactionResult> {
-      const payload = await api("/transaction", {
+      const payload = await api("/transaction/initialize", {
         method: "POST",
         body: {
           amount: input.amountPesewas,
@@ -82,12 +82,14 @@ export function createPaystackAdapter(options: PaystackOptions): PaymentProvider
           },
         },
       });
-      const data = (payload as { data?: { authorization_url?: string; reference?: string } })?.data;
-      if (!data?.authorization_url) {
-        throw new Error("Paystack did not return a checkout URL.");
+      const data = (payload as { data?: { authorization_url?: string; access_code?: string; reference?: string } })?.data;
+      if (!data?.authorization_url || !data.access_code) {
+        throw new Error("Paystack did not return the secure popup access code.");
       }
       return {
         checkoutUrl: data.authorization_url,
+        accessCode: data.access_code,
+        checkoutMode: "popup",
         providerReference: data.reference ?? input.ourReference,
       };
     },
