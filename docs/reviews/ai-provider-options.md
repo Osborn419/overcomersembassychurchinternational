@@ -1,57 +1,68 @@
-# OECI AI Church Assistant — no-cost provider decision
+# OECI AI Church Assistant — Cloudflare Free-plan implementation
 
 ## Current decision
 
-The church's current requirement is **zero paid services**. Do not configure a paid API, add a payment card, enable billing, or use an automatic paid fallback. OpenAI and Anthropic APIs are usage-billed and are not selected for the current deployment.
+OECI has set a strict **zero paid services** requirement. Do not configure OpenAI or Anthropic API keys, add a payment method, enable billing, upgrade to a paid plan, or use a paid fallback. Gemini must not be configured for the public OECI website because Google's current API terms restrict its use in a website, application or service likely to be accessed by under-18s.
 
-Do not configure Gemini for the public OECI website. Google's current Gemini API terms restrict use as part of a website, application or service likely to be accessed by people under 18.
+Cloudflare Workers AI is the only provider prepared for the public assistant, and only on the Workers Free plan. The code does not automatically select or fall back to another provider.
 
-## Best free hosted candidate to investigate: Cloudflare Workers AI
+## Free plan and quota
 
-Cloudflare Workers AI currently provides a Free-plan allocation of **10,000 Neurons per day at no charge**. Cloudflare says that once the free allocation is exhausted, further requests fail; the account must move to a paid Workers plan to continue beyond the free allocation. This makes a strict no-paid setup technically possible, provided the account is kept on the Free plan, no paid plan or add-on is enabled, and the application fails closed when the quota is exhausted.
+Cloudflare's published Workers AI allowance is **10,000 Neurons per day** on Workers Free. On that plan, operations that exceed the allocation fail. The Workers Paid plan charges for use beyond the same free daily allocation, so OECI must remain on Workers Free and must not add paid billing or upgrade. Some models require a paid plan; they are not allowed for OECI.
 
-Cloudflare also documents that standard inference inputs and outputs are processed only as needed to provide the response and are not retained afterward, and that Workers AI customer content is not used to train models. Stateful storage, application logging, or other connected services can change the retention outcome, so those must remain disabled for prompts and responses.
+The configured default model is `@cf/google/gemma-4-26b-a4b-it`. Cloudflare's model documentation lists it for Workers AI, and Cloudflare's model availability announcement lists it among models available on Workers Free. Its model-page token prices are accounting rates; the Free plan allowance is measured in Neurons, not a separate unlimited free token allotment.
 
-Cloudflare's AI Services Acceptable Use Policy expressly applies to customer End Users, requires transparency, and makes the customer responsible for applicable privacy notices and a lawful basis for prompts and logs. Cloudflare's current privacy policy states that its websites, interactive elements and services are not intended or designed to attract users under 16. The announced lowering of Cloudflare's account/service age threshold from 18 to 16 is scheduled to take effect on 15 January 2027. Because OECI is a public website that may be accessed by under-16 visitors, the precise application of this rule to a server-side Workers AI integration needs written confirmation from Cloudflare before it is used.
+Cloudflare quota exhaustion returns a rate-limit response. OECI's provider adapter maps that response to a stop and does not retry against OpenAI, Gemini, Anthropic, or any other service. The existing assistant request limits and 520-token maximum output remain in place.
 
-Official Cloudflare documentation:
-- [Workers AI pricing and daily free allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
-- [Workers AI data usage and zero data retention](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+## Data handling
+
+Cloudflare states that, for standard inference requests that do not use stateful features, inputs and outputs are not retained once they are no longer needed to process the request and deliver the response. Cloudflare also says Workers AI Customer Content is not used to train its models.
+
+Do not enable AI Gateway prompt/response logging, application logging of user prompts, caching of prompt contents, Workers AI stateful storage, or other stateful features for this integration. The OECI assistant must continue sending only the visitor's question and approved public church context; it must never query member, visitor, giving, attendance, prayer, contact, quiz-answer, credential or administrator data.
+
+## Important age-policy question — no public launch yet
+
+Cloudflare's currently effective Privacy Policy (effective November 4, 2025) says Cloudflare Websites and Services are not intended for or designed to attract people under 18. Cloudflare has published a revised Privacy Policy which is scheduled to take effect on **January 15, 2027**; that future policy lowers the threshold to under 16. It does not apply before its effective date.
+
+Cloudflare's AI Services Acceptable Use Policy expressly applies to customers and anyone they allow to use AI Services, including End Users. It also places responsibility on the customer for notices, lawful basis, transparency and compliance.
+
+OECI is a public church website which may be used by younger visitors. Although the application calls Workers AI server-to-server, visitors are the people interacting with the AI feature. The public-assistant use case must therefore be described to Cloudflare, and written confirmation must be obtained that OECI may offer this AI assistant to its likely End Users, including visitors under 16, under the current terms and after January 15, 2027. Do not use age gates as a workaround or launch before that is clarified.
+
+## Implementation added to the review branch
+
+- Added a Cloudflare Workers AI adapter using the documented OpenAI-compatible `/v1/chat/completions` endpoint.
+- The account ID is validated as a 32-character hexadecimal value and used only on the server.
+- The API token is read only from the server environment and is never included in status responses or client bundles.
+- The default model is `@cf/google/gemma-4-26b-a4b-it`; the output is capped at 520 tokens and `rejectIfBusy` is requested.
+- HTTP 429 (including the documented exhausted-free-allocation response) stops the request. No provider fallback exists.
+- Provider choice must be explicit. Credentials for another provider cannot be selected accidentally.
+- The public assistant is disabled unless all four values are set:
+  - `OECI_ASSISTANT_PROVIDER=cloudflare`
+  - `OECI_AI_PROVIDER_TERMS_APPROVED=1`
+  - `OECI_FREE_TIER_CONFIRMED=1`
+  - `OECI_PUBLIC_ASSISTANT_ENABLED=1`
+
+The last three flags must not be set until Cloudflare gives written confirmation, an authorised church account holder confirms the Workers Free plan with no paid billing, and the church approves the user notice and privacy protections. No credentials have been added to this branch or to Vercel.
+
+## Remaining safeguards before public activation
+
+1. Obtain Cloudflare's written confirmation for the OECI public-site / under-16 end-user use case.
+2. Have an authorised church account owner manage the Cloudflare account on the Workers Free plan. Do not add a payment method, enable paid billing, or upgrade.
+3. Publish an age-appropriate AI notice and an accurate privacy explanation for visitors.
+4. Minimise data. Tell visitors not to submit names, phone numbers, payment information, private pastoral details, health details, passwords, PINs, OTPs or other personal/sensitive material.
+5. Add and test age-appropriate input and output safety checks, a reporting path and a clear human escalation path.
+6. Add a deployment smoke test and verify that quota exhaustion returns a human-support fallback with no alternate provider call.
+7. Complete the review-branch CI checks. Production requires a separate approval.
+
+## Official sources checked 31 December 2026
+
+- [Workers AI pricing and Free-plan daily allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+- [Gemma 4 model card](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/)
+- [Workers AI model availability for Workers Free](https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/)
+- [OpenAI-compatible Workers AI endpoint](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+- [Workers AI error codes, including exhausted free allocation](https://developers.cloudflare.com/workers-ai/platform/errors/)
+- [Workers AI data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+- [Current Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/)
+- [Updated Privacy Policy effective January 15, 2027](https://www.cloudflare.com/privacypolicy-update/)
 - [Cloudflare AI Services Acceptable Use Policy](https://www.cloudflare.com/service-specific-terms-other-terms/)
-- [Cloudflare privacy policy and minimum age requirement](https://www.cloudflare.com/privacypolicy-update/)
-- [OpenAI-compatible chat completions endpoint](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
-
-## Other candidates reviewed
-
-- Google Gemini API: not suitable for the OECI public site under its current under-18 app restriction.
-- Groq: its current service agreement and age terms need to be checked for the intended end-user audience; its data documentation also describes limited retention in reliability and abuse cases. It is not selected.
-- OpenRouter: account eligibility is restricted to people 18 or older, and API usage requires prepaid credits. It is not a strict no-paid option.
-- Hugging Face: some inference options offer limited free testing, but the documented free inference facilities are not a sufficiently clear, guaranteed production allowance for the OECI public service. It is not selected.
-
-## Safeguards required before any public activation
-
-The current assistant already uses approved public OECI information, refuses known requests for credentials and private records, limits requests, sanitises answers, and falls back to human contact when a model is unavailable. Those controls should remain.
-
-Before activating any hosted provider:
-1. Obtain written confirmation that the provider permits this public application and its likely young end users.
-2. Publish an age-appropriate AI notice and an accurate privacy explanation.
-3. Minimise visitor data; do not request names, phone numbers, account details, payment information, private pastoral details, health details, passwords, PINs or OTPs.
-4. Add and test age-appropriate input/output safety checks, a reporting path and a clear human escalation path.
-5. Configure a server-side secret only; never expose API credentials in browser code, repository files, logs or chat.
-6. Enforce a hard request/usage ceiling in the application, preserve the provider's Free plan, and fail closed at the provider's free daily limit. Do not enable paid overages or automatic provider fallback.
-7. Test the deployment and public experience before a separate production approval.
-
-## Activation state
-
-No AI provider is currently configured, no API credential has been added, no billing method has been enabled, and `OECI_PUBLIC_ASSISTANT_ENABLED=1` must remain unset. The public assistant remains off until all provider, privacy and safety checks pass.
-
-This review does not authorise paid services or a production deployment.
-
-## Other provider terms checked
-
-- [Google Gemini API Additional Terms](https://aistudio.google.com/docs/terms)
-- [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
-- [Groq data handling](https://console.groq.com/docs/your-data)
-- [OpenRouter Terms of Service](https://openrouter.ai/terms)
-- [OpenRouter pricing](https://openrouter.ai/pricing)
-- [Hugging Face Terms of Service](https://huggingface.co/terms-of-service)
+- [Cloudflare announcement of the January 15, 2027 terms changes](https://blog.cloudflare.com/terms-and-privacy-policy-update/)
