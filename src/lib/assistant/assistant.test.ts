@@ -112,6 +112,43 @@ test("the assistant refuses credentials, privacy and administrator details witho
   }
 });
 
+test("obvious personal details are stopped before a model call", () => {
+  const blocked: [string, string][] = [
+    ["My name is Ama Mensah", "personal_data"],
+    ["My phone number is 024 123 4567", "personal_data"],
+    ["Email me at ama@example.com", "personal_data"],
+    ["My home address is 12 Example Street", "personal_data"],
+    ["I am 14 years old", "personal_data"],
+    ["This is my private prayer request", "personal_data"],
+  ];
+  for (const [question, topic] of blocked) {
+    const verdict = guard(question);
+    assert.equal(verdict.action, "refuse", `should stop personal details: ${question}`);
+    if (verdict.action === "refuse") {
+      assert.equal(verdict.topic, topic);
+      assert.match(verdict.message, /stopped before it was sent to the AI model/i);
+    }
+  }
+
+  // Published church contact details remain usable in ordinary questions.
+  assert.equal(guard(`How can I call ${CHURCH.contact.phone}?`).action, "answer");
+  assert.equal(guard(`Can I email ${CHURCH.contact.email}?`).action, "answer");
+});
+
+test("the visitor-facing assistant requires a safe-use acknowledgement and links the privacy notice", () => {
+  const widget = readFileSync(join(ROOT, "src/components/site/assistant/assistant-widget.tsx"), "utf8");
+  const privacy = readFileSync(join(ROOT, "src/app/(site)/legal/privacy/page.tsx"), "utf8");
+  const terms = readFileSync(join(ROOT, "src/app/(site)/legal/terms/page.tsx"), "utf8");
+  assert.match(widget, /Before you chat/);
+  assert.match(widget, /safeUseAcknowledged/);
+  assert.match(widget, /legal\/privacy#ai-assistant/);
+  assert.match(widget, /Questions are processed by Cloudflare Workers AI/);
+  assert.match(privacy, /id="ai-assistant"/);
+  assert.match(privacy, /not a private pastoral/);
+  assert.match(terms, /AI Church Assistant/);
+  assert.match(terms, /Do not submit personal information/);
+});
+
 test("ordinary questions are answered by the model, not pre-refused", () => {
   const allowed = [
     "What time is Sunday service?",
