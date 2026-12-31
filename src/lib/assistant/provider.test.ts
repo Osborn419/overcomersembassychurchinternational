@@ -306,6 +306,8 @@ test("askModel throws unavailable when no provider key is configured", async () 
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   try {
     assert.equal(providerStatus().configured, false);
@@ -335,7 +337,8 @@ test("assistant route enforces disabled flag, unconfigured 503, refusal, rate li
     // Flag off by default
     assert.equal(isPublicAssistantEnabled(), false);
 
-    // Flag on, no key -> truthful unconfigured status
+    // A public feature flag alone is insufficient. It also requires explicit
+    // provider selection, provider-terms approval, and Free-plan confirmation.
     process.env.OECI_PUBLIC_ASSISTANT_ENABLED = "1";
     assert.equal(isPublicAssistantEnabled(), false);
     process.env.OECI_ASSISTANT_PROVIDER = "cloudflare";
