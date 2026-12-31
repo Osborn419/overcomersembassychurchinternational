@@ -53,6 +53,7 @@ export function AssistantWidget() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [starters, setStarters] = useState<string[]>(FALLBACK_STARTERS);
   const [draft, setDraft] = useState("");
+  const [safeUseAcknowledged, setSafeUseAcknowledged] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   /* The launcher steps aside while the page is moving, then comes back when the
      reading stops — which is when it is useful. Without this, a fixed button on a
@@ -138,10 +139,15 @@ export function AssistantWidget() {
   }, [open]);
 
   useEffect(() => {
-    if (open && status === "ready" && document.activeElement === closeRef.current) {
+    if (
+      open &&
+      status === "ready" &&
+      safeUseAcknowledged &&
+      document.activeElement === closeRef.current
+    ) {
       inputRef.current?.focus();
     }
-  }, [open, status]);
+  }, [open, status, safeUseAcknowledged]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -150,7 +156,7 @@ export function AssistantWidget() {
   const send = useCallback(
     async (question: string) => {
       const text = question.trim().slice(0, 600);
-      if (!text || status !== "ready") return;
+      if (!text || status !== "ready" || !safeUseAcknowledged) return;
 
       const history = [...messages, { id: nextId(), role: "user" as const, text }];
       setMessages(history);
@@ -237,7 +243,7 @@ export function AssistantWidget() {
         setStatus("unavailable");
       }
     },
-    [messages, status],
+    [messages, safeUseAcknowledged, status],
   );
 
   const busy = status === "sending";
@@ -376,7 +382,7 @@ export function AssistantWidget() {
               </div>
             ))}
 
-            {!conversationStarted && status === "ready" && (
+            {!conversationStarted && status === "ready" && safeUseAcknowledged && (
               <div className="mt-5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[color:var(--t-muted)]">
                   Try asking
@@ -416,6 +422,33 @@ export function AssistantWidget() {
 
           <div className="border-t border-[color:var(--t-rule)] bg-[color:var(--t-surface)] px-4 pb-3 pt-3">
             {(status === "ready" || busy) && (
+              <div className="mb-3 rounded-xl border border-[color:var(--t-rule)] bg-[color:var(--t-subtle)] p-3">
+                <label htmlFor={`${panelId}-safe-use`} className="flex cursor-pointer items-start gap-2.5 text-[11.5px] leading-relaxed text-[color:var(--t-fg-soft)]">
+                  <input
+                    id={`${panelId}-safe-use`}
+                    type="checkbox"
+                    checked={safeUseAcknowledged}
+                    onChange={(event) => setSafeUseAcknowledged(event.target.checked)}
+                    disabled={busy}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[color:var(--t-accent)]"
+                  />
+                  <span>
+                    <span className="font-semibold text-[color:var(--t-fg)]">Before you chat:</span>{" "}
+                    I understand this is an AI helper, not a private message to a pastor. I will not
+                    enter personal or sensitive information about myself or anyone else.
+                  </span>
+                </label>
+                <p className="mt-2 pl-6 text-[11px] leading-relaxed text-[color:var(--t-muted)]">
+                  Questions are processed by Cloudflare Workers AI. Do not share names, phone numbers,
+                  email addresses, home or school details, payment information, passwords, PINs, OTPs,
+                  private prayer matters or health details.{" "}
+                  <Link href="/legal/privacy#ai-assistant" className="font-semibold underline underline-offset-2 hover:text-[color:var(--t-fg)]">
+                    Read the AI privacy notice
+                  </Link>.
+                </p>
+              </div>
+            )}
+            {(status === "ready" || busy) && safeUseAcknowledged && (
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -455,6 +488,11 @@ export function AssistantWidget() {
               </form>
             )}
 
+            {(status === "ready" || busy) && !safeUseAcknowledged && (
+              <p className="mb-2 text-[11px] leading-relaxed text-[color:var(--t-muted)]">
+                Tick the acknowledgement above to enable questions and suggested topics.
+              </p>
+            )}
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[color:var(--t-muted)]">
               <a
                 href={CHURCH.contact.whatsappUrl}
