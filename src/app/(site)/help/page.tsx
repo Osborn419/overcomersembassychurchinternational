@@ -297,7 +297,7 @@ export default function HelpPage() {
           </h2>
           <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
             {assistantReady
-              ? "Use the assistant button for questions about published church information only. Before sending a message, read and acknowledge the safety notice. Do not share personal or sensitive information."
+              ? "Use the assistant button to ask about published church information, such as service times and directions. Do not share passwords or personal records. Before sending a question, acknowledge the safe-use notice and do not submit personal or sensitive information."
               : "Automated answers are not available here. You can still find service times, directions and programmes in the visitors’ guide above."}{" "}
             <Link href="/contact" className="link-underline text-gold-deep">Contact the church office</Link>
             {" "}to speak with a person.
