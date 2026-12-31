@@ -242,18 +242,20 @@ test("the public assistant requires Cloudflare terms and Free-plan approval gate
     }
   }
 });
-test("with no key the assistant reports itself unconfigured and names the variable", () => {
+test("with no provider selection the assistant reports itself unconfigured", () => {
   const saved = { ...process.env };
   delete process.env.OPENAI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
   delete process.env.OECI_ASSISTANT_PROVIDER;
   try {
     const status = providerStatus();
     assert.equal(status.configured, false);
     if (!status.configured) {
       assert.equal(status.reason, "missing_api_key");
-      assert.match(status.missing, /OPENAI_API_KEY/);
+      assert.match(status.missing, /OECI_ASSISTANT_PROVIDER/);
     }
     assert.equal(providerConfig(), null);
   } finally {
