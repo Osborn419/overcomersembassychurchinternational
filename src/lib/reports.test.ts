@@ -96,6 +96,19 @@ test("report queries return only the actor's blocks and privacy-safe aggregates"
     await testDatabases.using("leadership-reports", async () => {
       await migrateExplicitly();
       const range = resolveRange({}, new Date());
+      // The current-month window can include legitimate programmes seeded by
+      // a migration (for example, a year-end service). Capture the baseline so
+      // this test checks the report's read scope without assuming an empty DB.
+      const existingProgrammes = await q<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM events
+          WHERE is_published = true AND starts_at::date BETWEEN $1::date AND $2::date`,
+        [range.from, range.to],
+      );
+      const existingRegistrations = await q<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM event_registrations
+          WHERE created_at::date BETWEEN $1::date AND $2::date`,
+        [range.from, range.to],
+      );
       const profiles = await q<{ id: string }>(
         `INSERT INTO profiles (email, password_hash, full_name) VALUES
           ('member-one@example.test', 'unused', 'Member One'),
@@ -144,7 +157,10 @@ test("report queries return only the actor's blocks and privacy-safe aggregates"
       assert.equal(pastoral.giving, null);
 
       const events = await buildLeadershipReport(range, actor("events_admin"));
-      assert.deepEqual(events.programmes, { published: 0, registrations: 0 });
+      assert.deepEqual(events.programmes, {
+        published: existingProgrammes[0]?.n ?? 0,
+        registrations: existingRegistrations[0]?.n ?? 0,
+      });
       assert.equal(events.attendance?.sessions, 0);
       assert.equal(events.visitors, null, "attendance permission does not expose the visitor register");
       assert.equal(events.membership, null);
