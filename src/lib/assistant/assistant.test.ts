@@ -142,11 +142,15 @@ test("the visitor-facing assistant requires a safe-use acknowledgement and links
   assert.match(widget, /Before you chat/);
   assert.match(widget, /safeUseAcknowledged/);
   assert.match(widget, /legal\/privacy#ai-assistant/);
-  assert.match(widget, /Questions are processed by Cloudflare Workers AI/);
+  assert.match(widget, /Cloudflare Workers AI is the planned provider/);
+  assert.match(widget, /setMessages\(data.refused \? \[reply\]/);
   assert.match(privacy, /id="ai-assistant"/);
   assert.match(privacy, /not a private pastoral/);
   assert.match(terms, /AI Church Assistant/);
   assert.match(terms, /Do not submit personal information/);
+  const route = readFileSync(join(ROOT, "src/app/api/assistant/route.ts"), "utf8");
+  assert.match(route, /filter\(\(message\) => message.role === "user"\)/);
+  assert.match(route, /\.reverse\(\)/);
 });
 
 test("ordinary questions are answered by the model, not pre-refused", () => {
