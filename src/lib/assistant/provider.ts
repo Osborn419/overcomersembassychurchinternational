@@ -10,8 +10,8 @@
  * feature gate currently permits only Cloudflare Workers AI on a confirmed Free
  * plan. Paid alternatives remain unavailable to the public assistant.
  *
- * If neither key is present, `providerStatus()` reports `configured: false`
- * truthfully. This module never fabricates or simulates a model response.
+ * If the explicitly selected provider is incomplete, `providerStatus()`
+ * reports `configured: false`. This module never fabricates a model response.
  */
 export type ProviderKind = "openai" | "anthropic" | "gemini" | "cloudflare";
 
@@ -60,11 +60,8 @@ export function resolveTimeoutMs(): number {
 }
 
 /**
- * Resolve the configured provider.
- *
- * `OECI_ASSISTANT_PROVIDER` is optional: with both keys present the OpenAI-compatible
- * one wins unless the church says otherwise. The missing-variable name is reported
- * so the fix is obvious instead of a mystery 503.
+ * Resolve only the explicitly selected provider. There is no automatic
+ * selection or fallback, preventing accidental use of a paid provider.
  */
 export function providerConfig(): ProviderConfig | null {
   const requested = env("OECI_ASSISTANT_PROVIDER")?.toLowerCase();
