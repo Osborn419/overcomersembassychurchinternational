@@ -247,7 +247,7 @@ test("a key is read only on the server and never echoed by the status endpoint",
     assert.doesNotMatch(JSON.stringify(status), /sk-test/);
     const config = providerConfig();
     assert.equal(config?.kind, "openai");
-    assert.equal(config?.model, "gpt-4o-mini");
+    assert.equal(config?.model, "gpt-6-luna");
   } finally {
     process.env = saved;
   }
