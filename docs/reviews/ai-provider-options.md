@@ -1,73 +1,57 @@
-# OECI AI Church Assistant — provider decision and activation gates
+# OECI AI Church Assistant — no-cost provider decision
 
-## Decision
+## Current decision
 
-Use the OpenAI API as the provider to evaluate for OECI's public church assistant. Do not activate
-Gemini on the public website: Google's current Gemini API terms restrict use as part of a website,
-application or service likely to be accessed by people under 18. OECI is a public church website
-that may be visited by children and teenagers.
+The church's current requirement is **zero paid services**. Do not configure a paid API, add a payment card, enable billing, or use an automatic paid fallback. OpenAI and Anthropic APIs are usage-billed and are not selected for the current deployment.
 
-OpenAI publishes specific guidance for API applications serving under-18 users. This makes it a
-more suitable candidate, but it is not permission to launch without safeguards. OpenAI's business
-terms require the customer to obtain and maintain necessary end-user consents and do not permit
-minors to use OpenAI Services without parent or guardian consent.
+Do not configure Gemini for the public OECI website. Google's current Gemini API terms restrict use as part of a website, application or service likely to be accessed by people under 18.
 
-## Model and cost
+## Best free hosted candidate to investigate: Cloudflare Workers AI
 
-The selected model for evaluation is `gpt-6-luna`, using the existing server-side Chat Completions
-adapter. OpenAI currently lists standard rates of **US$0.10 per 1 million input tokens** and
-**US$0.50 per 1 million output tokens**. The model's API rate-limit table shows no Free tier;
-the service is usage-billed. These prices can change and are not a church-approved budget.
+Cloudflare Workers AI currently provides a Free-plan allocation of **10,000 Neurons per day at no charge**. Cloudflare says that once the free allocation is exhausted, further requests fail; the account must move to a paid Workers plan to continue beyond the free allocation. This makes a strict no-paid setup technically possible, provided the account is kept on the Free plan, no paid plan or add-on is enabled, and the application fails closed when the quota is exhausted.
 
-The adapter explicitly sends `store: false`, uses `max_completion_tokens`, and sets
-`reasoning_effort: "none"` for GPT-6 requests. This prevents application-level storage of the
-completion through the Chat Completions store feature. It does **not** disable standard abuse
-monitoring retention.
+Cloudflare also documents that standard inference inputs and outputs are processed only as needed to provide the response and are not retained afterward, and that Workers AI customer content is not used to train models. Stateful storage, application logging, or other connected services can change the retention outcome, so those must remain disabled for prompts and responses.
 
-## Privacy and youth-safety requirements
+Cloudflare's AI Services Acceptable Use Policy expressly applies to customer End Users, requires transparency, and makes the customer responsible for applicable privacy notices and a lawful basis for prompts and logs. Cloudflare's current privacy policy states that its websites, interactive elements and services are not intended or designed to attract users under 16. The announced lowering of Cloudflare's account/service age threshold from 18 to 16 is scheduled to take effect on 15 January 2027. Because OECI is a public website that may be accessed by under-16 visitors, the precise application of this rule to a server-side Workers AI integration needs written confirmation from Cloudflare before it is used.
 
-OpenAI says API content is not used to train or improve its models unless the customer opts in.
-However, by default, abuse-monitoring logs may contain prompts and responses and can be retained
-for up to 30 days. Zero Data Retention requires prior approval by OpenAI; it is not available simply
-by setting a code or environment variable.
+Official Cloudflare documentation:
+- [Workers AI pricing and daily free allocation](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+- [Workers AI data usage and zero data retention](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+- [Cloudflare AI Services Acceptable Use Policy](https://www.cloudflare.com/service-specific-terms-other-terms/)
+- [Cloudflare privacy policy and minimum age requirement](https://www.cloudflare.com/privacypolicy-update/)
+- [OpenAI-compatible chat completions endpoint](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
 
-Before public activation, OECI must:
-- Publish an age-appropriate AI notice and an updated privacy explanation.
-- Obtain and maintain parental or guardian consent where required for minors.
-- Prevent the assistant from requesting or accepting personal, financial, pastoral, medical,
-  credential, or other sensitive information. It must continue to use approved public OECI facts
-  only and never query private member, visitor, giving, attendance, prayer, contact, or administrator
-  records.
-- Add and test age-appropriate input and output safety filters, a way to report concerning replies,
-  and a clear human escalation path to church staff.
-- Ensure no personal data from children under 13 or the applicable age of digital consent is sent
-  to the API unless the organisation has implemented the required Zero Data Retention controls.
-- Have an authorised adult OECI account owner accept the provider terms, manage the API key, and
-  approve a hard spend limit. The key must remain a server-side encrypted Vercel environment
-  variable and must never be pasted into chat or committed to Git.
+## Other candidates reviewed
 
-The current assistant already grounds answers in approved public content, refuses known requests
-for private records and credentials, rate-limits requests, sanitises answers and falls back to human
-contact when the provider is unavailable. Those controls are useful but do not replace the additional
-youth, consent, privacy and reporting requirements above.
+- Google Gemini API: not suitable for the OECI public site under its current under-18 app restriction.
+- Groq: its current service agreement and age terms need to be checked for the intended end-user audience; its data documentation also describes limited retention in reliability and abuse cases. It is not selected.
+- OpenRouter: account eligibility is restricted to people 18 or older, and API usage requires prepaid credits. It is not a strict no-paid option.
+- Hugging Face: some inference options offer limited free testing, but the documented free inference facilities are not a sufficiently clear, guaranteed production allowance for the OECI public service. It is not selected.
+
+## Safeguards required before any public activation
+
+The current assistant already uses approved public OECI information, refuses known requests for credentials and private records, limits requests, sanitises answers, and falls back to human contact when a model is unavailable. Those controls should remain.
+
+Before activating any hosted provider:
+1. Obtain written confirmation that the provider permits this public application and its likely young end users.
+2. Publish an age-appropriate AI notice and an accurate privacy explanation.
+3. Minimise visitor data; do not request names, phone numbers, account details, payment information, private pastoral details, health details, passwords, PINs or OTPs.
+4. Add and test age-appropriate input/output safety checks, a reporting path and a clear human escalation path.
+5. Configure a server-side secret only; never expose API credentials in browser code, repository files, logs or chat.
+6. Enforce a hard request/usage ceiling in the application, preserve the provider's Free plan, and fail closed at the provider's free daily limit. Do not enable paid overages or automatic provider fallback.
+7. Test the deployment and public experience before a separate production approval.
 
 ## Activation state
 
-The assistant remains off until all gates are met:
-1. The church's authorised adult account owner accepts the OpenAI API terms and approves billing.
-2. The church adopts the required consent, privacy, safety-filter and escalation arrangements.
-3. The server-side `OPENAI_API_KEY` and `OECI_ASSISTANT_PROVIDER=openai` are configured in Vercel.
-4. A provider smoke test, privacy checks and youth-safety tests pass.
-5. The production deployment is separately approved.
+No AI provider is currently configured, no API credential has been added, no billing method has been enabled, and `OECI_PUBLIC_ASSISTANT_ENABLED=1` must remain unset. The public assistant remains off until all provider, privacy and safety checks pass.
 
-`OECI_PUBLIC_ASSISTANT_ENABLED=1` must not be set before these conditions are satisfied. Without
-the feature flag and a configured key, the API remains disabled/unconfigured and does not simulate
-AI answers.
+This review does not authorise paid services or a production deployment.
 
-## Official sources checked 31 December 2026
+## Other provider terms checked
 
-- Google Gemini API Terms: https://aistudio.google.com/docs/terms
-- OpenAI under-18 API guidance: https://developers.openai.com/api/docs/guides/safety-checks/under-18-api-guidance
-- OpenAI Services Agreement: https://openai.com/policies/services-agreement/
-- GPT-6 Luna model and pricing: https://developers.openai.com/api/docs/models/gpt-6-luna
-- OpenAI API data controls: https://developers.openai.com/api/docs/guides/your-data
+- [Google Gemini API Additional Terms](https://aistudio.google.com/docs/terms)
+- [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
+- [Groq data handling](https://console.groq.com/docs/your-data)
+- [OpenRouter Terms of Service](https://openrouter.ai/terms)
+- [OpenRouter pricing](https://openrouter.ai/pricing)
+- [Hugging Face Terms of Service](https://huggingface.co/terms-of-service)
