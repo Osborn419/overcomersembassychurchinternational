@@ -297,10 +297,17 @@ export default function HelpPage() {
           </h2>
           <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-muted">
             {assistantReady
-              ? "Use the assistant button to ask about published church information, such as service times and directions. Do not share passwords or personal records."
+              ? "Use the assistant button to ask about published church information, such as service times and directions. Do not share passwords or personal records. Before sending a question, acknowledge the safe-use notice and do not submit personal or sensitive information."
               : "Automated answers are not available here. You can still find service times, directions and programmes in the visitors’ guide above."}{" "}
             <Link href="/contact" className="link-underline text-gold-deep">Contact the church office</Link>
             {" "}to speak with a person.
+          </p>
+          <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
+            The assistant is automated, may make mistakes and is not a private pastoral or emergency
+            channel. Questions may be processed by the AI provider configured by the church; Cloudflare Workers AI is the planned provider.{" "}
+            <Link href="/legal/privacy#ai-assistant" className="link-underline text-fg">
+              Read the AI privacy notice and safe-use rules.
+            </Link>
           </p>
         </section>
 

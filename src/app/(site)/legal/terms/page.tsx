@@ -50,6 +50,15 @@ export default function TermsPage() {
             <li>Report security concerns to the church office promptly.</li>
           </ul>
 
+          <h2>AI Church Assistant</h2>
+          <ul>
+            <li>The assistant is automated and is provided for general questions about OECI's published public information. Its replies may be incomplete or incorrect; verify important details with the church office.</li>
+            <li>Do not submit personal information about yourself or another person, including names, phone numbers, email addresses, addresses, school details, dates of birth, payment details, health information or private pastoral matters.</li>
+            <li>Never submit passwords, PINs, one-time codes, card details or other security credentials.</li>
+            <li>The assistant is not a private pastoral, counselling, medical, financial or emergency service. Contact a person at the church for personal support.</li>
+            <li>Questions and recent conversation context may be processed by the AI provider configured by the church. Cloudflare Workers AI is the planned provider; this notice must be updated if a different provider is selected. Read the <a href="/legal/privacy#ai-assistant">AI Assistant Privacy Notice</a> before using it.</li>
+          </ul>
+
           <h2>Changes</h2>
           <p>
             These terms may be updated as the platform develops. Material changes will be announced
